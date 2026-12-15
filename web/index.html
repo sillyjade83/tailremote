@@ -104,27 +104,6 @@
           <span id="dropCursorLabel" class="dropCursorLabel"></span>
         </div>
       </div>
-      <div id="mouseDock" class="touch-only" role="group" aria-label="Mouse controls" data-i18n-aria="mouse.controls" hidden>
-        <button type="button" class="mouseKey mouseLeft" data-mouse-btn="0" aria-label="Left click or hold to drag" data-i18n-aria="mouse.left.aria">
-          <svg class="mouseKeyArt" viewBox="0 0 62 70" width="62" height="70" aria-hidden="true">
-            <path class="keyShape" d="M.5 56A80.5 55.5 0 0 1 40.99 7.84A15 15 0 0 1 61.5 21.79V60.5A9 9 0 0 1 52.5 69.5H14A13.5 13.5 0 0 1 .5 56Z" />
-          </svg>
-        </button>
-        <div id="mouseWheel" class="mouseWheel" role="slider" tabindex="0" aria-label="Scroll wheel and middle click" data-i18n-aria="mouse.mid.aria" aria-orientation="vertical">
-          <span class="wheelRidges" aria-hidden="true"></span>
-        </div>
-        <button type="button" class="mouseKey mouseRight" data-mouse-btn="2" aria-label="Right click or hold to drag" data-i18n-aria="mouse.right.aria">
-          <svg class="mouseKeyArt" viewBox="0 0 62 70" width="62" height="70" aria-hidden="true">
-            <path class="keyShape" d="M.5 56A80.5 55.5 0 0 1 40.99 7.84A15 15 0 0 1 61.5 21.79V60.5A9 9 0 0 1 52.5 69.5H14A13.5 13.5 0 0 1 .5 56Z" />
-          </svg>
-        </button>
-      </div>
-      <button id="dockKeyboard" class="touch-only" type="button" aria-label="Keyboard" data-i18n-aria="toolbar.keyboard" hidden>
-        <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="1.5" y="3.5" width="13" height="9" rx="1.5" />
-          <path d="M4.25 6.5h.5M7 6.5h.5M9.75 6.5h.5M11.75 6.5h.5M5 9.5h6" />
-        </svg>
-      </button>
       <div id="keyBar" class="touch-only" role="toolbar" aria-label="Special keys" data-i18n-aria="keys.special" hidden></div>
       <div id="connection" role="status">
         <div class="connectionCard">
@@ -166,6 +145,20 @@
         </div>
       </div>
       <nav id="toolbar" aria-label="Desktop controls" data-i18n-aria="toolbar.aria">
+        <button id="mouseButton" class="touch-only" aria-pressed="true" aria-label="Trackpad" data-i18n-aria="toolbar.trackpad">
+          <svg class="icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
+            <path class="trackpadIcon" d="M2 2.5h14v13H2zM2 11h14M9 11v4.5"/>
+            <path class="touchIcon" d="M6.5 10V3a1.5 1.5 0 0 1 3 0v4l5 1.5q1.5.5 1 3L14 16H7L2 10q0-2 2-1.5z"/>
+          </svg>
+          <span class="modeLabel">Trackpad</span>
+        </button>
+        <button id="keyboardButton" class="touch-only" aria-pressed="false" aria-controls="keyBar" aria-label="Keys" data-i18n-aria="toolbar.keys">
+          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="1.5" y="3.5" width="13" height="9" rx="1.5" />
+            <path d="M4.25 6.5h.5m2.25 0h.5m2.25 0h.5m2 0h.5M4.25 9.5h7.5" />
+          </svg>
+          <span class="btnLabel" data-i18n="toolbar.keys">Keys</span>
+        </button>
         <button id="pinBarButton" class="iconOnly" aria-pressed="false" aria-label="Pin toolbar" data-i18n-aria="toolbar.pin" title="Pin toolbar (keep visible)" data-i18n-title="toolbar.pinTitle">
           <svg class="icon pinIcon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M5.5 2.75h5l-.75 4 1.75 2H4.5l1.75-2-.75-4Z" />
@@ -199,20 +192,6 @@
           </svg>
           <span class="btnLabel" data-i18n="toolbar.sound">Sound</span>
         </button>
-        <button id="mouseButton" class="touch-only" aria-pressed="false" aria-label="Toggle mouse buttons" data-i18n-aria="toolbar.mouseAria">
-          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="4" y="2" width="8" height="12" rx="4" />
-            <path d="M8 2v4.25" />
-          </svg>
-          <span class="btnLabel" data-i18n="toolbar.mouse">Mouse</span>
-        </button>
-        <button id="keyboardButton" class="touch-only" aria-haspopup="dialog" aria-expanded="false">
-          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="1.5" y="3.5" width="13" height="9" rx="1.5" />
-            <path d="M4.25 6.5h.5m2.25 0h.5m2.25 0h.5m2 0h.5M4.25 9.5h7.5" />
-          </svg>
-          <span class="btnLabel" data-i18n="toolbar.keys">Keys</span>
-        </button>
         <button id="updateButton" class="iconOnly" hidden aria-haspopup="dialog" aria-expanded="false" aria-label="Update host" data-i18n-aria="update.buttonAria" title="Update host" data-i18n-title="update.buttonAria">
           <svg class="icon update-idle" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="8" cy="8" r="6" />
@@ -241,6 +220,7 @@
         data-i18n-aria="toolbar.remoteInput"
         rows="1"
         autocomplete="off"
+        autocorrect="off"
         autocapitalize="off"
         spellcheck="false"
       ></textarea>

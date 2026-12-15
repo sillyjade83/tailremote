@@ -577,22 +577,5 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     syncCursor() {
       renderCursor();
     },
-    mouseButtonDown(button) {
-      if (!zoom.frame || !buttonBits[button]) return;
-      moveTrackpad(0, 0);
-      if (!(state.buttons & buttonBits[button])) pointer('down', button, modifiers());
-    },
-    mouseButtonUp(button) {
-      if (state.buttons & buttonBits[button]) pointer('up', button, modifiers());
-    },
-    dragTrackpad(dx, dy) {
-      if (!zoom.frame) return;
-      moveTrackpad(dx, dy);
-      pointer('move', 0, modifiers());
-    },
-    scroll(dx, dy) {
-      if (!zoom.frame) return;
-      send({ type: 'wheel', ...state.pos, dx, dy, modifiers: modifiers() });
-    },
   };
 }

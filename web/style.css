@@ -1046,219 +1046,6 @@ body.view-mode {
     display: none;
   }
 }
-#mouseDock {
-  --dock-scale: 1;
-  position: absolute;
-  z-index: 2;
-  left: 50%;
-  bottom: 0;
-  transform-origin: center bottom;
-  transform: translateX(-50%) scale(var(--dock-scale));
-  width: 178px;
-  height: calc(100px + env(safe-area-inset-bottom));
-  display: grid;
-  grid-template-columns: 62px 26px 62px;
-  align-items: stretch;
-  gap: 6px;
-  padding: 8px 8px calc(22px + env(safe-area-inset-bottom));
-  isolation: isolate;
-  background: transparent;
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-}
-#mouseDock::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  border-bottom: 0;
-  border-radius: 89px 89px 0 0 / 64px 64px 0 0;
-  background: linear-gradient(180deg, rgba(18, 18, 22, 0.5) 0%, rgba(18, 18, 22, 0.22) 100%);
-  -webkit-backdrop-filter: blur(12px) saturate(140%);
-  backdrop-filter: blur(12px) saturate(140%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
-  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 64px, transparent 100%);
-  mask-image: linear-gradient(to bottom, #000 0%, #000 64px, transparent 100%);
-  pointer-events: none;
-  transition:
-    border-color 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 0.2s cubic-bezier(0.22, 1, 0.36, 1);
-}
-#dockKeyboard {
-  --dock-kb-offset: 101px;
-  position: absolute;
-  z-index: 2;
-  left: calc(50% + var(--dock-kb-offset));
-  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 16px);
-  width: 46px;
-  height: 46px;
-  padding: 0;
-  display: grid;
-  place-items: center;
-  border-radius: 999px;
-  background: rgba(18, 18, 22, 0.44);
-  -webkit-backdrop-filter: blur(12px) saturate(140%);
-  backdrop-filter: blur(12px) saturate(140%);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  color: rgba(244, 244, 245, 0.92);
-  box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.26),
-    inset 0 1px 0 rgba(255, 255, 255, 0.18);
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-  transition:
-    opacity 0.16s ease,
-    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
-}
-#viewer:has(#mouseDock.dragging) #dockKeyboard {
-  opacity: 0;
-  transform: scale(0.86);
-  pointer-events: none;
-}
-@media (min-width: 390px) {
-  #mouseDock {
-    --dock-scale: 1.12;
-  }
-  #dockKeyboard {
-    --dock-kb-offset: 112px;
-  }
-}
-@media (min-width: 430px) {
-  #mouseDock {
-    --dock-scale: 1.16;
-  }
-  #dockKeyboard {
-    --dock-kb-offset: 116px;
-  }
-}
-#dockKeyboard[hidden] {
-  display: none;
-}
-#dockKeyboard .icon {
-  width: 20px;
-  height: 20px;
-}
-#dockKeyboard:active {
-  transform: scale(0.94);
-  background: rgba(59, 130, 246, 0.36);
-  border-color: rgba(96, 165, 250, 0.65);
-}
-#mouseDock .mouseKey {
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  touch-action: none;
-}
-#mouseDock .mouseKey:active {
-  transform: none;
-}
-#mouseDock .mouseKeyArt {
-  display: block;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-#mouseDock .mouseLeft {
-  clip-path: path('M0 56A81 56 0 0 1 40.80 7.38A15.5 15.5 0 0 1 62 21.80V60.5A9.5 9.5 0 0 1 52.5 70H14A14 14 0 0 1 0 56Z');
-}
-#mouseDock .mouseRight {
-  clip-path: path('M62 56A81 56 0 0 0 21.20 7.38A15.5 15.5 0 0 0 0 21.80V60.5A9.5 9.5 0 0 0 9.5 70H48A14 14 0 0 0 62 56Z');
-}
-#mouseDock .mouseRight .mouseKeyArt {
-  transform: scaleX(-1);
-}
-#mouseDock .mouseKey .keyShape {
-  fill: rgba(16, 16, 20, 0.3);
-  stroke: rgba(255, 255, 255, 0.24);
-  stroke-width: 1;
-  transition:
-    fill 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-    stroke 0.2s cubic-bezier(0.22, 1, 0.36, 1);
-}
-#mouseDock .mouseKey.held,
-#mouseDock .mouseKey[aria-pressed='true'] {
-  background: transparent;
-}
-#mouseDock .mouseKey.held .keyShape,
-#mouseDock .mouseKey[aria-pressed='true'] .keyShape {
-  fill: rgba(59, 130, 246, 0.36);
-  stroke: rgba(96, 165, 250, 0.72);
-}
-#mouseDock .mouseWheel {
-  position: relative;
-  margin: 6px 0;
-  border-radius: 999px;
-  background: linear-gradient(
-    180deg,
-    rgba(12, 12, 16, 0.42) 0%,
-    rgba(48, 48, 58, 0.46) 32%,
-    rgba(64, 64, 76, 0.5) 50%,
-    rgba(48, 48, 58, 0.46) 68%,
-    rgba(12, 12, 16, 0.42) 100%
-  );
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  box-shadow:
-    inset 0 2px 4px rgba(0, 0, 0, 0.36),
-    inset 0 -2px 4px rgba(0, 0, 0, 0.36);
-  overflow: hidden;
-  touch-action: none;
-  cursor: ns-resize;
-  transition:
-    background-color 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 0.2s cubic-bezier(0.22, 1, 0.36, 1);
-}
-#mouseDock .mouseWheel .wheelRidges {
-  position: absolute;
-  inset: 5px 4px;
-  border-radius: 999px;
-  background-image: repeating-linear-gradient(
-    to bottom,
-    rgba(255, 255, 255, 0.36) 0px,
-    rgba(255, 255, 255, 0.36) 1.5px,
-    transparent 1.5px,
-    transparent 6px
-  );
-  background-position: 0 var(--wheel-offset, 0px);
-  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 22%, #000 78%, transparent);
-  mask-image: linear-gradient(to bottom, transparent, #000 22%, #000 78%, transparent);
-  pointer-events: none;
-  transition: opacity 0.2s cubic-bezier(0.22, 1, 0.36, 1);
-}
-#mouseDock .mouseWheel.held,
-#mouseDock .mouseWheel.scrolling {
-  border-color: rgba(96, 165, 250, 0.72);
-  box-shadow:
-    0 0 0 1px rgba(96, 165, 250, 0.35),
-    inset 0 2px 5px rgba(0, 0, 0, 0.55),
-    inset 0 -2px 5px rgba(0, 0, 0, 0.55);
-}
-#mouseDock.cursor-under::before {
-  background: transparent;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  border-color: rgba(255, 255, 255, 0.72);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
-}
-#mouseDock.cursor-under .mouseKey:not(.held):not([aria-pressed='true']) .keyShape {
-  fill: transparent;
-  stroke: rgba(255, 255, 255, 0.62);
-}
-#mouseDock.cursor-under .mouseWheel {
-  background: transparent;
-  border-color: rgba(255, 255, 255, 0.68);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4);
-}
-#mouseDock.cursor-under .mouseWheel .wheelRidges {
-  opacity: 0.75;
-}
 #revealBar {
   --reveal-fill: rgba(255, 255, 255, 0.88);
   position: absolute;
@@ -1372,6 +1159,7 @@ body.view-mode {
   transform: translateX(-50%) translateY(1px) scale(1.04);
 }
 #softKeyboard {
+  font-size: 16px;
   position: fixed;
   left: 0;
   top: 0;
@@ -1867,7 +1655,7 @@ body:not(.touch-mode) .touch-only {
   right: 0;
   bottom: var(--kb-offset, 0px);
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: 5px;
   padding: 6px max(8px, env(safe-area-inset-right)) 6px max(8px, env(safe-area-inset-left));
   background: rgba(20, 20, 24, 0.88);
@@ -1877,60 +1665,36 @@ body:not(.touch-mode) .touch-only {
 }
 .keyBarRow {
   display: flex;
-  align-items: center;
+  flex: 1;
   gap: 5px;
-  width: 100%;
-}
-.keyBarHide {
-  flex: none !important;
-  width: 40px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+  scrollbar-width: none;
 }
 #keyBar button {
-  flex: 1 1 0;
-  min-width: 0;
-  height: 32px;
-  padding: 0 4px;
-  border-radius: 7px;
+  flex: none;
+  min-width: 42px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(255, 255, 255, 0.09);
   color: #f4f4f5;
-  font-size: 12.5px;
-  font-weight: 560;
+  font-size: 14px;
+  font-weight: 550;
   white-space: nowrap;
 }
+#keyBar .keyBarHide {
+  font-size: 20px;
+  background: transparent;
+  border-color: transparent;
+}
+#keyBar button:active,
 #keyBar button[aria-pressed='true'] {
   background: rgba(59, 130, 246, 0.42);
   border-color: rgba(96, 165, 250, 0.65);
   color: #dbeafe;
-}
-#keyBar .keyBarArrows {
-  flex: 4 1 0;
-  min-width: 0;
-  display: flex;
-  border-radius: 7px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.05);
-  overflow: hidden;
-}
-#keyBar .keyBarArrows button {
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  font-size: 10.5px;
-  color: rgba(244, 244, 245, 0.86);
-}
-#keyBar .keyBarArrows button + button {
-  border-left: 1px solid rgba(255, 255, 255, 0.1);
-}
-#keyBar .keyBarArrows button:active {
-  background: rgba(255, 255, 255, 0.16);
-}
-#keyBar .keyBarSep {
-  width: 1px;
-  height: 18px;
-  flex: none;
-  background: rgba(255, 255, 255, 0.14);
-  margin: 0 2px;
 }
 body.touch-mode #full,
 body.touch-mode #toolbar .divider {
@@ -1939,12 +1703,28 @@ body.touch-mode #toolbar .divider {
 body.touch-mode #toolbar .touch-only:not([hidden]) {
   display: inline-flex;
 }
-body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
-  left: 50%;
-  right: auto;
-  align-items: center;
-  transform: translateX(-50%);
-  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 90px);
+body.touch-mode #toolbar {
+  overflow-x: auto;
+  scrollbar-width: none;
+  touch-action: pan-x;
+}
+body.touch-mode #toolbar button {
+  flex: none;
+}
+body.touch-mode #toolbar #qualityButton .btnLabel {
+  display: none;
+}
+body.touch-mode #toolbar #qualityButton .icon {
+  display: block;
+}
+body.touch-mode #mouseButton {
+  font-size: 12px;
+  background: rgba(96, 165, 250, 0.18);
+  color: #bfdbfe;
+}
+#mouseButton[aria-pressed='true'] .touchIcon,
+#mouseButton[aria-pressed='false'] .trackpadIcon {
+  display: none;
 }
 #viewer:has(#connection:not([hidden])) #touchCursor {
   display: none;

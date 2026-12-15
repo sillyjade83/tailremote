@@ -289,7 +289,7 @@ function startViewer() {
     const baseMs = typeof delay === 'number' ? delay : 2400;
     const waitMs = Math.max(baseMs, initialHideUntil - performance.now());
     hideTimer = setTimeout(() => {
-      if (toolbarPinned || toolbar.matches(':focus-within') || panel.open) return;
+      if (toolbarPinned || (!touchViewer && toolbar.matches(':focus-within')) || panel.open) return;
       collapse();
     }, waitMs);
   }
@@ -421,7 +421,7 @@ function startViewer() {
           fps: mode.fps,
           maxBitrateMbps: mode.maxBitrateMbps,
           updateBitrate: true,
-          showCursor: touchViewer && prefs.touch === 'touch',
+          showCursor: false,
         });
         prevSession.switching = switchReq.catch(() => {});
         try {
@@ -636,6 +636,7 @@ function startViewer() {
     refreshBadges();
     if (prefs) refreshSound();
     refreshPin();
+    refreshTouchMode();
     const activeFS = Boolean(document.fullscreenElement);
     setLabel('full', activeFS ? t('toolbar.exitFullscreen') : t('toolbar.fullscreen'));
     if (panel.open) panels.closePanel();

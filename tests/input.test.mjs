@@ -17,6 +17,7 @@ function createStageHarness(extraOpts = {}) {
 
   globalThis.window = {
     innerWidth: 1280,
+    scrollX: 0, scrollY: 0,
     innerHeight: 720,
     addEventListener: (type, fn) => add(windowListeners, type, fn),
     removeEventListener() {},
@@ -259,6 +260,14 @@ test('softKeyboard composition defers text until compositionend and cancels clea
   assert.deepEqual(sent, [{ type: 'text', text: '測試' }]);
   assert.equal(softKeyboard.value, '\u200b');
 
+  softKeyboard.value = '\u200bHello! + 你好';
+  emitSK('input', { inputType: 'insertText' });
+  assert.deepEqual(sent.at(-1), { type: 'text', text: 'Hello! + 你好' });
+  emitSK('beforeinput', { inputType: 'deleteContentBackward', cancelable: false });
+  softKeyboard.value = '';
+  emitSK('input', { inputType: 'deleteContentBackward' });
+  assert.deepEqual(sent.slice(-2).map(e => [e.code, e.action]), [['Backspace', 'down'], ['Backspace', 'up']]);
+
   // Blur during composition cancels pending commit
   sent.length = 0;
   emitSK('compositionstart');
@@ -292,147 +301,61 @@ test('trackpadGain scales smoothly by frame width while preserving micro-move pr
   assert.equal(trackpadGain(390, NaN), 1);
 });
 
-test('dragTrackpad moves cursor and emits pointer move with held button state', () => {
-  const { sent, input } = createStageHarness();
-
-  input.mouseButtonDown(0);
-  input.dragTrackpad(10, 5);
-  input.mouseButtonUp(0);
-
-  assert.deepEqual(
-    sent.map((e) => [e.type, e.action, e.buttons]),
-    [
-      ['pointer', 'down', 1],
-      ['pointer', 'move', 1],
-      ['pointer', 'up', 0],
-    ],
-  );
-  assert.ok(sent[1].x > sent[0].x);
-  assert.ok(sent[1].y > sent[0].y);
+test('direct double tap sends host click counts at normalized coordinates', () => {
+  const { dispatchStage, sent } = createStageHarness({ touchViewer: true });
+  for (let i = 0; i < 2; i++) {
+    dispatchStage('touchstart', { targetTouches: [{ clientX: 320, clientY: 540 }] });
+    dispatchStage('touchend', { targetTouches: [] });
+  }
+  assert.deepEqual(sent.map(e => [e.action, e.buttons, e.clickCount]), [
+    ['down', 1, 1], ['up', 0, 1], ['down', 1, 2], ['up', 0, 2],
+  ]);
+  assert.ok(sent.every(e => e.x === 0.25 && e.y === 0.75));
 });
 
-test('mouse dock button hold-and-slide enforces 3px deadzone and drags smoothly', () => {
-  function makeButton(mouseBtn) {
-    const listeners = new Map();
-    const classes = new Set();
-    const captured = new Set();
-    return {
-      dataset: { mouseBtn: String(mouseBtn) },
-      classList: {
-        add: (c) => classes.add(c),
-        remove: (c) => classes.delete(c),
-        contains: (c) => classes.has(c),
-      },
-      setPointerCapture: (id) => captured.add(id),
-      releasePointerCapture: (id) => captured.delete(id),
-      hasPointerCapture: (id) => captured.has(id),
-      addEventListener(type, fn) {
-        if (!listeners.has(type)) listeners.set(type, []);
-        listeners.get(type).push(fn);
-      },
-      dispatch(type, props) {
-        const event = { preventDefault() {}, stopPropagation() {}, ...props };
-        for (const fn of listeners.get(type) ?? []) fn(event);
-      },
-    };
-  }
-
-  const leftBtn = makeButton(0);
-  const rightBtn = makeButton(2);
-  const dockClasses = new Set();
-  const dockProps = new Map();
-  const dockStyle = {
-    transform: '',
-    transition: '',
-    setProperty: (k, v) => dockProps.set(k, v),
-  };
-  const noopEl = {
-    hidden: true,
-    style: { setProperty() {} },
-    setAttribute() {},
-    addEventListener() {},
-    querySelectorAll: () => [],
-  };
-  const byId = {
-    mouseDock: {
-      ...noopEl,
-      style: dockStyle,
-      classList: {
-        add: (c) => dockClasses.add(c),
-        remove: (c) => dockClasses.delete(c),
-        contains: (c) => dockClasses.has(c),
-      },
-      querySelectorAll: () => [leftBtn, rightBtn],
-    },
-    dockKeyboard: { ...noopEl },
-    mouseButton: { ...noopEl },
-    keyBar: { ...noopEl },
-    softKeyboard: { ...noopEl },
-    keyboardButton: { ...noopEl },
-  };
-  globalThis.window = { innerWidth: 390, innerHeight: 844, addEventListener() {}, removeEventListener() {} };
-  globalThis.document = { getElementById: (id) => byId[id] ?? null };
-
-  const calls = [];
-  installMobileUI({
-    touchViewer: true,
-    zoom: {},
-    input: {
-      mouseButtonDown: (code) => calls.push(['down', code]),
-      mouseButtonUp: (code) => calls.push(['up', code]),
-      dragTrackpad: (dx, dy) => calls.push(['drag', dx, dy]),
-      showCursor() {},
-      syncCursor() {},
-      isSoftKeyboardOpen: () => false,
-      openSoftKeyboard() {},
-      closeSoftKeyboard() {},
-    },
-    getHost: () => null,
-    getPrefs: () => ({ touch: 'trackpad' }),
-    save() {},
-    closePanel() {},
+test('mobile mode switch saves preference and Windows key strip sends modifiers, keys and SAS', () => {
+  const element = () => ({
+    children: [], attrs: {}, style: { setProperty() {} },
+    append(...nodes) { this.children.push(...nodes); },
+    replaceChildren() { this.children = []; },
+    addEventListener(type, fn) { this[type] = fn; },
+    setAttribute(key, value) { this.attrs[key] = value; },
+    querySelector() { return this.label ??= {}; },
   });
-
-  // Normal click with <3px jitter never calls dragTrackpad or drifts mouseDock
-  leftBtn.dispatch('pointerdown', { pointerId: 1, clientX: 100, clientY: 200 });
-  leftBtn.dispatch('pointermove', { pointerId: 1, clientX: 102, clientY: 201 }); // hypot ~2.24 < 3
-  leftBtn.dispatch('pointerup', { pointerId: 1, clientX: 102, clientY: 201 });
-  assert.deepEqual(calls, [
-    ['down', 0],
-    ['up', 0],
+  const softKeyboard = element();
+  const { input, sent } = createStageHarness({ softKeyboard, touchViewer: true });
+  const keyBar = element(), mouseButton = element(), keyboardButton = element();
+  globalThis.document.createElement = element;
+  globalThis.document.getElementById = id => ({ mouseButton, keyboardButton, softKeyboard, keyBar })[id];
+  const prefs = { touch: 'trackpad' };
+  const saved = [];
+  installMobileUI({
+    touchViewer: true, input,
+    getPrefs: () => prefs, save: () => saved.push(prefs.touch),
+    getHost: () => ({ platform: 'windows' }), closePanel() {},
+  });
+  mouseButton.onclick();
+  assert.equal(mouseButton.attrs['aria-pressed'], 'false');
+  mouseButton.onclick();
+  assert.deepEqual(saved, ['direct', 'trackpad']);
+  sent.length = 0;
+  keyboardButton.onclick();
+  assert.equal(keyBar.hidden, false);
+  const keys = new Map(keyBar.children[0].children.map(b => [b.textContent, b]));
+  for (const label of ['Ctrl','Alt','Shift','Win','Esc','Tab','Enter','⌫','Del','←','↑','↓','→','Ctrl+Alt+Del']) {
+    assert.ok(keys.has(label), label);
+  }
+  keys.get('Ctrl').onclick();
+  assert.equal(keys.get('Ctrl').attrs['aria-pressed'], 'true');
+  keys.get('←').onclick();
+  assert.equal(keys.get('Ctrl').attrs['aria-pressed'], 'false');
+  assert.deepEqual(sent.map(e => [e.code, e.action]), [
+    ['ControlLeft', 'down'], ['ArrowLeft', 'down'], ['ArrowLeft', 'up'], ['ControlLeft', 'up'],
   ]);
-  assert.equal(dockClasses.has('dragging'), false);
-  assert.equal(dockStyle.transform, '');
-
-  // Hold-and-slide >=3px drags incrementally, applies bounded rubber-band drift, and springs back on release
-  calls.length = 0;
-  rightBtn.dispatch('pointerdown', { pointerId: 7, clientX: 50, clientY: 50 });
-  rightBtn.dispatch('pointermove', { pointerId: 99, clientX: 90, clientY: 90 });
-  rightBtn.dispatch('pointermove', { pointerId: 7, clientX: 53, clientY: 54 }); // hypot 5 >= 3
-  assert.equal(dockClasses.has('dragging'), true);
-  assert.equal(dockStyle.transition, 'none');
-  rightBtn.dispatch('pointermove', { pointerId: 7, clientX: 60, clientY: 52 });
-  const txUp = parseFloat(dockProps.get('--dock-tx'));
-  const tyDown = parseFloat(dockProps.get('--dock-ty'));
-  assert.ok(txUp > 0 && txUp <= 14);
-  assert.ok(tyDown > 0 && tyDown <= 2);
-  rightBtn.dispatch('pointermove', { pointerId: 7, clientX: -500, clientY: -500 }); // extreme drag bounded
-  assert.ok(Math.abs(parseFloat(dockProps.get('--dock-tx'))) <= 14);
-  assert.ok(parseFloat(dockProps.get('--dock-ty')) >= -6 && parseFloat(dockProps.get('--dock-ty')) < 0);
-  rightBtn.dispatch('pointercancel', { pointerId: 7 });
-  assert.equal(dockClasses.has('dragging'), false);
-  assert.equal(dockProps.get('--dock-tx'), '0px');
-  assert.equal(dockProps.get('--dock-ty'), '0px');
-  assert.equal(dockStyle.transition, 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1)');
-  assert.equal(dockStyle.transform, '');
-  rightBtn.dispatch('pointermove', { pointerId: 7, clientX: 70, clientY: 60 }); // after release: ignored
-  assert.deepEqual(calls, [
-    ['down', 2],
-    ['drag', 3, 4],
-    ['drag', 7, -2],
-    ['drag', -560, -552],
-    ['up', 2],
-  ]);
+  keys.get('Ctrl+Alt+Del').onclick();
+  assert.deepEqual(sent.at(-1), { type: 'sas' });
+  softKeyboard.blur();
+  assert.equal(keyBar.hidden, true);
 });
 
 test('hardwareKey triggers clipboard sync for Ctrl+Shift+C/V and ignores Meta+Shift+C/V', async () => {
@@ -616,8 +539,6 @@ test('mouse side buttons handle outside-viewport release, letterbox, blur/close,
   sent.length = 0;
   assert.equal(dispatchStage('mousedown', { button: -1 }).prevented, false);
   assert.equal(dispatchStage('mousedown', { button: 5 }).prevented, false);
-  input.mouseButtonDown(-1);
-  input.mouseButtonDown(5);
   assert.equal(sent.length, 0);
 
   // Channel close clears held side-button state; stray mouseup cancels navigation cleanly

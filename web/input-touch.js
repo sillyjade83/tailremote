@@ -30,17 +30,9 @@ export function installTouchInput({
   onRemoteClipboardAction,
 }) {
   const { latched } = state;
-  const mouseDock = document.getElementById('mouseDock');
   const statsHud = document.getElementById('statsHud');
-  let dockRect = null;
   let hudRect = null;
-  const invalidateDockRect = () => { dockRect = null; };
   const invalidateHudRect = () => { hudRect = null; };
-  if (mouseDock) {
-    window.addEventListener('resize', invalidateDockRect, { passive: true });
-    window.visualViewport?.addEventListener('resize', invalidateDockRect, { passive: true });
-    new MutationObserver(invalidateDockRect).observe(mouseDock, { attributes: true, attributeFilter: ['hidden'] });
-  }
   if (statsHud) {
     window.addEventListener('resize', invalidateHudRect, { passive: true });
     window.visualViewport?.addEventListener('resize', invalidateHudRect, { passive: true });
@@ -83,7 +75,6 @@ export function installTouchInput({
     const visible = Boolean(touchViewer && !hardwarePointer && mode() !== 'direct' && frame && viewport);
     touchCursor.hidden = !visible;
     if (!visible) {
-      mouseDock?.classList.remove('cursor-under');
       if (touchViewer) statsHud?.classList.remove('cursor-near');
       return;
     }
@@ -93,36 +84,10 @@ export function installTouchInput({
     const cursorScale = 0.42 + 0.58 * Math.min(1, Math.max(0, (z - 1) / 2));
     touchCursor.style.transform =
       'translate3d(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px,0) scale(' + cursorScale.toFixed(3) + ')';
-    if (mouseDock && !mouseDock.hidden) {
-      if (!dockRect) dockRect = mouseDock.getBoundingClientRect();
-      const r = dockRect;
-      const cx = viewport.left + x;
-      const cy = viewport.top + y;
-      let under = cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom;
-      if (under) {
-        // Clip hit area to the 76px top corner radius.
-        const rx = Math.min(76, r.width / 2);
-        const ry = Math.min(76, r.height);
-        if (cy < r.top + ry) {
-          const leftCx = r.left + rx;
-          const rightCx = r.right - rx;
-          const archCy = r.top + ry;
-          if (cx < leftCx) {
-            const dx = (cx - leftCx) / rx;
-            const dy = (cy - archCy) / ry;
-            under = dx * dx + dy * dy <= 1;
-          } else if (cx > rightCx) {
-            const dx = (cx - rightCx) / rx;
-            const dy = (cy - archCy) / ry;
-            under = dx * dx + dy * dy <= 1;
-          }
-        }
-      }
-      mouseDock.classList.toggle('cursor-under', under);
-    }
     updateHudAvoidance(viewport.left + x, viewport.top + y);
     if (state.buttons !== 0) {
       clearTimeout(clickPulseTimer);
+      clickPulseTimer = null;
       touchCursor.classList.add('pressed');
     } else if (!clickPulseTimer) {
       touchCursor.classList.remove('pressed');
@@ -152,17 +117,18 @@ export function installTouchInput({
   }
 
   function click(button) {
-    pulseCursorClick();
     pointer('down', button, modifiers());
     pointer('up', button, modifiers());
+    pulseCursorClick();
   }
+
   function clampCursorToViewport() {
     const { frame, viewport } = zoom;
     if (!frame || !viewport) return;
     const left = Math.max(0, (viewport.left - frame.left) / frame.width);
     const right = Math.min(1, (viewport.right - frame.left) / frame.width);
     const top = Math.max(0, (viewport.top - frame.top) / frame.height);
-    const bottom = Math.min(1, (viewport.bottom - frame.top) / frame.height);
+    const bottom = Math.min(1, (viewport.bottom - (zoom.keyboardInset || 0) - frame.top) / frame.height);
     state.pos = {
       x: Math.max(left, Math.min(right, state.pos.x)),
       y: Math.max(top, Math.min(bottom, state.pos.y)),
@@ -173,12 +139,16 @@ export function installTouchInput({
   function moveTrackpad(dx, dy) {
     const { frame, viewport } = zoom;
     if (!frame || !viewport) return;
+    if (!dx && !dy) {
+      clampCursorToViewport();
+      return;
+    }
     const g = trackpadGain(frame.width, Math.hypot(dx, dy));
     state.pos = {
       x: clamp(state.pos.x + (dx * g) / frame.width),
       y: clamp(state.pos.y + (dy * g) / frame.height),
     };
-    if ((zoom.isZoomed || zoom.keyboardInset) && (dx || dy)) {
+    if (zoom.isZoomed || zoom.keyboardInset) {
       const sx = frame.left + frame.width * state.pos.x;
       const sy = frame.top + frame.height * state.pos.y;
       const margin = Math.min(32, viewport.width * 0.12, viewport.height * 0.12);
@@ -211,6 +181,12 @@ export function installTouchInput({
       touches[1].clientX - touches[0].clientX,
       touches[1].clientY - touches[0].clientY,
     );
+  }
+
+  function startDrag() {
+    if (!gesture || gesture.drag || !zoom.frame) return;
+    gesture.drag = true;
+    pointer('down', 0, modifiers());
   }
 
   function endDrag() {
@@ -267,11 +243,8 @@ export function installTouchInput({
         moveTrackpad(0, 0);
         pointer('move', 0, modifiers());
         if (secondTap && !state.buttons) {
-          holdTimer = setTimeout(() => {
-            if (!zoom.frame) return;
-            gesture.drag = true;
-            pointer('down', 0, modifiers());
-          }, 150);
+          gesture.secondTap = true;
+          holdTimer = setTimeout(startDrag, 150);
         }
       }
     },
@@ -314,9 +287,8 @@ export function installTouchInput({
         if (g.kind === 'pan') {
           zoom.panBy(dx, dy);
         } else {
+          if (g.direct || g.secondTap) startDrag();
           if (g.direct) {
-            if (!g.drag) pointer('down', 0, modifiers());
-            g.drag = true;
             state.pos = pointAt(p.x, p.y, true);
           } else {
             moveTrackpad(dx, dy);
@@ -366,6 +338,7 @@ export function installTouchInput({
 
   // Zero-width space sentinel for soft-keyboard backspace detection.
   const spacer = '\u200b';
+  let composing = false;
   let compositionTimer = 0;
   let compositionCancelled = false;
   function resetField() {
@@ -375,6 +348,7 @@ export function installTouchInput({
     }
   }
   function cancelSoftKeyboard() {
+    composing = false;
     compositionCancelled = true;
     if (compositionTimer) {
       clearTimeout(compositionTimer);
@@ -423,14 +397,15 @@ export function installTouchInput({
     }
     resetField();
   }
+  const specialKeys = {
+    deleteContentBackward: 'Backspace',
+    deleteContentForward: 'Delete',
+    insertLineBreak: 'Enter',
+    insertParagraph: 'Enter',
+  };
   softKeyboard.addEventListener('beforeinput', (event) => {
-    if (event.isComposing) return;
-    const special = {
-      deleteContentBackward: 'Backspace',
-      deleteContentForward: 'Delete',
-      insertLineBreak: 'Enter',
-      insertParagraph: 'Enter',
-    }[event.inputType];
+    if (event.isComposing || composing) return;
+    const special = specialKeys[event.inputType];
     if (special && event.cancelable) {
       event.preventDefault();
       keyTap(special);
@@ -440,10 +415,12 @@ export function installTouchInput({
     compositionCancelled = false;
   });
   softKeyboard.addEventListener('compositionstart', () => {
+    clearTimeout(compositionTimer);
+    composing = true;
     compositionCancelled = false;
   });
   softKeyboard.addEventListener('input', (event) => {
-    if (event.isComposing) return;
+    if (event.isComposing || composing) return;
     if (compositionCancelled) {
       if (event.inputType === 'insertFromComposition' || event.inputType === 'insertCompositionText') {
         resetField();
@@ -451,9 +428,15 @@ export function installTouchInput({
       }
       compositionCancelled = false;
     }
-    flushText();
+    // Some mobile keyboards send non-cancelable beforeinput events.
+    const special = specialKeys[event.inputType];
+    if (special) {
+      keyTap(special);
+      resetField();
+    } else flushText();
   });
   softKeyboard.addEventListener('compositionend', () => {
+    composing = false;
     if (compositionCancelled) {
       resetField();
       return;
