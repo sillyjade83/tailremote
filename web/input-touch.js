@@ -142,6 +142,20 @@ export function installTouchInput({
 
   let gesture;
   let holdTimer;
+  let lastTap;
+  let tapTimer;
+  const ring = document.getElementById('touchRing');
+
+  function forgetTap() {
+    clearTimeout(tapTimer);
+    lastTap = null;
+  }
+
+  function click(button) {
+    pulseCursorClick();
+    pointer('down', button, modifiers());
+    pointer('up', button, modifiers());
+  }
   function clampCursorToViewport() {
     const { frame, viewport } = zoom;
     if (!frame || !viewport) return;
@@ -164,7 +178,7 @@ export function installTouchInput({
       x: clamp(state.pos.x + (dx * g) / frame.width),
       y: clamp(state.pos.y + (dy * g) / frame.height),
     };
-    if (zoom.isZoomed && (dx || dy)) {
+    if ((zoom.isZoomed || zoom.keyboardInset) && (dx || dy)) {
       const sx = frame.left + frame.width * state.pos.x;
       const sy = frame.top + frame.height * state.pos.y;
       const margin = Math.min(32, viewport.width * 0.12, viewport.height * 0.12);
@@ -173,7 +187,10 @@ export function installTouchInput({
       if (sx < viewport.left + margin) panX = viewport.left + margin - sx;
       else if (sx > viewport.right - margin) panX = viewport.right - margin - sx;
       if (sy < viewport.top + margin) panY = viewport.top + margin - sy;
-      else if (sy > viewport.bottom - margin) panY = viewport.bottom - margin - sy;
+      else {
+        const bottom = viewport.bottom - (zoom.keyboardInset || 0);
+        if (sy > bottom - margin) panY = bottom - margin - sy;
+      }
       if (panX || panY) zoom.panBy(panX, panY);
     }
     renderCursor();
@@ -210,35 +227,51 @@ export function installTouchInput({
         renderCursor();
       }
       if (event.cancelable) event.preventDefault();
-      endDrag();
       const touches = event.targetTouches;
       const count = touches.length;
       if (!count) return;
+      // Changing the finger count ends a drag, never turns it into a tap.
+      const moved = Boolean(gesture?.moved || gesture?.drag || gesture?.held);
+      endDrag();
       const p = center(touches);
-      const direct = mode() === 'direct' && !state.buttons;
+      const direct = mode() === 'direct';
+      const secondTap = !direct && count === 1 && lastTap &&
+        Math.hypot(p.x - lastTap.x, p.y - lastTap.y) <= 32;
+      forgetTap();
       if (document.activeElement !== softKeyboard) stage.focus({ preventScroll: true });
-      gesture = { count, last: p, start: p, direct, moved: false, drag: false };
+      gesture = { count, last: p, start: p, direct, moved, drag: false };
       if (count >= 3) {
         gesture.kind = 'pan';
       } else if (count === 2) {
-        gesture.kind = 'pair';
+        gesture.kind = direct ? 'viewport' : 'pair';
         gesture.span = span(touches);
         gesture.startSpan = gesture.span;
-        gesture.target = direct ? pointAt(p.x, p.y) : state.pos;
-        if (gesture.target) state.pos = gesture.target;
       } else if (direct) {
         const target = pointAt(p.x, p.y);
-        if (target) state.pos = target;
-        else gesture = null;
+        if (!target) {
+          gesture = null;
+          return;
+        }
+        state.pos = target;
+        holdTimer = setTimeout(() => {
+          if (!zoom.frame) return;
+          gesture.held = true;
+          click(2);
+          if (ring) {
+            ring.style.left = p.x + 'px';
+            ring.style.top = p.y + 'px';
+            ring.animate([{ opacity: 0.9, scale: 0.7 }, { opacity: 0, scale: 1.4 }], 380);
+          }
+        }, 480);
       } else {
         moveTrackpad(0, 0);
         pointer('move', 0, modifiers());
-        if (!state.buttons) {
+        if (secondTap && !state.buttons) {
           holdTimer = setTimeout(() => {
-            if (!gesture) return;
+            if (!zoom.frame) return;
             gesture.drag = true;
             pointer('down', 0, modifiers());
-          }, 480);
+          }, 150);
         }
       }
     },
@@ -252,7 +285,7 @@ export function installTouchInput({
       if (event.cancelable) event.preventDefault();
       const g = gesture;
       const touches = event.targetTouches;
-      if (touches.length !== g.count) return;
+      if (touches.length !== g.count || g.held) return;
       const p = center(touches);
       const dx = p.x - g.last.x,
         dy = p.y - g.last.y;
@@ -266,17 +299,17 @@ export function installTouchInput({
           // Lock once using cumulative motion: spread zooms, parallel motion scrolls.
           g.kind = totalSpread >= totalTravel * 0.7 && totalSpread >= 10 ? 'pinch' : 'scroll';
         }
-        if (g.kind === 'pinch') {
+        if (g.kind === 'pinch' || g.kind === 'viewport') {
           if (g.span > 0) zoom.zoomAt((zoom.scale * distance) / g.span, g.last, p);
           if (!g.direct) {
             clampCursorToViewport();
           }
-        } else if (g.target) {
+        } else {
           send({ type: 'wheel', ...state.pos, dx: -dx, dy: -dy, modifiers: modifiers() });
         }
         g.span = distance;
       } else {
-        if (!g.moved && travel < 3) return;
+        if (!g.moved && travel < (g.direct ? 8 : 3)) return;
         clearTimeout(holdTimer);
         if (g.kind === 'pan') {
           zoom.panBy(dx, dy);
@@ -304,20 +337,21 @@ export function installTouchInput({
       if (event.cancelable) event.preventDefault();
       clearTimeout(holdTimer);
       if (event.targetTouches.length) return;
-      if (gesture.drag) endDrag();
-      else if (gesture.kind === 'pinch' || gesture.kind === 'pan') {
-        if (!gesture.direct) {
-          clampCursorToViewport();
-          pointer('move', 0, modifiers());
+      const g = gesture;
+      if (g.drag) endDrag();
+      else if (!g.moved && !g.held && zoom.frame) {
+        if (g.count === 1) {
+          click(0);
+          if (!g.direct) {
+            lastTap = g.start;
+            tapTimer = setTimeout(forgetTap, 320);
+          }
+        } else if (!g.direct && g.count <= 3) {
+          click(g.count === 2 ? 2 : 1);
         }
-      } else if (
-        !gesture.moved &&
-        (gesture.count === 1 || gesture.target)
-      ) {
-        const button = gesture.count === 2 ? 2 : 0;
-        pulseCursorClick();
-        pointer('down', button, modifiers());
-        pointer('up', button, modifiers());
+      } else if (!g.direct && (g.kind === 'pinch' || g.kind === 'pan')) {
+        clampCursorToViewport();
+        pointer('move', 0, modifiers());
       }
       gesture = null;
     },
@@ -326,6 +360,7 @@ export function installTouchInput({
 
   stage.addEventListener('touchcancel', () => {
     endDrag();
+    forgetTap();
     gesture = null;
   });
 
@@ -438,6 +473,7 @@ export function installTouchInput({
     clearHudAvoidance: () => statsHud?.classList.remove('cursor-near'),
     moveTrackpad,
     cancelGesture() {
+      forgetTap();
       clearTimeout(holdTimer);
       gesture = null;
     },

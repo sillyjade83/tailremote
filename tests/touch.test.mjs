@@ -310,7 +310,7 @@ test('zoomed trackpad edge movement auto-pans viewport', () => {
   h.dispatchTouch('touchend', []);
 });
 
-test('trackpad tap, move, and 480ms long-press drag', () => {
+test('trackpad tap, relative movement, and double-tap hold drag', () => {
   const clock = createFakeClock();
   try {
     const h = createTouchHarness({ initialMode: 'trackpad', initialPos: { x: 0.5, y: 0.5 } });
@@ -327,7 +327,8 @@ test('trackpad tap, move, and 480ms long-press drag', () => {
     clock.advance(100);
     assert.equal(h.touchCursor.classList.contains('pressed'), false);
 
-    // Move >= 3px before 480ms cancels hold timer and does not click
+    // A fresh stroke moves without pressing a button.
+    clock.advance(350)
     h.pointerEvents.length = 0;
     const posBefore = { ...h.state.pos };
     h.dispatchTouch('touchstart', [[200, 400]]);
@@ -339,10 +340,13 @@ test('trackpad tap, move, and 480ms long-press drag', () => {
     assert.equal(h.pointerEvents.some((e) => e.action === 'down'), false);
     assert.equal(h.state.buttons, 0);
 
-    // Hold >= 480ms enters drag mode, moves while held, releases on touchend
+    // Hold the second tap to drag, release on lift.
+    h.dispatchTouch('touchstart', [[200, 400]]);
+    h.dispatchTouch('touchend', []);
+    clock.advance(80);
     h.pointerEvents.length = 0;
     h.dispatchTouch('touchstart', [[200, 400]]);
-    clock.advance(479);
+    clock.advance(149);
     assert.equal(h.pointerEvents.some((e) => e.action === 'down'), false);
     clock.advance(1);
     assert.equal(h.state.buttons, 1);
@@ -384,6 +388,63 @@ test('direct mode tap and drag emit expected pointer transitions', () => {
   );
 });
 
+test('direct double-tap and long press click at the contact, without a trailing left click', () => {
+  const clock = createFakeClock();
+  try {
+    const h = createTouchHarness({ initialMode: 'direct' });
+    for (let i = 0; i < 2; i++) {
+      h.dispatchTouch('touchstart', [[100, 400]]);
+      h.dispatchTouch('touchend', []);
+    }
+    h.dispatchTouch('touchstart', [[100, 400]]);
+    h.dispatchTouch('touchmove', [[102, 403]]);
+    clock.advance(480);
+    h.dispatchTouch('touchmove', [[120, 420]]);
+    h.dispatchTouch('touchend', []);
+    assert.deepEqual(h.pointerEvents.map(e => [e.action, e.button]), [
+      ['down', 0], ['up', 0], ['down', 0], ['up', 0], ['down', 2], ['up', 2],
+    ]);
+    for (const e of h.pointerEvents) assert.deepEqual(e.pos, { x: 0.25, y: 0.5 });
+    assert.equal(h.touchCursor.hidden, true);
+  } finally {
+    clock.restore();
+  }
+});
+
+test('direct pair cancels a pending hold and pans and pinches locally through staggered lifts', () => {
+  const clock = createFakeClock();
+  try {
+    const h = createTouchHarness({ initialMode: 'direct' });
+    h.dispatchTouch('touchstart', [[150, 400]]);
+    clock.advance(300);
+    h.dispatchTouch('touchstart', [[150, 400], [250, 400]]);
+    clock.advance(500);
+    h.dispatchTouch('touchmove', [[100, 400], [300, 400]]);
+    assert.equal(h.zoom.scale, 2);
+    const left = h.zoom.frame.left;
+    h.dispatchTouch('touchmove', [[120, 400], [320, 400]]);
+    assert.equal(h.zoom.frame.left, left + 20);
+    h.dispatchTouch('touchend', [[120, 400]]);
+    h.dispatchTouch('touchmove', [[150, 420]]);
+    h.dispatchTouch('touchend', []);
+    h.dispatchTouch('touchstart', [[150, 400], [250, 400]]);
+    h.dispatchTouch('touchend', []);
+    assert.deepEqual(h.pointerEvents, []);
+    assert.deepEqual(h.sent, []);
+  } finally {
+    clock.restore();
+  }
+});
+
+test('trackpad three-finger tap clicks middle once and ignores staggered lifts', () => {
+  const h = createTouchHarness();
+  h.dispatchTouch('touchstart', [[100, 400], [200, 400], [300, 400]]);
+  h.dispatchTouch('touchend', [[100, 400], [200, 400]]);
+  h.dispatchTouch('touchend', [[100, 400]]);
+  h.dispatchTouch('touchend', []);
+  assert.deepEqual(h.pointerEvents.map(e => [e.action, e.button]), [['down', 1], ['up', 1]]);
+});
+
 test('two-finger tap emits right click (button = 2)', () => {
   const h = createTouchHarness({ initialMode: 'trackpad' });
   h.dispatchTouch('touchstart', [[160, 400], [240, 400]]);
@@ -411,11 +472,13 @@ test('touchcancel mid-drag releases button with zero stuck buttons', () => {
     assert.equal(h.touch.isTouchGestureActive(), false);
     assert.equal(h.pointerEvents.at(-1).action, 'up');
 
-    // Trackpad long-press drag interrupted by touchcancel
+    // Trackpad double-tap drag interrupted by touchcancel
     h.setMode('trackpad');
     h.pointerEvents.length = 0;
     h.dispatchTouch('touchstart', [[200, 400]]);
-    clock.advance(480);
+    h.dispatchTouch('touchend', []);
+    h.dispatchTouch('touchstart', [[200, 400]]);
+    clock.advance(150);
     assert.equal(h.state.buttons, 1);
     h.dispatchTouch('touchcancel', []);
     assert.equal(h.state.buttons, 0);

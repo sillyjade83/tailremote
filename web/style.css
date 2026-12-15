@@ -1949,6 +1949,18 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
 #viewer:has(#connection:not([hidden])) #touchCursor {
   display: none;
 }
+#touchRing {
+  position: fixed;
+  z-index: 8;
+  width: 52px;
+  height: 52px;
+  margin: -26px;
+  pointer-events: none;
+  opacity: 0;
+  border-radius: 50%;
+  border: 2px solid white;
+  box-shadow: 0 0 0 2px #2563eb, 0 0 12px #0006;
+}
 #touchCursor {
   position: absolute;
   top: 0;
