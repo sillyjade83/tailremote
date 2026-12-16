@@ -202,7 +202,9 @@ void Session::startVideoLocked(VideoCodec codec, H264Profile h264Profile, Captur
             vf.is_keyframe = p.key ? 1 : 0;
             tailrtc_send_video_frame_ex(transport_, &vf);
         },
-        [this](RECT b) { input_.setBounds(b); },
+        [this](RECT b) {
+            if (auto msg = input_.setBounds(b); !msg.empty()) sendMessage(msg);
+        },
         [this] { closed_.store(true, std::memory_order_release); },
         [this](bool embedded) {
             sendMessage(embedded ? R"({"type":"cursor-embedded","embedded":true})"
@@ -415,7 +417,7 @@ bool Session::switchDisplay(Display display, std::optional<int> fps, std::option
         std::lock_guard dlock(displayIdMutex_);
         displayId_ = display_.id;
     }
-    input_.setBounds(display_.bounds);
+    if (auto msg = input_.setBounds(display_.bounds, true); !msg.empty()) sendMessage(msg);
     return true;
 }
 

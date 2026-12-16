@@ -98,3 +98,25 @@ test('invalid UTF-16 is rejected before transmitting even a valid prefix', async
   assert.equal(sent.length, 1);
   p.close();
 });
+
+test('debug acknowledgments do not gate motion, and a stale epoch cannot replace a newer one', () => {
+  const events = [], sent = [];
+  const debug = {
+    reset() {}, close() {},
+    sent: e => events.push(e.action),
+    receive: msg => events.push(msg.type),
+  };
+  const channel = { readyState: 'open', send: data => sent.push(JSON.parse(data)) };
+  const p = inputProtocol(channel, () => {}, debug);
+  p.open();
+  assert.equal(sent[0].touchDebug, true);
+  p.receive({ type: 'InputCapabilities', v: 2, keys: true, nativeTouch: true, maxContacts: 1, epoch: 4 });
+  for (const action of ['down', 'update', 'update', 'up']) p.contact({ id: 0, action, x: 0, y: 0 });
+  assert.deepEqual(sent.slice(1).map(m => [m.seq, m.epoch]), [[1,4], [2,4], [3,4], [4,4]]);
+  for (let seq = 1; seq <= 4; seq++) p.receive({ v: 2, type: 'TouchResult', seq });
+  assert.equal(events.filter(e => e === 'TouchResult').length, 4);
+  for (const epoch of [5, 4]) p.receive({ type: 'TouchGeometry', v: 2, epoch });
+  p.contact({ id: 0, action: 'down', x: 0, y: 0 });
+  assert.equal(sent.at(-1).epoch, 5);
+  p.close();
+});

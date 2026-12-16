@@ -19,7 +19,7 @@ export function* textChunks(value, limit) {
 }
 
 export function inputProtocol(channel, onChange, debug) {
-  let touchSeq = 0;
+  let touchSeq = 0, epoch;
   let features = legacyInput;
   let seq = 0;
   let pending;
@@ -72,13 +72,22 @@ export function inputProtocol(channel, onChange, debug) {
       if (msg.type === 'InputCapabilities') {
         clearTimeout(helloTimer);
         debug?.receive(msg);
+        if (Number.isSafeInteger(msg.epoch)) epoch = msg.epoch;
         const maxBytes = Math.min(768, msg.maxBytes);
         publish({
           keys: msg.keys === true,
           nativeTouch: msg.nativeTouch === true && msg.maxContacts >= 1,
           text: msg.text === true && Number.isInteger(maxBytes) && maxBytes >= 4,
-          maxBytes,
+          maxBytes, epoch,
         });
+      } else if (msg.type === 'TouchGeometry') {
+        if (Number.isSafeInteger(msg.epoch) && msg.epoch > (epoch ?? 0)) {
+          debug?.receive(msg);
+          // Finish the old gesture with the old epoch. The host has already
+          // cancelled it, and will ignore any remaining old frames.
+          publish({ ...features, epoch: msg.epoch });
+          epoch = msg.epoch;
+        }
       } else if (msg.type === 'TouchResult') {
         debug?.receive(msg);
       } else if (msg.type === 'TouchError') {
@@ -91,7 +100,7 @@ export function inputProtocol(channel, onChange, debug) {
     },
     contact(event) {
       if (closed || (!features.nativeTouch && event.action !== 'cancel')) return false;
-      if (send({ ...event, type: 'TouchInput', seq: debug ? ++touchSeq : undefined })) {
+      if (send({ ...event, type: 'TouchInput', epoch, seq: debug ? ++touchSeq : undefined })) {
         debug?.sent(event);
         return true;
       }

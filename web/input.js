@@ -538,7 +538,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
   return {
     releaseAll,
     setCapabilities(next) {
-      if (!next || (features?.nativeTouch && !next.nativeTouch) || !next.keys) releaseAll();
+      if (!next || (features?.nativeTouch && !next.nativeTouch) || !next.keys || next.epoch !== features?.epoch) releaseAll();
       features = next;
       for (const listener of capabilityListeners) listener(features);
     },

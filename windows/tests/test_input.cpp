@@ -144,6 +144,35 @@ void testNegotiatedInput() {
     }
 }
 
+void testTouchEpochAndTrace() {
+    RecordedSink sink;
+    Input input(RECT{-1920, -100, 0, 980}, &RecordedSink::callback, &sink, &RecordedSink::touch);
+    auto caps = input.receive(R"({"type":"InputHello","v":2,"touchDebug":true})");
+    CHECK(caps.find("\"epoch\":1") != std::string::npos);
+    constexpr auto down = R"({"type":"TouchInput","v":2,"action":"down","id":0,"seq":1,"epoch":1,"x":0.5,"y":0.5})";
+    auto ack = input.receive(down);
+    CHECK(ack.find("\"type\":\"TouchResult\"") != std::string::npos);
+    CHECK(ack.find("\"received\":1,\"accepted\":1,\"active\":0") != std::string::npos);
+    CHECK(sink.contacts.back().ptPixelLocation.x == -961);
+    CHECK(sink.contacts.back().ptPixelLocation.y == 440);
+    CHECK(input.setBounds({-1920, -100, 0, 980}).empty());
+    CHECK(input.setBounds({0, 0, 3840, 2160}).find("\"epoch\":2") != std::string::npos);
+    CHECK(sink.contacts.back().pointerFlags & POINTER_FLAG_CANCELED);
+    CHECK(input.receive(down).find("TouchGeometry") != std::string::npos);
+    CHECK(sink.contacts.size() == 2);
+    input.receive(R"({"type":"TouchInput","v":2,"action":"down","id":0,"epoch":2,"x":0.5,"y":0.5})");
+    CHECK(sink.contacts.back().ptPixelLocation.x == 1920);
+    CHECK(sink.contacts.back().ptPixelLocation.y == 1080);
+    input.receive(R"({"type":"TouchInput","v":2,"action":"cancel","id":0,"epoch":1})");
+    CHECK(sink.contacts.size() == 3);
+    auto up = input.receive(R"({"type":"TouchInput","v":2,"action":"up","id":0,"epoch":2,"x":0.5,"y":0.5})");
+    CHECK(up.find("\"active\":-1") != std::string::npos);
+    CHECK(sink.contacts.size() == 5);
+    auto late = input.receive(R"({"type":"TouchInput","v":2,"action":"update","id":0,"epoch":2,"x":0.5,"y":0.5})");
+    CHECK(late.find("TouchError") != std::string::npos);
+    CHECK(sink.contacts.size() == 5);
+}
+
 void testScanCodeMapping() {
     RecordedSink sink;
     Input input(RECT{0, 0, 1920, 1080}, &RecordedSink::callback, &sink);
@@ -702,6 +731,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     testNegotiatedInput();
+    testTouchEpochAndTrace();
     testScanCodeMapping();
     testHeldKeysRepeatReleaseAndMalformed();
     testMouseButtonsAndXButtons();

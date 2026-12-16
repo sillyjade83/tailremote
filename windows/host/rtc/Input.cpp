@@ -341,12 +341,19 @@ bool Input::cancelTouch() {
 }
 void Input::expireTouch(uint64_t now) {
     std::lock_guard lock(mutex_);
-    if (contact_ >= 0 && now >= lastUpdate_ && now - lastUpdate_ >= 2000) cancelTouch();
+    if (contact_ < 0) return;
+    if ((now >= lastUpdate_ && now - lastUpdate_ >= 2000) || !touchAvailable()) cancelTouch();
 }
-void Input::setBounds(RECT bounds) {
+std::string Input::geometryMessage() const {
+    return R"({"type":"TouchGeometry","v":2,"epoch":)" + std::to_string(epoch_) + "}";
+}
+std::string Input::setBounds(RECT bounds, bool displayChanged) {
     std::lock_guard lock(mutex_);
-    if (!EqualRect(&bounds, &bounds_)) cancelTouch();
+    if (!displayChanged && EqualRect(&bounds, &bounds_)) return {};
+    cancelTouch();
     bounds_ = bounds;
+    ++epoch_;
+    return negotiated_ ? geometryMessage() : std::string{};
 }
 
 bool Input::writeText(const std::string& text) {
@@ -391,6 +398,7 @@ std::string Input::receive(std::string_view message) {
         const bool available = touchAvailable();
         return std::string(R"({"type":"InputCapabilities","v":2,"keys":true,"text":true,"maxBytes":768,"maxContacts":1,"nativeTouch":)")
             + (available ? "true" : "false") + ",\"touchError\":" + std::to_string(touchError_)
+            + ",\"epoch\":" + std::to_string(epoch_)
             + ",\"touchDebug\":" + (touchDebug_ ? "true}" : "false}");
     }
     if (type == "TouchInput") {
@@ -410,6 +418,10 @@ std::string Input::receive(std::string_view message) {
             return data;
         };
         if (!v2 || !negotiated_ || !e["id"].isInt() || id < 0 || id > UINT32_MAX) return reply("protocol");
+        // Pre-epoch v2 viewers omit this field. A delayed old frame must
+        // never move or cancel a contact on a newly selected desktop.
+        if (e.contains("epoch") && (!e["epoch"].isInt() || uint64_t(e.i64("epoch", 0)) != epoch_))
+            return geometryMessage();
         if (action == "cancel" && contact_ == id)
             return cancelTouch() ? reply() : reply("cancel", touchError_);
         const bool down = action == "down";

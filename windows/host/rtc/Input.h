@@ -14,12 +14,13 @@ public:
     explicit Input(RECT bounds, InputSink sink = nullptr, void* sinkCtx = nullptr, TouchSink touchSink = nullptr)
         : bounds_(bounds), sink_(sink), sinkCtx_(sinkCtx), touchSink_(touchSink) {}
     ~Input() { release(); }
-    void setBounds(RECT bounds);
+    std::string setBounds(RECT bounds, bool displayChanged = false);
     std::string receive(std::string_view message);
     void expireTouch(uint64_t now);
     void receiveBinary(const uint8_t* data, size_t len);
     void release();
 private:
+    std::string geometryMessage() const;
     bool touchAvailable();
     bool injectTouch(int64_t id, POINT point, UINT32 flags);
     bool cancelTouch();
@@ -37,6 +38,7 @@ private:
     std::mutex mutex_;
     bool touchDebug_ = false;
     DWORD touchError_ = 0;
+    uint64_t epoch_ = 1;
     uint64_t touchReceived_ = 0, touchAccepted_ = 0;
     int64_t contact_ = -1;
     POINT lastPoint_{};
