@@ -87,7 +87,7 @@ std::wstring findFileRecursive(const std::wstring& root, const wchar_t* filename
 DriverSpec resolveDriverSpec() {
     auto spec = pinnedSpec();
     std::string body;
-    if (httpGetString(updater::kManifestUrl, body, 3000)) {
+    if (httpGetString(updater::kDriverManifestUrl, body, 3000)) {
         auto doc = JsonDoc::parse(body);
         const auto key = driverPlatformKey();
         if (auto d = doc["drivers"][key]; d.isObject()) {

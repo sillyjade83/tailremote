@@ -7,7 +7,8 @@ final class AppUpdater {
     static let shared = AppUpdater()
     static let didChangeNotification = Notification.Name("TailRemoteAppUpdaterDidChange")
 
-    static let manifestURL = URL(string: "https://updates.tailremote.com/latest.json")!
+    // This fork has no trusted host feed. Upstream bundles replace the custom viewer.
+    private let manifestURL: URL?
 
     enum State: Equatable {
         case idle
@@ -32,9 +33,11 @@ final class AppUpdater {
     private let cachedInitialVersion: String?
 
     init(
+        manifestURL: URL? = nil,
         makeSessionConfiguration: @escaping () -> URLSessionConfiguration = { .ephemeral },
         executableURLProvider: @escaping @Sendable () -> URL? = { InstalledAppBundle.currentProcessExecutableURL() }
     ) {
+        self.manifestURL = manifestURL
         self.makeSessionConfiguration = makeSessionConfiguration
         self.executableURLProvider = executableURLProvider
         self.cachedInitialVersion = InstalledAppBundle.resolve(executableURL: executableURLProvider())?.version
@@ -121,6 +124,12 @@ final class AppUpdater {
 
     @discardableResult
     func checkForUpdates(manual: Bool, showAlerts: Bool = true) async -> String? {
+        guard manifestURL != nil else {
+            guard manual else { return nil }
+            let message = "Install a custom-ui host build to update TailRemote."
+            if showAlerts { showInfoAlert(title: "TailRemote", body: message) }
+            return message
+        }
         switch state {
         case .checking, .downloading, .verifying, .installing:
             return nil
@@ -271,6 +280,7 @@ final class AppUpdater {
     }
 
     func install(release: UpdateRelease) {
+        guard manifestURL != nil else { return }
         activeTask?.cancel()
         lastAvailableRelease = release
         let target: InstalledAppBundle
@@ -355,7 +365,7 @@ final class AppUpdater {
             summary: summary,
             context: context,
             rawError: rawError,
-            status: "currentVersion=\(currentVersion), manifestURL=\(Self.manifestURL.absoluteString)"
+            status: "currentVersion=\(currentVersion), manifestURL=\(manifestURL?.absoluteString ?? "disabled")"
         )
     }
 }
@@ -371,7 +381,8 @@ extension AppUpdater {
         let session = URLSession(configuration: config)
         defer { session.finishTasksAndInvalidate() }
 
-        var request = URLRequest(url: Self.manifestURL)
+        guard let manifestURL else { throw URLError(.unsupportedURL) }
+        var request = URLRequest(url: manifestURL)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {

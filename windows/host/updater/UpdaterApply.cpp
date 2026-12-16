@@ -288,6 +288,10 @@ ApplyResult downloadAndApplyUpdate(const UpdateInfo& info,
                                    const std::function<void(ApplyStage)>& onStage,
                                    const std::function<void(double)>& onProgress) {
     ApplyResult res;
+    if (!*kAppManifestUrl || !isNewerVersion(info.version, currentVersion())) {
+        res.error = "No newer custom-ui host update available.";
+        return res;
+    }
     if (info.urls.empty() || !detail::isValidSha256Hex(info.sha256)) {
         res.error = "Invalid update metadata";
         return res;

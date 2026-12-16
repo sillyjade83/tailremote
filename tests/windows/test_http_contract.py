@@ -237,6 +237,15 @@ class HTTPContract(unittest.TestCase):
             try: file.unlink(); return True
             except PermissionError: return False
         self.wait(released)
+    def test_custom_host_rejects_upstream_installs(self):
+        check = self.post('/api/update/check')
+        self.assertEqual(check[0], 200, check)
+        result = json.loads(check[2])
+        self.assertFalse(result['updateAvailable'])
+        self.assertIn('custom-ui', result['error'])
+        for body in (b'{}', b'{"manual":true}'):
+            self.assertEqual(self.post('/api/update/install', body)[0], 409)
+
     def test_static_mime_head_traversal(self):
         for path in ['/', '/display/1']:
             r = self.request(path); self.assertEqual(r[0], 200); self.assertEqual(r[2], self.index)

@@ -7,7 +7,11 @@
 
 namespace tv::updater {
 
-inline constexpr const wchar_t* kManifestUrl = L"https://updates.tailremote.com/latest.json";
+inline constexpr const wchar_t* kDriverManifestUrl = L"https://updates.tailremote.com/latest.json";
+
+// Upstream packages replace Web/ and do not contain this fork's viewer.
+// Keep app updates disabled until custom-ui has its own trusted feed.
+inline constexpr const wchar_t* kAppManifestUrl = L"";
 
 struct UpdateInfo {
     std::string version;
@@ -102,7 +106,7 @@ std::string computeFileSha256(const std::wstring& filePath);
 // Checks whether a PE file has a valid Authenticode signature via WinVerifyTrust.
 bool isAuthenticodeSigned(const std::wstring& filePath);
 
-// Checks https://updates.tailremote.com/latest.json for an update.
+// Checks the configured application feed, independent of the driver catalog.
 CheckResult checkForUpdates(const std::string& resolvedLang, bool manual,
                             const std::string& skippedVersion,
                             const std::wstring& manifestUrlOverride = L"");

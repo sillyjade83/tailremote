@@ -155,7 +155,12 @@ CheckResult checkForUpdates(const std::string& resolvedLang, bool manual,
     res.currentVersion = currentVersion();
 
     std::string body, err;
-    const std::wstring url = manifestUrlOverride.empty() ? std::wstring(kManifestUrl) : manifestUrlOverride;
+    const std::wstring url = manifestUrlOverride.empty() ? std::wstring(kAppManifestUrl) : manifestUrlOverride;
+    if (url.empty()) {
+        res.ok = !manual;
+        if (manual) res.error = "Install a custom-ui host build to update TailRemote.";
+        return res;
+    }
     if (!httpGetToString(url, body, err)) {
         res.error = err;
         return res;
@@ -400,6 +405,7 @@ CheckResult RemoteManager::checkNow(const std::string& resolvedLang, bool manual
 bool RemoteManager::installAvailable(bool relaunchPanel,
                                      unsigned long panelPid,
                                      const std::string& manualRefreshLang) {
+    if (!*kAppManifestUrl) return false;
     bool needsManualRefresh = false;
     {
         std::lock_guard lock(impl_->mutex);
