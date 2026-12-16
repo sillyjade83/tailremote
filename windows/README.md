@@ -4,7 +4,9 @@ Install via the single-file `TailRemote-windows-x64-setup.exe` installer (or ext
 
 ## Command-line build
 
-Use PowerShell, CMake 3.24+, Visual Studio 2022 C++ Build Tools with the target architecture and a recent Windows 10/11 SDK. The IDE is optional. The build script verifies downloaded SDKs and headers and writes intermediate files under LocalAppData/TailRemoteBuild.
+See [viewer updates and recovery](../docs/viewer-updates.md) for custom-ui deployment and version checks.
+
+Use PowerShell, Python 3, CMake 3.24+, Visual Studio 2022 C++ Build Tools with the target architecture and a recent Windows 10/11 SDK. The IDE is optional. The build script verifies downloaded SDKs and headers and writes intermediate files under LocalAppData/TailRemoteBuild.
 
 ```powershell
 .\windows\build.ps1 -Architecture x64
