@@ -1,5 +1,5 @@
 pkgname=tailremote
-pkgver=2.0.0
+pkgver=$(cat "${TAILREMOTE_SRC_DIR:-${startdir}/../../..}/VERSION")
 pkgrel=1
 pkgdesc="Pure-C11 remote desktop host for Hyprland, Omarchy & Wayland over Tailscale"
 arch=('x86_64' 'aarch64')
@@ -46,7 +46,7 @@ package() {
     install -Dm644 "${root}/linux/packaging/tailremote.desktop" \
         "${pkgdir}/usr/share/applications/tailremote.desktop"
     install -dm755 "${pkgdir}/usr/share/tailremote/web"
-    cp -a "${root}/web/." "${pkgdir}/usr/share/tailremote/web/"
+    cp -a "${srcdir}/build/web/." "${pkgdir}/usr/share/tailremote/web/"
     python3 "${root}/scripts/minify-web.py" "${pkgdir}/usr/share/tailremote/web"
     install -dm755 "${pkgdir}/usr/share/icons/hicolor/scalable/apps"
     ln -s /usr/share/tailremote/web/icon.svg \

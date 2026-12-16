@@ -74,12 +74,14 @@ app="$PWD/.build/TailRemote.app"
 
 rm -rf "$app/Contents/Frameworks"
 mkdir -p "$app/Contents/"{MacOS,Resources,Library/LaunchDaemons}
-cp Packaging/Info.plist "$app/Contents/Info.plist"
+version=$(cat ../VERSION)
+sed "s/@VERSION@/$version/g" Packaging/Info.plist > "$app/Contents/Info.plist"
 rm -f "$app/Contents/Resources/Assets.car"
 cp Packaging/TailRemote.icns "$app/Contents/Resources/"
 cp Packaging/com.reddawn.tailremote.daemon.plist "$app/Contents/Library/LaunchDaemons/"
 cp "$products/TailRemote" "$app/Contents/MacOS/"
 rsync -a --delete ../web/ "$app/Contents/Resources/Web/"
+python3 ../scripts/stamp-web.py "$app/Contents/Resources/Web" "$version"
 
 if [[ "$configuration" == "release" ]]; then
     # Served dynamically (180x180 PNG cached from TailRemote.icns) by Server.swift.

@@ -151,11 +151,11 @@ target_include_directories(tailremote PRIVATE
   "${TR_SHARED_DIR}"
   "${CMAKE_CURRENT_BINARY_DIR}"
 )
-if(NOT DEFINED TAILREMOTE_VERSION)
-  set(TAILREMOTE_VERSION "2.0.0")
-endif()
+include(../scripts/viewer.cmake)
+stage_viewer("${CMAKE_CURRENT_BINARY_DIR}/web")
 target_compile_definitions(tailremote PRIVATE
   TAILREMOTE_VERSION="${TAILREMOTE_VERSION}"
+  TAILREMOTE_BUILD="${TAILREMOTE_BUILD}"
   TAILREMOTE_HAS_VAAPI=1
   _GNU_SOURCE
 )

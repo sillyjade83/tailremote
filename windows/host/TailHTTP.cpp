@@ -423,7 +423,8 @@ bool Server::staticFile(const std::string& path, Response& res) const {
         if (c < 0x80) ext.push_back(static_cast<char>(c));
         else { ext.clear(); break; }
     }
-    static const Fields types{{".html","text/html"},{".js","text/javascript"},{".css","text/css"},
+    static const Fields types{{".webmanifest","application/manifest+json"},{".json","application/json"},
+                              {".html","text/html"},{".js","text/javascript"},{".css","text/css"},
                               {".webp","image/webp"},{".png","image/png"},{".svg","image/svg+xml"}};
     auto it = types.find(lower(ext));
     return res.file(file, it == types.end() ? "application/octet-stream" : it->second);

@@ -711,7 +711,7 @@ def _minify_dir(web_dir: str, use_esbuild: bool = True) -> int:
                     print(f"JS syntax check failed after bundle: {app_js}\n{res.stderr}", file=sys.stderr)
                     return 1
             for name in os.listdir(web_dir):
-                if name.endswith(".js") and name != "app.js":
+                if name.endswith(".js") and name not in ("app.js", "sw.js", "service-worker.js"):
                     os.remove(os.path.join(web_dir, name))
                     removed_js.add(name)
             bundled_js = True

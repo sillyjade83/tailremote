@@ -140,7 +140,7 @@ void replyEmpty(Res& res, int status) {
     res.set_content("{}", "application/json");
 }
 void writeUpdateStatus(MutJsonVal out, const updater::RemoteSnapshot& s) {
-    out.set("current", s.current);
+    out.set("current", s.current).set("build", TAILREMOTE_BUILD);
     const char* stateStr = "idle";
     switch (s.phase) {
     case updater::RemotePhase::Idle:        stateStr = "idle"; break;
@@ -627,6 +627,15 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, const bool& test,
     srv.Post("/api/displays/{id}/mode",displayModeRoute);
     registerSessionRoutes(srv, isDirect, test, local, available, mutex, net, rtc, transfer,
                           sessions, directCfg, lastSessionError, lastSessionErrorAtMs, idleSince);
+    srv.Get("/version.json", [web](const Req& r, Res& res) {
+        // Read the actual staged viewer even if someone copied a mismatched Web tree.
+        const std::string host = TAILREMOTE_VERSION "+" TAILREMOTE_BUILD;
+        res.set_header("X-TailRemote-Host", host);
+        if (r.has_header("x-tailremote-viewer")) {
+            res.set_header("X-TailRemote-Viewer-Match", r.get_header_value("x-tailremote-viewer") == host ? "1" : "0");
+        }
+        if (!res.file(fs::join(web, L"version.json"), "application/json")) res.status = 404;
+    });
     srv.Get("/icon-180.png", [web](const Req&, Res& res){
         if (res.file(fs::join(web, L"icon-180.png"), "image/png")) return;
         auto png = cachedAppleTouchIconPng();

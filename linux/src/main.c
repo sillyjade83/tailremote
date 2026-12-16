@@ -23,10 +23,6 @@
 #include <time.h>
 #include <unistd.h>
 
-#ifndef TAILREMOTE_VERSION
-#define TAILREMOTE_VERSION "2.0.0"
-#endif
-
 static volatile sig_atomic_t g_stop = 0;
 
 static void on_signal(int sig) {
@@ -44,6 +40,18 @@ static bool dir_has_index(const char *dir) {
 }
 
 static void resolve_default_web_dir(char *out, size_t cap) {
+    // Prefer the viewer staged with this executable over a checkout in cwd.
+    char exe[PATH_MAX];
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+    if (n > 0 && (size_t)n < sizeof(exe) - 1) {
+        exe[n] = 0;
+        char *slash = strrchr(exe, '/');
+        if (slash) {
+            *slash = 0;
+            int len = snprintf(out, cap, "%s/web", exe);
+            if (len > 0 && (size_t)len < cap && dir_has_index(out)) return;
+        }
+    }
     const char *candidates[] = {
         "web",
         "../web",

@@ -6,10 +6,6 @@
 #include "tr_tailscale.h"
 #include "wol/tr_wol.h"
 
-#ifndef TAILREMOTE_VERSION
-#define TAILREMOTE_VERSION "2.0.0"
-#endif
-
 typedef enum {
     TR_TAB_TAILSCALE = 0,
     TR_TAB_DIRECT = 1,

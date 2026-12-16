@@ -79,7 +79,7 @@ class HTTPContract(unittest.TestCase):
         self.index = b'<!doctype html><title>HTTP contract fixture</title>'
         (self.web / 'index.html').write_bytes(self.index)
         (self.root / 'private.txt').write_bytes(b'private parent resource')
-        for name in ['app.js', 'style.css', 'image.webp', 'icon.png', 'icon.svg', 'app.webmanifest']:
+        for name in ['app.js', 'style.css', 'image.webp', 'icon.png', 'icon.svg', 'app.webmanifest', 'version.json', 'sw.js']:
             (self.web / name).write_bytes(('fixture:' + name).encode())
         self.log = open(self.root / 'host.log', 'w')
         self.proc = subprocess.Popen([str(EXE), str(self.web), str(self.files)], stdin=subprocess.PIPE,
@@ -246,14 +246,24 @@ class HTTPContract(unittest.TestCase):
         for body in (b'{}', b'{"manual":true}'):
             self.assertEqual(self.post('/api/update/install', body)[0], 409)
 
+    def test_version_handshake(self):
+        def handshake(viewer):
+            return self.request('/version.json', headers={'X-TailRemote-Viewer': viewer})[1]
+        headers = handshake('1.0.0+12345678')
+        self.assertEqual(headers['x-tailremote-viewer-match'], '0')
+        host = headers['x-tailremote-host']
+        self.assertRegex(host, r'^\d+\.\d+\.\d+\+[0-9a-f]{16}$')
+        self.assertEqual(handshake(host)['x-tailremote-viewer-match'], '1')
+
     def test_static_mime_head_traversal(self):
         for path in ['/', '/display/1']:
             r = self.request(path); self.assertEqual(r[0], 200); self.assertEqual(r[2], self.index)
             self.assertEqual(r[1]['content-type'], 'text/html; charset=utf-8')
             self.assertEqual(r[1]['x-frame-options'], 'DENY'); self.assertEqual(r[1]['x-content-type-options'], 'nosniff')
-        for file, mime in [('app.js', 'text/javascript'), ('style.css','text/css'), ('image.webp','image/webp'), ('icon.png','image/png'), ('icon.svg','image/svg+xml'), ('app.webmanifest','application/octet-stream')]:
+        for file, mime in [('app.js', 'text/javascript'), ('style.css','text/css'), ('image.webp','image/webp'), ('icon.png','image/png'), ('icon.svg','image/svg+xml'), ('app.webmanifest','application/manifest+json'), ('version.json','application/json'), ('sw.js','text/javascript')]:
             with self.subTest(file=file):
                 r = self.request('/'+file); self.assertEqual(r[0], 200); self.assertEqual(r[1]['content-type'], mime)
+                self.assertEqual(r[1]['cache-control'], 'no-store')
                 self.assertEqual(r[2], ('fixture:'+file).encode()); head=self.request('/'+file, 'HEAD'); self.assertEqual(head[0],200); self.assertEqual(head[2], b''); self.assertEqual(int(head[1]['content-length']),len(r[2]))
         for p in ['/../private.txt', '/%2e%2e/private.txt', '/sub/file.js', '/missing.js']:
             self.assertEqual(self.request(p)[0], 404)

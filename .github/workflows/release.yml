@@ -72,10 +72,8 @@ jobs:
           VER=$(xcodebuild -version | tr '\n' '-' | tr -cs 'A-Za-z0-9._-' '_')
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
 
-      - name: Set macOS bundle version
-        run: |
-          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${{ needs.meta.outputs.version }}" macos/Packaging/Info.plist
-          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ needs.meta.outputs.version }}" macos/Packaging/Info.plist
+      - name: Verify release version
+        run: test "$(cat VERSION)" = "${{ needs.meta.outputs.version }}"
 
       - name: Import Apple Developer ID certificate (if configured)
         env:

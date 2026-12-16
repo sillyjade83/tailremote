@@ -1,0 +1,44 @@
+"""Stamp the staged viewer and its discovery endpoint from the same inputs."""
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def identity(version):
+    if not re.fullmatch(r'(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}', version):
+        raise SystemExit(f'Expected a stable semantic version, got {version!r}')
+    digest = hashlib.sha256(version.encode())
+    for path in sorted((ROOT / 'web').iterdir()):
+        if path.is_file():
+            digest.update(path.name.encode())
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return dict(channel='custom-ui', version=version, build=digest.hexdigest()[:16])
+
+
+def stamp(directory, info):
+    if directory.resolve() == (ROOT / 'web').resolve():
+        raise SystemExit('Stamp a staged copy, never the source tree')
+    payload = json.dumps(info, separators=(',', ':'))
+    key = info['build']
+    index = directory / 'index.html'
+    html = index.read_text(encoding='utf-8')
+    html = html.replace('<head>', f'<head>\n    <meta name="tailremote-build" content="{key}" />')
+    for name in ('app.js', 'style.css'):
+        html = html.replace(f'"/{name}"', f'"/{name}?build={key}"')
+    index.write_text(html, encoding='utf-8')
+    # A cached importScripts dependency could otherwise resurrect an old worker.
+    (directory / 'service-worker.js').write_bytes((directory / 'sw.js').read_bytes())
+    (directory / 'build.js').write_text(f'export const running = {payload};\n', encoding='utf-8')
+    (directory / 'version.json').write_text(payload + '\n', encoding='utf-8')
+
+
+if __name__ == '__main__':
+    info = identity(sys.argv[2])
+    if sys.argv[1] == '--hash':
+        print(info['build'])
+    else:
+        stamp(Path(sys.argv[1]), info)

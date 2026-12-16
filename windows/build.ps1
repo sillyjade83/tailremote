@@ -1,13 +1,14 @@
 [CmdletBinding()]
 param(
     [ValidateSet('x64')][string]$Architecture='x64',
-    [string]$Version='2.0.0',
+    [string]$Version=(Get-Content -Raw "$PSScriptRoot/../VERSION").Trim(),
     [string]$Cache=(Join-Path $env:LOCALAPPDATA 'TailRemoteBuild'),
     [switch]$Tests,
     [switch]$UnitTests,
     [switch]$HttpTests
 )
 $ErrorActionPreference='Stop'
+$Version=$Version -replace '^[vV]', ''
 $root=Split-Path $PSScriptRoot -Parent
 New-Item -ItemType Directory -Force $Cache | Out-Null
 $Cache=(Resolve-Path $Cache).Path

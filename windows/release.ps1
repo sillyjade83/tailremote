@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [ValidateSet('x64')][string]$Architecture='x64',
-    [string]$Version='2.0.0',
+    [string]$Version=(Get-Content -Raw "$PSScriptRoot/../VERSION").Trim(),
     [string]$Cache=(Join-Path $env:LOCALAPPDATA 'TailRemoteBuild'),
     [string]$OutputDir=(Join-Path (Split-Path $PSScriptRoot -Parent) 'dist'),
     [string]$SignThumbprint=$env:SIGN_THUMBPRINT,
@@ -9,6 +9,7 @@ param(
     [switch]$SkipBuild
 )
 $ErrorActionPreference='Stop'
+$Version=$Version -replace '^[vV]', ''
 $root=Split-Path $PSScriptRoot -Parent
 
 $signToolPath=$null
@@ -74,6 +75,10 @@ try {
         Invoke-CodeSign $dst
     }
     Copy-Item -LiteralPath (Join-Path $out 'Web') -Destination (Join-Path $bundle 'Web') -Recurse -Force
+    $identity = Get-Content -Raw (Join-Path $bundle 'Web\version.json') | ConvertFrom-Json
+    if ($identity.version -ne $expectedVer -or $identity.channel -ne 'custom-ui' -or !$identity.build) {
+        throw 'Staged Web identity does not match the requested custom-ui release.'
+    }
     $stagedIcon180 = Join-Path $bundle 'Web\icon-180.png'
     if (Test-Path -LiteralPath $stagedIcon180) { Remove-Item -LiteralPath $stagedIcon180 -Force }
     $minifyScript = Join-Path $root 'scripts\minify-web.py'

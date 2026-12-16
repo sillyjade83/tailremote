@@ -115,6 +115,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
 
     tr_jb_kv_obj_begin(&jb, "update");
     tr_jb_kv_str(&jb, "current", TAILREMOTE_VERSION);
+    tr_jb_kv_str(&jb, "build", TAILREMOTE_BUILD);
     tr_jb_kv_str(&jb, "state", "idle");
     tr_jb_obj_end(&jb);
 

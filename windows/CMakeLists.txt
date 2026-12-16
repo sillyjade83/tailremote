@@ -1,12 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
-set(TAILREMOTE_VERSION "2.0.0" CACHE STRING "Release version (e.g. 1.0.2 or v1.0.2)")
-string(REGEX REPLACE "^[vV]" "" _tv_ver "${TAILREMOTE_VERSION}")
-if(_tv_ver MATCHES "^([0-9]+\\.[0-9]+\\.[0-9]+)")
-  set(TV_NUMERIC_VERSION "${CMAKE_MATCH_1}")
-else()
-  set(TV_NUMERIC_VERSION "2.0.0")
-endif()
-project(TailRemoteWindows VERSION ${TV_NUMERIC_VERSION} LANGUAGES C CXX RC)
+include(../scripts/viewer.cmake)
+project(TailRemoteWindows VERSION ${TAILREMOTE_VERSION} LANGUAGES C CXX RC)
 function(tv_add_version_rc target desc internal orig)
   set(TV_FILE_DESCRIPTION "${desc}")
   set(TV_INTERNAL_NAME "${internal}")
@@ -88,7 +82,8 @@ add_library(rtc STATIC
 )
 target_include_directories(rtc PRIVATE ../shared)
 set_target_properties(rtc PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
-target_compile_definitions(rtc PUBLIC _WIN32_WINNT=0x0A00)
+target_compile_definitions(rtc PUBLIC _WIN32_WINNT=0x0A00
+  TAILREMOTE_VERSION="${TAILREMOTE_VERSION}" TAILREMOTE_BUILD="${TAILREMOTE_BUILD}")
 target_compile_options(rtc PUBLIC /utf-8)
 target_link_libraries(rtc PUBLIC media tailrtc ws2_32 iphlpapi
   ole32 oleaut32 crypt32 bcrypt advapi32 shell32 user32 gdi32 shlwapi uuid mf mfplat mfuuid d3dcompiler dwmapi winmm)
@@ -184,10 +179,7 @@ target_link_options(tailremote-cli PRIVATE /NODEFAULTLIB /ENTRY:mainCRTStartup /
 target_link_libraries(tailremote-cli PRIVATE kernel32)
 set_target_properties(tailremote-cli PROPERTIES OUTPUT_NAME "tailremote" SUFFIX ".com")
 
-add_custom_target(sync_web ALL
-  COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:TailRemote>/Web"
-  COMMAND ${CMAKE_COMMAND} -E copy_directory
-    "${CMAKE_CURRENT_SOURCE_DIR}/../web" "$<TARGET_FILE_DIR:TailRemote>/Web")
+stage_viewer("$<TARGET_FILE_DIR:TailRemote>/Web")
 
 add_executable(TailRemote.Setup WIN32 Packaging/Icon.rc installer/SetupBootstrap.c installer/LzmaBcj.c installer/app.manifest)
 tv_add_version_rc(TailRemote.Setup "TailRemote Setup" "TailRemote.Setup" "TailRemote-Setup.exe")

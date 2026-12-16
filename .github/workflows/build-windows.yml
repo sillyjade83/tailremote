@@ -60,15 +60,9 @@ jobs:
         id: meta
         shell: pwsh
         run: |
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -match '^[vV]?(\d+\.\d+\.\d+)') {
-            $version = $Matches[1]
-          } else {
-            $cmake = Get-Content -LiteralPath 'windows/CMakeLists.txt' -Raw
-            if ($cmake -match 'set\(TAILREMOTE_VERSION\s+"([^"]+)"') {
-              $version = $Matches[1] -replace '^[vV]', ''
-            } else {
-              $version = '1.1.0'
-            }
+          $version = (Get-Content -Raw VERSION).Trim()
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and ($env:GITHUB_REF_NAME -replace '^[vV]', '') -ne $version) {
+            throw "Release tag does not match VERSION"
           }
           "version=$version" >> $env:GITHUB_OUTPUT
           "cache=$env:RUNNER_TEMP\TailRemoteBuild" >> $env:GITHUB_OUTPUT

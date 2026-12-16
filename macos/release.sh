@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 arch=${ARCH:-$(uname -m)}
-version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Packaging/Info.plist)
+version=$(cat ../VERSION)
 dist="$PWD/dist"
 mkdir -p "$dist"
 
