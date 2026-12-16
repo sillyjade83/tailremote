@@ -516,11 +516,13 @@ LRESULT CALLBACK liveWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-void pumpMessages(DWORD ms) {
+void pumpMessages(DWORD ms, bool ignorePackets = false) {
     const ULONGLONG deadline = GetTickCount64() + ms;
     MSG msg{};
     while (GetTickCount64() < deadline) {
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            if (ignorePackets && (msg.message == WM_KEYDOWN || msg.message == WM_KEYUP)
+                && msg.wParam == VK_PACKET) continue;
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -543,7 +545,7 @@ void liveTap(Input& input, std::string_view code, bool useBinary = false) {
     pumpMessages(30);
 }
 
-void testLiveSendInput() {
+void testLiveSendInput(bool textOnly = false) {
     WNDCLASSW wc{};
     wc.lpfnWndProc = liveWndProc;
     wc.hInstance = GetModuleHandleW(nullptr);
@@ -562,6 +564,11 @@ void testLiveSendInput() {
     SetFocus(hwnd);
     pumpMessages(100);
     if (GetForegroundWindow() != hwnd) {
+        if (textOnly) {
+            std::puts("SKIP live text test: foreground focus unavailable");
+            DestroyWindow(hwnd);
+            return;
+        }
         std::fprintf(stderr, "FAIL: live test window did not acquire foreground focus (interactive desktop required)\n");
         DestroyWindow(hwnd);
         std::exit(1);
@@ -579,6 +586,31 @@ void testLiveSendInput() {
             DestroyWindow(hwnd);
         }
     } guard{&input, origLayout, hwnd};
+
+    // The target controls whether injected Unicode packets become text.
+    CHECK(input.receive(R"({"type":"InputHello","v":2})").find("InputCapabilities") != std::string::npos);
+    CHECK(GetForegroundWindow() == hwnd);
+    auto result = input.receive(R"({"type":"TextInput","v":2,"seq":1,"text":"\u4e2d\ud83d\ude00"})");
+    CHECK(result.find("\"ok\":true") != std::string::npos);
+    pumpMessages(150);
+    CHECK(cap.chars == L"\u4e2d\U0001F600");
+    cap.chars.clear();
+    CHECK(GetForegroundWindow() == hwnd);
+    result = input.receive(R"({"type":"TextInput","v":2,"seq":2,"text":"\u4e2d"})");
+    CHECK(result.find("\"ok\":true") != std::string::npos);
+    pumpMessages(150, true);
+    CHECK(cap.chars.empty());
+
+    // Wait beyond the longest Windows keyboard repeat delay.
+    CHECK(GetForegroundWindow() == hwnd);
+    cap.keydowns.clear();
+    input.receive(makeJsonKey(true, "Backspace"));
+    pumpMessages(1200);
+    input.receive(makeJsonKey(false, "Backspace"));
+    pumpMessages(50);
+    CHECK(cap.keydowns.size() == 1 && cap.keydowns.front() == VK_BACK);
+    std::puts("PASS live Unicode, packet filtering and injected repeat checks");
+    if (textOnly) return;
 
     // Spanish layout live test
     {
@@ -661,6 +693,10 @@ void testLiveSendInput() {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc > 1 && std::strcmp(argv[1], "--live-text") == 0) {
+        testLiveSendInput(true);
+        return 0;
+    }
     testNegotiatedInput();
     testScanCodeMapping();
     testHeldKeysRepeatReleaseAndMalformed();

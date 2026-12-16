@@ -90,6 +90,13 @@ jobs:
           python tests/windows/test_http_contract.py --host "$httpHost"
           if ($LASTEXITCODE -ne 0) { throw 'Windows HTTP contract tests failed' }
 
+      - name: Check live text delivery on the hosted Windows desktop
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          & (Join-Path "${{ steps.build.outputs.out_dir }}" 'test_input.exe') --live-text
+          if ($LASTEXITCODE -ne 0) { throw 'Windows live text checks failed' }
+
       - name: Package unsigned Windows x64 release artifacts
         shell: pwsh
         run: |
