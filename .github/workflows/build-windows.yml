@@ -34,6 +34,17 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Compare the Windows touch API parameters
+        if: github.event_name == 'workflow_dispatch'
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cl /nologo /std:c++20 windows\tests\swipe-probe.cpp user32.lib || exit /b 1
+          for %%m in (0 1 2 4 7) do swipe-probe.exe 1 1 %%m
+          for %%m in (0 1 7) do swipe-probe.exe 1 0 %%m
+          swipe-probe.exe 2 1 0
+          swipe-probe.exe 2 1 7
+
       - name: Cache Mbed TLS (Windows x64)
         uses: actions/cache@v4
         with:
