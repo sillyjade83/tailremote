@@ -94,8 +94,16 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: |
-          & (Join-Path "${{ steps.build.outputs.out_dir }}" 'test_input.exe') --live-text
+          $result = & (Join-Path "${{ steps.build.outputs.out_dir }}" 'test_input.exe') --live-text
           if ($LASTEXITCODE -ne 0) { throw 'Windows live text checks failed' }
+          if ($result -match '^SKIP live') {
+            Write-Output "::warning::$result"
+          } elseif ($result -match '^PASS live') {
+            Write-Output "::notice::$result"
+          } else {
+            throw 'Missing Windows live text test result'
+          }
+          $result >> $env:GITHUB_STEP_SUMMARY
 
       - name: Package unsigned Windows x64 release artifacts
         shell: pwsh
