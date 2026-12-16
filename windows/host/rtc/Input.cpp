@@ -292,7 +292,8 @@ bool Input::injectTouch(POINT point, UINT32 flags) {
         }
     }
     if (ok && (flags & POINTER_FLAG_DOWN)) owner = this;
-    if (flags & POINTER_FLAG_UP) owner = nullptr;
+    // Retain ownership across a failed UP until the cancellation attempt.
+    if ((flags & POINTER_FLAG_UP) && (ok || (flags & POINTER_FLAG_CANCELED))) owner = nullptr;
     if (ok) lastPoint_ = point;
     return ok;
 }
@@ -384,22 +385,25 @@ std::string Input::receive(std::string_view message) {
         contact_ = id;
         lastUpdate_ = GetTickCount64();
         if (action == "up") {
-            const bool ok = injectTouch(point, POINTER_FLAG_UP);
+            if (!injectTouch(point, POINTER_FLAG_UP)) {
+                cancelTouch();
+                return touchError;
+            }
             contact_ = -1;
-            if (!ok) return touchError;
         }
         return {};
     }
-    if (!sink_) syncDesktop();
     if (type == "TextInput") {
         const auto seq = e["seq"].isInt() ? e.i64("seq") : 0;
         const auto text = e.str("text");
         const bool expected = negotiated_ && v2 && seq > 0 && uint64_t(seq) == nextText_;
+        if (expected && !sink_) syncDesktop();
         const bool ok = expected && text.size() <= 768 && writeText(text);
         if (expected) ++nextText_;
         return std::string(R"({"type":"TextResult","v":2,"seq":)") + std::to_string(seq)
             + (ok ? R"(,"ok":true})" : R"(,"ok":false,"error":"invalid sequence, text or injection failure"})");
     }
+    if (!sink_) syncDesktop();
     if (type == "key") {
         if (action == "down" || action == "up") {
             handleKey(e.str("code"), action == "down");
@@ -412,10 +416,11 @@ std::string Input::receive(std::string_view message) {
         int64_t button = 0;
         if (type == "pointer") {
             if (action == "down" || action == "up") {
+                if (e.contains("button") && !e["button"].isInt()) return {};
                 button = e.i64("button", 0);
                 if (button < 0 || button >= static_cast<int64_t>(kMouseButtonCount)) return {};
             }
-            const int64_t rawSeq = e.i64("seq", 0);
+            const int64_t rawSeq = e["seq"].isInt() ? e.i64("seq") : 0;
             const uint32_t seq = rawSeq > 0 ? static_cast<uint32_t>(rawSeq) : 0;
             if (seq != 0) {
                 if (action == "move" && hasPointerSeq_ && static_cast<int32_t>(seq - lastPointerSeq_) <= 0) return {};
@@ -433,6 +438,7 @@ std::string Input::receive(std::string_view message) {
             coord(xv, bounds_.left, bounds_.right, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN),
             coord(yv, bounds_.top, bounds_.bottom, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN));
         if (type == "wheel") {
+            if (!std::isfinite(e.num("dy")) || !std::isfinite(e.num("dx"))) return {};
             auto dy = LONG(std::clamp(-e.num("dy", 0.), -2000., 2000.));
             auto dx = LONG(std::clamp(e.num("dx", 0.), -2000., 2000.));
             if (dy) mouse(MOUSEEVENTF_WHEEL, 0, 0, dy);

@@ -26,9 +26,11 @@ namespace {
 struct RecordedSink {
     std::vector<INPUT> events;
     std::vector<POINTER_INFO> contacts;
+    bool failUp = false;
     static bool touch(void* ctx, const POINTER_TOUCH_INFO& info) {
-        static_cast<RecordedSink*>(ctx)->contacts.push_back(info.pointerInfo);
-        return true;
+        auto* sink = static_cast<RecordedSink*>(ctx);
+        sink->contacts.push_back(info.pointerInfo);
+        return !(sink->failUp && info.pointerInfo.pointerFlags == POINTER_FLAG_UP);
     }
     static void callback(void* ctx, UINT count, const INPUT* ev) {
         auto* self = static_cast<RecordedSink*>(ctx);
@@ -114,6 +116,16 @@ void testNegotiatedInput() {
     CHECK(sink.contacts.back().pointerFlags & POINTER_FLAG_CANCELED);
     CHECK(input.receive(down).empty());
     CHECK(input.receive(R"({"type":"TouchInput","v":2,"action":"cancel","id":17})").empty());
+    CHECK(sink.contacts.back().pointerFlags & POINTER_FLAG_CANCELED);
+    CHECK(input.receive(down).empty());
+    sink.failUp = true;
+    CHECK(!input.receive(R"({"type":"TouchInput","v":2,"action":"up","id":17,"x":1,"y":0})").empty());
+    CHECK(sink.contacts.back().pointerFlags & POINTER_FLAG_CANCELED);
+    CHECK(input.receive(down).empty());
+    input.setBounds(RECT{0, 0, 100, 200});
+    CHECK(sink.contacts.back().pointerFlags & POINTER_FLAG_CANCELED);
+    CHECK(input.receive(down).empty());
+    CHECK(!input.receive(R"({"type":"TouchInput","v":2,"action":"update","id":17,"x":"oops","y":0})").empty());
     CHECK(sink.contacts.back().pointerFlags & POINTER_FLAG_CANCELED);
     CHECK(sink.events.empty());
 
