@@ -294,6 +294,7 @@ bool Input::touchAvailable() {
 
 bool Input::injectTouch(int64_t id, POINT point, UINT32 flags) {
     std::lock_guard lock(injectionMutex);
+    attemptedPoint_ = point;
     if (owner && owner != this) {
         touchError_ = ERROR_BUSY;
         return false;
@@ -301,7 +302,9 @@ bool Input::injectTouch(int64_t id, POINT point, UINT32 flags) {
     POINTER_TOUCH_INFO info{};
     auto& pi = info.pointerInfo;
     pi.pointerType = PT_TOUCH;
-    pi.pointerId = 1;
+    // InitializeTouchInjection(1, ...) reserves only zero-based slot 0.
+    // The browser ID identifies the gesture on the wire, never the slot.
+    pi.pointerId = 0;
     pi.ptPixelLocation = point;
     pi.pointerFlags = flags;
     bool ok = false;
@@ -318,7 +321,7 @@ bool Input::injectTouch(int64_t id, POINT point, UINT32 flags) {
                     flags & POINTER_FLAG_UP ? "up" : "update";
                 char line[256];
                 std::snprintf(line, sizeof line,
-                    "TailRemote InjectTouchInput session=%lu thread=%lu id=%lld ptr=1 %s xy=%ld,%ld flags=%x result=%d error=%lu\n",
+                    "TailRemote InjectTouchInput session=%lu thread=%lu id=%lld ptr=0 %s xy=%ld,%ld flags=%x result=%d error=%lu\n",
                     touchApi().session, GetCurrentThreadId(), id, action, point.x, point.y, flags, int(ok), touchError_);
                 OutputDebugStringA(line);
             }
@@ -414,7 +417,7 @@ std::string Input::receive(std::string_view message) {
             std::snprintf(data, sizeof data,
                 R"({"v":2,"type":"%s","id":%lld,"seq":%lld,"received":%llu,"accepted":%llu,"active":%lld,"x":%ld,"y":%ld,"error":"%s","win32":%lu})",
                 reason ? "TouchError" : "TouchResult", id, e.i64("seq", 0), touchReceived_, touchAccepted_,
-                contact_, lastPoint_.x, lastPoint_.y, reason ? reason : "", error);
+                contact_, attemptedPoint_.x, attemptedPoint_.y, reason ? reason : "", error);
             return data;
         };
         if (!v2 || !negotiated_ || !e["id"].isInt() || id < 0 || id > UINT32_MAX) return reply("protocol");
@@ -428,7 +431,9 @@ std::string Input::receive(std::string_view message) {
         if (down ? contact_ >= 0 : contact_ != id) return reply("contact");
         auto x = e["x"], y = e["y"];
         auto reject = [&](const char* reason, DWORD error) {
+            const POINT failed = attemptedPoint_;
             cancelTouch();
+            attemptedPoint_ = failed;
             return reply(reason, error);
         };
         if ((!down && action != "update" && action != "up") ||

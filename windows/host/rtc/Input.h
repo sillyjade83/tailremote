@@ -41,7 +41,7 @@ private:
     uint64_t epoch_ = 1;
     uint64_t touchReceived_ = 0, touchAccepted_ = 0;
     int64_t contact_ = -1;
-    POINT lastPoint_{};
+    POINT lastPoint_{}, attemptedPoint_{};
     uint64_t lastUpdate_ = 0;
     uint64_t nextText_ = 1;
     bool negotiated_ = false;

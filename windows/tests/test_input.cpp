@@ -107,7 +107,7 @@ void testNegotiatedInput() {
     CHECK(sink.contacts.back().ptPixelLocation.x == -1 && sink.contacts.back().ptPixelLocation.y == -100);
     CHECK(input.receive(R"({"type":"TouchInput","v":2,"action":"up","id":17,"x":1,"y":0})").empty());
     CHECK(sink.contacts.back().pointerFlags == POINTER_FLAG_UP);
-    for (const auto& pi : sink.contacts) CHECK(pi.pointerId == 1 && pi.pointerType == PT_TOUCH);
+    for (const auto& pi : sink.contacts) CHECK(pi.pointerId == 0 && pi.pointerType == PT_TOUCH);
     CHECK(input.receive(down).empty());
     input.expireTouch(GetTickCount64() + 2100);
     CHECK(sink.contacts.back().pointerFlags == (POINTER_FLAG_CANCELED | POINTER_FLAG_UP));
