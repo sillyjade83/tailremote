@@ -117,7 +117,7 @@ try {
     if(Test-Path -LiteralPath $zipPath){ Remove-Item -LiteralPath $zipPath -Force }
     if ($pythonExe) {
         $zipScript = @'
-import os, struct, sys, zipfile, zlib
+import json, os, struct, sys, zipfile, zlib
 
 root, dst = sys.argv[1], sys.argv[2]
 base = os.path.dirname(root)
@@ -175,10 +175,24 @@ else:
             out.write(fname + zi.extra + zi.comment)
         cd_size = out.tell() - cd_offset
         out.write(struct.pack("<4sHHHHIIH", b"PK\x05\x06", 0, 0, len(entries), len(entries), cd_size, cd_offset, 0))
-    with zipfile.ZipFile(dst, "r") as z:
-        bad = z.testzip()
-        if bad is not None:
-            raise RuntimeError(f"ZIP integrity check failed on {bad}")
+
+with zipfile.ZipFile(dst) as z:
+    bad = z.testzip()
+    if bad is not None:
+        raise RuntimeError(f"ZIP integrity check failed on {bad}")
+    web = "TailRemote/Web/"
+    info = json.loads(z.read(web + "version.json"))
+    key = info["build"].encode("ascii")
+    index = z.read(web + "index.html")
+    for resource in (b"/app.js?build=", b"/style.css?build="):
+        if resource + key not in index:
+            raise RuntimeError("ZIP contains an unversioned or mismatched viewer document")
+    entry = z.read(web + "app.js")
+    if key not in entry or b"/api/update/install" in entry:
+        raise RuntimeError("ZIP contains a mismatched or legacy viewer")
+    worker = z.read(web + "sw.js")
+    if b"unregister" not in worker or worker != z.read(web + "service-worker.js"):
+        raise RuntimeError("ZIP is missing the worker retirement scripts")
 '@
         & $pythonExe @pythonArgs -c $zipScript $bundle $zipPath
         if ($LASTEXITCODE -ne 0) { throw "Failed to create ZIP archive at $zipPath" }

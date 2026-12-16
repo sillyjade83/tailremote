@@ -254,6 +254,10 @@ class HTTPContract(unittest.TestCase):
         host = headers['x-tailremote-host']
         self.assertRegex(host, r'^\d+\.\d+\.\d+\+[0-9a-f]{16}$')
         self.assertEqual(handshake(host)['x-tailremote-viewer-match'], '1')
+        staged = EXE.parent / 'Web' / 'version.json'
+        if staged.exists():
+            info = json.loads(staged.read_bytes())
+            self.assertEqual(host, info['version'] + '+' + info['build'])
 
     def test_static_mime_head_traversal(self):
         for path in ['/', '/display/1']:
