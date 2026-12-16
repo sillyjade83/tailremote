@@ -178,6 +178,7 @@ function createTouchHarness({
     modifiers: () => 0,
     pointAt,
     pointer,
+    contact: (msg) => sent.push(msg),
     send: (msg) => sent.push(msg),
     transmit: (msg) => sent.push(msg),
     emitKey() {},
@@ -362,8 +363,8 @@ test('trackpad tap, relative movement, and double-tap hold drag', () => {
   }
 });
 
-test('direct mode tap and drag emit expected pointer transitions', () => {
-  const h = createTouchHarness({ initialMode: 'direct' });
+test('mouse emulation mode tap and drag emit expected pointer transitions', () => {
+  const h = createTouchHarness({ initialMode: 'mouse' });
   const f = h.zoom.frame;
   const cx = f.left + f.width * 0.25;
   const cy = f.top + f.height * 0.5;
@@ -388,10 +389,10 @@ test('direct mode tap and drag emit expected pointer transitions', () => {
   );
 });
 
-test('direct double-tap and long press click at the contact, without a trailing left click', () => {
+test('mouse emulation double-tap and long press click at the contact, without a trailing left click', () => {
   const clock = createFakeClock();
   try {
-    const h = createTouchHarness({ initialMode: 'direct' });
+    const h = createTouchHarness({ initialMode: 'mouse' });
     for (let i = 0; i < 2; i++) {
       h.dispatchTouch('touchstart', [[100, 400]]);
       h.dispatchTouch('touchend', []);
@@ -411,10 +412,10 @@ test('direct double-tap and long press click at the contact, without a trailing 
   }
 });
 
-test('direct pair cancels a pending hold and pans and pinches locally through staggered lifts', () => {
+test('mouse emulation pair cancels a pending hold and pans and pinches locally through staggered lifts', () => {
   const clock = createFakeClock();
   try {
-    const h = createTouchHarness({ initialMode: 'direct' });
+    const h = createTouchHarness({ initialMode: 'mouse' });
     h.dispatchTouch('touchstart', [[150, 400]]);
     clock.advance(300);
     h.dispatchTouch('touchstart', [[150, 400], [250, 400]]);
@@ -460,7 +461,7 @@ test('touchcancel mid-drag releases button with zero stuck buttons', () => {
   const clock = createFakeClock();
   try {
     // Direct drag interrupted by touchcancel
-    const h = createTouchHarness({ initialMode: 'direct' });
+    const h = createTouchHarness({ initialMode: 'mouse' });
     const f = h.zoom.frame;
     h.dispatchTouch('touchstart', [[f.left + 40, f.top + 40]]);
     h.dispatchTouch('touchmove', [[f.left + 70, f.top + 40]]);
@@ -626,4 +627,37 @@ test('createDesktopView handles fit vs actual pixel scaling and scroll offsets',
   view.setViewMode('fit');
   assert.equal(stageClasses.contains('actualPixels'), false);
   assert.ok(Math.abs(view.frame.width - 1000) < 1e-6);
+});
+
+test('native touch maps zoomed coordinates, preserves IDs and never emits mouse events', () => {
+  const h = createTouchHarness({ initialMode: 'direct' });
+  h.zoom.zoomAt(2, { x: 200, y: 400 });
+  h.zoom.panBy(50, 0);
+  h.dispatchTouch('touchstart', [[50, 400]]);
+  h.dispatchTouch('touchmove', [[250, 400]]);
+  h.dispatchTouch('touchend', []);
+  assert.deepEqual(h.sent, [
+    { id: 1, action: 'down', x: 0.25, y: 0.5 },
+    { id: 1, action: 'update', x: 0.5, y: 0.5 },
+    { id: 1, action: 'up', x: 0.5, y: 0.5 },
+  ]);
+  assert.deepEqual(h.pointerEvents, []);
+});
+
+test('second contact cancels native touch before local pinch and suppresses remaining finger', () => {
+  const h = createTouchHarness({ initialMode: 'direct' });
+  h.dispatchTouch('touchstart', [[150, 400]]);
+  h.dispatchTouch('touchstart', [[150, 400], [250, 400]]);
+  assert.deepEqual(h.sent.map(e => e.action), ['down', 'cancel']);
+  h.dispatchTouch('touchmove', [[100, 400], [300, 400]]);
+  assert.equal(h.zoom.scale, 2);
+  h.dispatchTouch('touchend', [[100, 400]]);
+  h.dispatchTouch('touchmove', [[120, 410]]);
+  h.dispatchTouch('touchend', []);
+  assert.equal(h.sent.length, 2);
+  h.dispatchTouch('touchstart', [[100, 400]]);
+  h.touch.cancelGesture();
+  h.touch.cancelGesture();
+  assert.deepEqual(h.sent.map(e => e.action), ['down', 'cancel', 'down', 'cancel']);
+  assert.deepEqual(h.pointerEvents, []);
 });

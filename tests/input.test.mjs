@@ -301,8 +301,8 @@ test('trackpadGain scales smoothly by frame width while preserving micro-move pr
   assert.equal(trackpadGain(390, NaN), 1);
 });
 
-test('direct double tap sends host click counts at normalized coordinates', () => {
-  const { dispatchStage, sent } = createStageHarness({ touchViewer: true });
+test('mouse emulation double tap sends host click counts at normalized coordinates', () => {
+  const { dispatchStage, sent } = createStageHarness({ touchViewer: true, mode: () => 'mouse' });
   for (let i = 0; i < 2; i++) {
     dispatchStage('touchstart', { targetTouches: [{ clientX: 320, clientY: 540 }] });
     dispatchStage('touchend', { targetTouches: [] });
@@ -334,6 +334,7 @@ test('mobile mode switch saves preference and Windows key strip sends modifiers,
     getPrefs: () => prefs, save: () => saved.push(prefs.touch),
     getHost: () => ({ platform: 'windows' }), closePanel() {},
   });
+  input.setCapabilities({ nativeTouch: true, keys: true });
   mouseButton.onclick();
   assert.equal(mouseButton.attrs['aria-pressed'], 'false');
   mouseButton.onclick();

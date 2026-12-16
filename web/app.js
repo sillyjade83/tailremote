@@ -369,6 +369,7 @@ function startViewer() {
     if (!isSelectionCurrent(generation)) return;
     const prevSession = current;
     const prevCodec = prefs?.codec;
+    input.releaseAll();
     display = next;
     syncCursorBaked();
     let saved = {};
@@ -573,6 +574,7 @@ function startViewer() {
     touchCursor: $('touchCursor'),
     softKeyboard: $('softKeyboard'),
     mode: () => prefs?.touch || 'trackpad',
+    getProtocol: () => current?.protocol,
     getHost,
     send: (data) => current?.sendInput(data) ?? false,
     cancelPending: () => current?.sendInput.cancelPending?.(),

@@ -1,3 +1,4 @@
+import { inputProtocol } from './input-protocol.js';
 import { createJitterBufferController, setViewerOffer, supportsEfficientHEVC } from './codec.js';
 import { api } from './api.js';
 import { t } from './i18n.js';
@@ -278,6 +279,7 @@ export function initSession({
     clearFirstFrameWatchdog(session, false);
     session.sendInput?.cancelPending?.();
     if (session === current) getInput().releaseAll({ cancelPaste: true });
+    session.protocol.close();
     session.pc.close();
     if (session.id) {
       const path = '/api/sessions/' + encodeURIComponent(session.id);
@@ -370,6 +372,18 @@ export function initSession({
         id: null,
       };
       current = session;
+      const protocol = inputProtocol(channel, (features, error) => {
+        if (current !== session) return;
+        getInput().setCapabilities(features);
+        if (error) getTransfer()?.showToast(error, 5000);
+      });
+      session.protocol = protocol;
+      getInput().setCapabilities(null);
+      channel.onopen = () => protocol.open();
+      channel.onclose = () => {
+        protocol.close();
+        if (current === session) getInput().setCapabilities(null);
+      };
       startSlowConnectDiag(session);
       const onDisplayConfigChanged = onDisplayChange(session);
       const directionSwitched = () => {
@@ -378,9 +392,9 @@ export function initSession({
         clearAutoReconnect(true);
         clearFirstFrameWatchdog(session, true);
         ++version;
+        getInput().releaseAll();
+        protocol.close();
         current = null;
-        session.sendInput?.cancelPending?.();
-        getInput().releaseAll({ cancelPaste: true });
         session.pc.close();
         video.srcObject = null;
         resetRemoteCursor();
@@ -391,6 +405,7 @@ export function initSession({
         if (typeof data === 'string' && data.startsWith('{')) {
           try {
             const msg = JSON.parse(data);
+            if (protocol.receive(msg)) return;
             if (msg?.type === 'host-update-state' && current === session) {
               receiveHostUpdate(msg.update);
               return;
@@ -575,12 +590,16 @@ export function initSession({
       pc.oniceconnectionstatechange = () => {
         if (current !== session) return;
         lastIceState = pc.iceConnectionState || 'none';
-        if (lastIceState === 'failed' || lastIceState === 'disconnected') snapshotRtcStats(pc);
+        if (lastIceState === 'failed' || lastIceState === 'disconnected') {
+          getInput().releaseAll();
+          snapshotRtcStats(pc);
+        }
       };
       pc.onconnectionstatechange = () => {
         if (current !== session) return;
         lastConnState = pc.connectionState || 'none';
         lastIceState = pc.iceConnectionState || lastIceState;
+        if (['failed', 'disconnected', 'closed'].includes(pc.connectionState)) getInput().releaseAll();
         if (pc.connectionState === 'connected') {
           clearAutoReconnect(true);
           if (!video.srcObject && stream.getVideoTracks().length > 0) video.srcObject = stream;
@@ -718,7 +737,7 @@ export function initSession({
     clearSlowConnect();
     $('connection').hidden = true;
     refreshSound();
-    if (!panel.open) stage.focus({ preventScroll: true });
+    if (!panel.open && !getInput().isSoftKeyboardOpen()) stage.focus({ preventScroll: true });
     onFirstFrame();
   };
 

@@ -1,0 +1,107 @@
+// One instance per reliable, ordered WebRTC "input" channel. Legacy hosts
+// ignore InputHello and keep accepting their original mouse and key frames.
+export const legacyInput = { keys: true, nativeTouch: false, text: false };
+
+export function* textChunks(value, limit) {
+  const encoder = new TextEncoder();
+  let chunk = '', bytes = 0;
+  for (const character of value.replace(/\r\n?/g, '\n')) {
+    const size = encoder.encode(character).length;
+    if (bytes + size > limit) {
+      yield chunk;
+      chunk = '';
+      bytes = 0;
+    }
+    bytes += size;
+    chunk += character;
+  }
+  if (chunk) yield chunk;
+}
+
+export function inputProtocol(channel, onChange) {
+  let features = legacyInput;
+  let seq = 0;
+  let pending;
+  let closed = false;
+  let helloTimer;
+
+  function publish(next, error) {
+    features = next;
+    if (error) console.warn('[input]', error);
+    onChange(features, error);
+  }
+
+  function send(message) {
+    if (closed || channel.readyState !== 'open') return false;
+    try {
+      channel.send(JSON.stringify({ ...message, v: 2 }));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function finish(error) {
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    const { resolve, reject } = pending;
+    pending = null;
+    if (error) reject(new Error(error));
+    else resolve();
+  }
+
+  function close() {
+    closed = true;
+    clearTimeout(helloTimer);
+    finish('Disconnected. Delivery uncertain.');
+  }
+
+  return {
+    open() {
+      if (closed) return;
+      helloTimer = setTimeout(() => publish(legacyInput, 'Legacy host. Native touch and Send Text unavailable.'), 1500);
+      send({ type: 'InputHello' });
+    },
+    close,
+    receive(msg) {
+      if (closed || msg?.v !== 2) return false;
+      if (msg.type === 'InputCapabilities') {
+        clearTimeout(helloTimer);
+        const maxBytes = Math.min(768, msg.maxBytes);
+        publish({
+          keys: msg.keys === true,
+          nativeTouch: msg.nativeTouch === true && msg.maxContacts >= 1,
+          text: msg.text === true && Number.isInteger(maxBytes) && maxBytes >= 4,
+          maxBytes,
+        });
+      } else if (msg.type === 'TouchError') {
+        publish({ ...features, nativeTouch: false }, 'Native touch rejected. Reconnect to retry.');
+      } else if (msg.type === 'TextResult') {
+        if (pending && msg.seq === seq) finish(msg.ok === true ? null : 'Send failed. Check for partial text.');
+      } else return false;
+      return true;
+    },
+    contact(event) {
+      if (!features.nativeTouch && event.action !== 'cancel') return false;
+      if (send({ ...event, type: 'TouchInput' })) return true;
+      publish({ ...features, nativeTouch: false }, 'Touch connection lost.');
+      return false;
+    },
+    async sendText(value) {
+      if (!features.text || pending || !value) throw new Error('Send Text unavailable.');
+      for (const text of textChunks(value, features.maxBytes)) {
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => {
+            finish('No acknowledgment. Check for partial text.');
+            publish({ ...features, text: false }, 'Text delivery uncertain. Reconnect to retry.');
+          }, 5000);
+          pending = { resolve, reject, timer };
+          if (!send({ type: 'TextInput', seq: ++seq, text })) {
+            finish('Disconnected. Check for partial text.');
+            publish({ ...features, text: false }, 'Send Text disconnected.');
+          }
+        });
+      }
+    },
+  };
+}

@@ -23,21 +23,36 @@ export function installMobileUI({
   const keyBar = $('keyBar');
   const softKeyboard = $('softKeyboard');
 
+  let features;
+  let loggedMouse = false;
   function refreshTouchMode() {
     const prefs = getPrefs();
     if (!touchViewer || !prefs) return;
-    const trackpad = prefs.touch !== 'direct';
+    const mouse = prefs.touch === 'mouse';
+    const trackpad = !mouse && prefs.touch !== 'direct';
+    const label = mouse ? 'Mouse emulation' : trackpad ? t('toolbar.trackpad')
+      : features?.nativeTouch ? t('toolbar.touch') : 'Touch unavailable';
     mouseButton.setAttribute('aria-pressed', String(trackpad));
-    mouseButton.querySelector('.modeLabel').textContent = t(trackpad ? 'toolbar.trackpad' : 'toolbar.touch');
+    mouseButton.setAttribute('aria-label', label);
+    mouseButton.querySelector('.modeLabel').textContent = label;
+    if (mouse && !loggedMouse) console.info('[input] Mouse emulation selected. Drag uses the left mouse button.');
+    loggedMouse = mouse;
     if (trackpad) input.showCursor();
     else input.syncCursor();
   }
 
+  input.onCapabilitiesChange = next => {
+    features = next;
+    refreshTouchMode();
+  };
   mouseButton.onclick = () => {
     const prefs = getPrefs();
     if (!prefs) return;
     input.releaseAll();
-    prefs.touch = prefs.touch === 'direct' ? 'trackpad' : 'direct';
+    if (prefs.touch === 'trackpad') {
+      if (!features?.nativeTouch && !window.confirm('Native touch unavailable. Use mouse emulation? Swiping will drag with the left mouse button.')) return;
+      prefs.touch = features?.nativeTouch ? 'direct' : 'mouse';
+    } else prefs.touch = 'trackpad';
     save();
     refreshTouchMode();
   };

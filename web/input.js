@@ -16,7 +16,9 @@ const modifierBits = {
 const buttonBits = [1, 4, 2, 8, 16];
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
-export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, getHost, onBeforePaste, onRemoteClipboardAction }) {
+export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, getHost, getProtocol, onBeforePaste, onRemoteClipboardAction }) {
+  let features = null;
+  let onCapabilitiesChange;
   const rawTransmit = send;
   let wireButtons = 0;
   function transmit(event) {
@@ -155,7 +157,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     return mask;
   }
   function emitKey(action, code, flags = 0, repeat = false) {
-    if (!code || code === 'Unidentified') return false;
+    if (!code || code === 'Unidentified' || (features?.keys === false && action === 'down')) return false;
     const bit = modifierBits[code] || 0;
     const caps = flags & 16;
     if (action === 'up') {
@@ -461,6 +463,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     pointAt,
     pointer,
     send,
+    contact: event => getProtocol?.()?.contact(event),
     transmit,
     emitKey,
     enqueue,
@@ -528,6 +531,17 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   });
   return {
     releaseAll,
+    setCapabilities(next) {
+      if (features?.nativeTouch && !next?.nativeTouch) releaseAll();
+      features = next;
+      onCapabilitiesChange?.(features);
+    },
+    set onCapabilitiesChange(fn) { onCapabilitiesChange = fn; },
+    sendText(value) {
+      const protocol = getProtocol?.();
+      if (!protocol) return Promise.reject(new Error('Disconnected'));
+      return protocol.sendText(value);
+    },
     sendSas,
     openSoftKeyboard,
     closeSoftKeyboard,

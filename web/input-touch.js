@@ -18,6 +18,7 @@ export function installTouchInput({
   pointAt,
   pointer,
   send,
+  contact,
   transmit,
   emitKey,
   enqueue,
@@ -72,7 +73,7 @@ export function installTouchInput({
   function renderCursor() {
     if (!touchCursor) return;
     const { frame, viewport } = zoom;
-    const visible = Boolean(touchViewer && !hardwarePointer && mode() !== 'direct' && frame && viewport);
+    const visible = Boolean(touchViewer && !hardwarePointer && mode() === 'trackpad' && frame && viewport);
     touchCursor.hidden = !visible;
     if (!visible) {
       if (touchViewer) statsHud?.classList.remove('cursor-near');
@@ -189,6 +190,16 @@ export function installTouchInput({
     pointer('down', 0, modifiers());
   }
 
+  let remote = null;
+  let heartbeat;
+  function endContact(action = 'cancel') {
+    clearInterval(heartbeat);
+    if (!remote) return;
+    const point = remote;
+    remote = null;
+    contact({ ...point, action });
+  }
+
   function endDrag() {
     if (gesture?.drag) pointer('up', 0, modifiers());
     clearTimeout(holdTimer);
@@ -208,14 +219,16 @@ export function installTouchInput({
       if (!count) return;
       // Changing the finger count ends a drag, never turns it into a tap.
       const moved = Boolean(gesture?.moved || gesture?.drag || gesture?.held);
+      endContact();
       endDrag();
       const p = center(touches);
-      const direct = mode() === 'direct';
+      const native = mode() === 'direct';
+      const direct = native || mode() === 'mouse';
       const secondTap = !direct && count === 1 && lastTap &&
         Math.hypot(p.x - lastTap.x, p.y - lastTap.y) <= 32;
       forgetTap();
       if (document.activeElement !== softKeyboard) stage.focus({ preventScroll: true });
-      gesture = { count, last: p, start: p, direct, moved, drag: false };
+      gesture = { count, last: p, start: p, direct, native, moved, drag: false };
       if (count >= 3) {
         gesture.kind = 'pan';
       } else if (count === 2) {
@@ -229,6 +242,16 @@ export function installTouchInput({
           return;
         }
         state.pos = target;
+        if (native) {
+          const point = { id: touches[0].identifier, ...target };
+          if (contact({ ...point, action: 'down' })) {
+            remote = point;
+            heartbeat = setInterval(() => {
+              if (remote) contact({ ...remote, action: 'update' });
+            }, 500);
+          }
+          return;
+        }
         holdTimer = setTimeout(() => {
           if (!zoom.frame) return;
           gesture.held = true;
@@ -262,6 +285,14 @@ export function installTouchInput({
       const p = center(touches);
       const dx = p.x - g.last.x,
         dy = p.y - g.last.y;
+      if (g.native && g.count === 1) {
+        if (remote && remote.id === touches[0].identifier) {
+          state.pos = pointAt(p.x, p.y, true);
+          remote = { id: remote.id, ...state.pos };
+          contact({ ...remote, action: 'update' });
+        }
+        return;
+      }
       const travel = Math.hypot(dx, dy);
       if (g.count === 2) {
         const distance = span(touches);
@@ -310,7 +341,14 @@ export function installTouchInput({
       clearTimeout(holdTimer);
       if (event.targetTouches.length) return;
       const g = gesture;
-      if (g.drag) endDrag();
+      if (g.native && g.count === 1) {
+        const last = event.changedTouches?.[0];
+        if (remote && zoom.frame && last?.identifier === remote.id) {
+          state.pos = pointAt(last.clientX, last.clientY, true);
+          remote = { id: remote.id, ...state.pos };
+        }
+        endContact(zoom.frame ? 'up' : 'cancel');
+      } else if (g.drag) endDrag();
       else if (!g.moved && !g.held && zoom.frame) {
         if (g.count === 1) {
           click(0);
@@ -331,6 +369,7 @@ export function installTouchInput({
   );
 
   stage.addEventListener('touchcancel', () => {
+    endContact();
     endDrag();
     forgetTap();
     gesture = null;
@@ -456,6 +495,7 @@ export function installTouchInput({
     clearHudAvoidance: () => statsHud?.classList.remove('cursor-near'),
     moveTrackpad,
     cancelGesture() {
+      endContact();
       forgetTap();
       clearTimeout(holdTimer);
       gesture = null;
