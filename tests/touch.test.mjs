@@ -76,6 +76,10 @@ function createTouchHarness({
   touchViewer = true,
   initialPos = { x: 0.5, y: 0.5 },
 } = {}) {
+  const animationFrames = new Map();
+  let frameId = 0;
+  globalThis.requestAnimationFrame = cb => { animationFrames.set(++frameId, cb); return frameId; };
+  globalThis.cancelAnimationFrame = id => animationFrames.delete(id);
   const stageListeners = new Map();
   const windowListeners = new Map();
   const videoListeners = new Map();
@@ -206,6 +210,13 @@ function createTouchHarness({
     pointerEvents,
     sent,
     dispatchTouch,
+    pointerCancel() { emit(stageListeners, 'pointercancel', { pointerType: 'touch' }); },
+    frame() {
+      for (const [id, fn] of [...animationFrames]) {
+        animationFrames.delete(id);
+        fn();
+      }
+    },
     setStageRect,
     setMode(next) { curMode = next; },
   };
@@ -651,4 +662,61 @@ test('second contact cancels native touch before local pinch and suppresses rema
   h.touch.cancelGesture();
   assert.deepEqual(h.sent.map(e => e.action), ['down', 'cancel', 'down', 'cancel']);
   assert.deepEqual(h.pointerEvents, []);
+});
+
+test('native movement keeps the last sample per frame, flushes before up and ignores late moves', () => {
+  const h = createTouchHarness({ initialMode: 'direct' });
+  h.dispatchTouch('touchstart', [[100, 400]]);
+  for (const x of [110, 120, 150]) h.dispatchTouch('touchmove', [[x, 400]]);
+  assert.equal(h.sent.length, 1);
+  h.frame();
+  h.dispatchTouch('touchmove', [[200, 400]]);
+  h.frame();
+  h.dispatchTouch('touchmove', [[300, 400]]);
+  h.dispatchTouch('touchend', []);
+  h.dispatchTouch('touchmove', [[310, 400]]);
+  h.frame();
+  assert.deepEqual(h.sent.map(m => [m.action, m.x]), [
+    ['down', 0.25], ['update', 0.375], ['update', 0.5], ['update', 0.75], ['up', 0.75],
+  ]);
+  assert.equal(h.pointerEvents.length, 0);
+});
+
+test('native pointer cancellation, pinch and teardown discard unsent motion exactly once', () => {
+  for (const cancel of [h => h.pointerCancel(), h => h.touch.cancelGesture(),
+                        h => h.dispatchTouch('touchstart', [[100, 400], [160, 400]])]) {
+    const h = createTouchHarness({ initialMode: 'direct' });
+    h.dispatchTouch('touchstart', [[100, 400]]);
+    h.dispatchTouch('touchmove', [[150, 400]]);
+    cancel(h);
+    h.frame();
+    h.dispatchTouch('touchcancel', []);
+    h.dispatchTouch('touchend', []);
+    assert.deepEqual(h.sent.map(m => m.action), ['down', 'cancel']);
+  }
+});
+
+test('native touch ignores letterbox taps and maps CSS positions independently of device DPI', () => {
+  for (const dpr of [1, 1.5, 3]) {
+    const h = createTouchHarness({ initialMode: 'direct', dpr });
+    h.dispatchTouch('touchstart', [[200, 50]]);
+    h.dispatchTouch('touchend', []);
+    assert.equal(h.sent.length, 0);
+    h.dispatchTouch('touchstart', [[200, 400]]);
+    h.dispatchTouch('touchmove', [[200, 700]]);
+    h.frame();
+    h.dispatchTouch('touchend', []);
+    assert.deepEqual(h.sent.map(m => [m.x, m.y]), [[0.5, 0.5], [0.5, 1], [0.5, 1]]);
+  }
+});
+
+test('stationary native contact is refreshed until release', t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const h = createTouchHarness({ initialMode: 'direct' });
+  h.dispatchTouch('touchstart', [[100, 400]]);
+  t.mock.timers.tick(500);
+  t.mock.timers.tick(500);
+  h.dispatchTouch('touchend', []);
+  t.mock.timers.tick(2500);
+  assert.deepEqual(h.sent.map(m => m.action), ['down', 'update', 'update', 'up']);
 });

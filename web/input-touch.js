@@ -179,9 +179,18 @@ export function installTouchInput({
   }
 
   let remote = null;
-  let heartbeat;
+  let heartbeat, movementFrame = null;
+  function flushMovement(send = true) {
+    if (movementFrame === null) return;
+    cancelAnimationFrame(movementFrame);
+    movementFrame = null;
+    if (send && remote) contact({ ...remote, action: 'update' });
+  }
   function endContact(action = 'cancel') {
     clearInterval(heartbeat);
+    // UP follows the final motion. A second finger cancels immediately,
+    // before any queued movement can be injected as part of a pinch.
+    flushMovement(action === 'up');
     if (!remote) return;
     const point = remote;
     remote = null;
@@ -239,7 +248,7 @@ export function installTouchInput({
           if (contact({ ...point, action: 'down' })) {
             remote = point;
             heartbeat = setInterval(() => {
-              if (remote) contact({ ...remote, action: 'update' });
+              if (remote && movementFrame === null) contact({ ...remote, action: 'update' });
             }, 500);
           }
           return;
@@ -281,7 +290,7 @@ export function installTouchInput({
         if (remote && remote.id === (touches[0].identifier >>> 0)) {
           state.pos = pointAt(p.x, p.y, true);
           remote = { id: remote.id, ...state.pos };
-          contact({ ...remote, action: 'update' });
+          if (movementFrame === null) movementFrame = requestAnimationFrame(() => flushMovement());
         }
         return;
       }
@@ -360,11 +369,15 @@ export function installTouchInput({
     { passive: false },
   );
 
-  stage.addEventListener('touchcancel', () => {
+  function cancelTouches() {
     endContact();
     endDrag();
     forgetTap();
     gesture = null;
+  }
+  stage.addEventListener('touchcancel', cancelTouches);
+  stage.addEventListener('pointercancel', event => {
+    if (event.pointerType === 'touch') cancelTouches();
   });
 
   return {

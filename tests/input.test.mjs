@@ -603,3 +603,20 @@ test('long modifier hold releases without latching even without a chord', t => {
   assert.equal(input.hasModifier('MetaLeft'), false);
   assert.deepEqual(sent.map(e => e.action), ['down', 'up']);
 });
+
+test('disconnect and display changes terminate native contact and discard late updates', () => {
+  for (const next of [null, { nativeTouch: true, keys: true, epoch: 2 }]) {
+    const contacts = [];
+    const { input, dispatchStage } = createStageHarness({
+      touchViewer: true, getProtocol: () => ({ contact: event => contacts.push(event) }),
+    });
+    input.setCapabilities({ nativeTouch: true, keys: true, epoch: 1 });
+    const event = { targetTouches: [{ identifier: 4, clientX: 40, clientY: 40 }] };
+    dispatchStage('touchstart', event);
+    dispatchStage('touchmove', event);
+    input.setCapabilities(next);
+    dispatchStage('touchmove', event);
+    dispatchStage('touchend', { targetTouches: [] });
+    assert.deepEqual(contacts.map(c => c.action), ['down', 'cancel']);
+  }
+});

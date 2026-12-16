@@ -647,6 +647,9 @@ def main() -> int:
               };
               RTCPeerConnection.prototype.setRemoteDescription = () => Promise.resolve();
             """}, session_id=session_id)
+            if cdp.evaluate("!!document.getElementById('touchDebug')", session_id):
+                raise RuntimeError("Touch diagnostics enabled by default")
+            cdp.evaluate("history.replaceState(null, '', location.pathname + '?touchDebug=1')", session_id)
             cdp.call("Page.reload", session_id=session_id)
 
             def mobile(expr: str) -> Any:
@@ -673,14 +676,40 @@ def main() -> int:
               const video = document.querySelector('#screen');
               Object.defineProperties(video, {videoWidth:{value:1440}, videoHeight:{value:900}});
               video.dispatchEvent(new Event('resize'));
-              reply({type:'InputCapabilities', keys:true, nativeTouch:true, maxContacts:1, text:true, maxBytes:768});
+              reply({type:'InputCapabilities', keys:true, nativeTouch:true, maxContacts:1, text:true, maxBytes:768, epoch:3, touchDebug:true});
             """)
-            about = mobile("document.getElementById('viewerVersion').textContent")
+            about = mobile("qualityButton.click(); viewerVersion.hidden ? '' : viewerVersion.textContent")
+            mobile("panel.close()")
             if version not in about or identity['build'] not in about:
                 raise RuntimeError(f"Viewer build mismatch {about!r}")
             tap("#mouseButton")
             wait_until(lambda: mobile("JSON.parse(localStorage.getItem('tailremote.display.win-seam'))?.touch === 'direct'"),
                        "Touch mode was not saved")
+            wait_until(lambda: mobile(f"touchDebug.textContent.includes('{identity['build']}')"), "Missing debug build")
+            if not mobile("""framesSent.some(m => m.type === 'InputHello' && m.touchDebug) &&
+                [stage,viewer,document.body].every(e => getComputedStyle(e).touchAction === 'none') &&
+                getComputedStyle(touchDebug).pointerEvents === 'none' &&
+                document.elementFromPoint(170,390) === stage"""):
+                raise RuntimeError("Remote surface is intercepted or debug negotiation failed")
+
+            # Hold every response until after lift to simulate a slow return link.
+            touch("Start", (170,455))
+            for y in range(445, 324, -10):
+                touch("Move", (170,y))
+            touch("End")
+            swipe = mobile("framesSent.filter(m => m.type === 'TouchInput')")
+            if (len(swipe) < 6 or swipe[0]['action'] != 'down' or swipe[-1]['action'] != 'up'
+                    or any(m['action'] != 'update' for m in swipe[1:-1])
+                    or any(m['id'] != swipe[0]['id'] or m['seq'] != i or m['epoch'] != 3 for i,m in enumerate(swipe, 1))
+                    or any(a['y'] < b['y'] for a,b in zip(swipe, swipe[1:]))):
+                raise RuntimeError("Missing or unordered native swipe")
+            mobile("""for (const m of framesSent.filter(m => m.type === 'TouchInput')) {
+                reply({type:'TouchResult', id:m.id, seq:m.seq, received:m.seq, accepted:m.seq,
+                    active:m.action==='up' ? -1 : m.id, x:680, y:190, win32:0});
+              }""")
+            wait_until(lambda: mobile(f"touchDebug.textContent.includes('Sent {len(swipe)} · acked {len(swipe)}')"),
+                       "Touch acknowledgments were not counted")
+            mobile("framesSent.splice(0,framesSent.length,...framesSent.filter(m => m.type !== 'TouchInput'));true")
             touch("Start", (120, 390))
             touch("Start", (120, 390), (240, 390))
             touch("Move", (60, 390), (300, 390))
@@ -693,11 +722,25 @@ def main() -> int:
                 raise RuntimeError("The on-screen keyboard must start off")
             tap("#keyboardSwitch")
             wait_until(lambda: mobile("!keyboardDeck.hidden && !physicalKeys.hidden"), "Keyboard did not open")
+            touch("Start", (160,375))
+            touch("Move", (160,345))
+            mobile("keyboardSwitch.click()")
+            touch("End")
+            if not mobile("keyboardDeck.hidden && framesSent.at(-1).action === 'cancel'"):
+                raise RuntimeError("Hiding keyboard did not cancel active touch")
+            touch("Start", (160,375))
+            mobile("keyboardSwitch.click()")
+            touch("End")
+            if not mobile("!keyboardDeck.hidden && framesSent.at(-1).action === 'cancel'"):
+                raise RuntimeError("Opening keyboard did not cancel active touch")
+            before_chord = mobile("framesSent.filter(m => m.type === 'TouchInput').length")
             tap('#physicalKeys [data-code="ControlLeft"]')
             tap('#physicalKeys [data-code="KeyC"]')
             keys = mobile("framesSent.filter(m => [5,6].includes(m.op)).map(m => [m.op,m.code])")
             if keys != [[5,"ControlLeft"],[5,"KeyC"],[6,"KeyC"],[6,"ControlLeft"]]:
                 raise RuntimeError("Unexpected sticky chord")
+            if before_chord != mobile("framesSent.filter(m => m.type === 'TouchInput').length"):
+                raise RuntimeError("Keyboard touches leaked to desktop")
             shift = center('[data-code="ShiftLeft"]')
             letter = center('[data-code="KeyA"]')
             touch("Start", shift)
