@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <cstdint>
 #include <mutex>
+#include <string>
 #include <string_view>
 
 namespace tv {
@@ -9,14 +10,21 @@ class Input {
 public:
     using InputSink = void (*)(void* ctx, UINT count, const INPUT* events);
 
-    explicit Input(RECT bounds, InputSink sink = nullptr, void* sinkCtx = nullptr)
-        : bounds_(bounds), sink_(sink), sinkCtx_(sinkCtx) {}
-    void setBounds(RECT bounds) { std::lock_guard lock(mutex_); bounds_ = bounds; }
-    void receive(std::string_view message);
+    using TouchSink = bool (*)(void*, const POINTER_TOUCH_INFO&);
+    explicit Input(RECT bounds, InputSink sink = nullptr, void* sinkCtx = nullptr, TouchSink touchSink = nullptr)
+        : bounds_(bounds), sink_(sink), sinkCtx_(sinkCtx), touchSink_(touchSink) {}
+    ~Input() { release(); }
+    void setBounds(RECT bounds);
+    std::string receive(std::string_view message);
+    void expireTouch(uint64_t now);
     void receiveBinary(const uint8_t* data, size_t len);
     void release();
 private:
-    void sendInputs(UINT count, INPUT* events);
+    bool touchAvailable() const;
+    bool injectTouch(POINT point, UINT32 flags);
+    void cancelTouch();
+    bool writeText(const std::string& text);
+    bool sendInputs(UINT count, INPUT* events);
     void mouse(DWORD flags, LONG x = 0, LONG y = 0, DWORD data = 0);
     void mouseButton(uint8_t button, bool down);
     void sendKey(uint8_t encoded, bool up);
@@ -25,7 +33,13 @@ private:
     RECT bounds_;
     InputSink sink_ = nullptr;
     void* sinkCtx_ = nullptr;
+    TouchSink touchSink_;
     std::mutex mutex_;
+    int64_t contact_ = -1;
+    POINT lastPoint_{};
+    uint64_t lastUpdate_ = 0;
+    uint64_t nextText_ = 1;
+    bool negotiated_ = false;
     uint64_t keys_[4]{};
     uint8_t buttons_ = 0;
     uint32_t lastPointerSeq_ = 0;

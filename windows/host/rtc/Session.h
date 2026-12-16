@@ -60,6 +60,7 @@ public:
     std::shared_ptr<StreamStats> stats = std::make_shared<StreamStats>();
     SessionDiag diagnostics() const;
     bool expired() const;
+    void expireTouch() { input_.expireTouch(GetTickCount64()); }
     void displayChanged();
     void sendMessage(const std::string& text);
 

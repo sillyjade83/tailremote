@@ -106,15 +106,17 @@ LONG normCoord(double norm, LONG lo, LONG hi, int origin, int extent) {
     return LONG(std::clamp((pixel - GetSystemMetrics(origin)) * 65535. / std::max(1, GetSystemMetrics(extent) - 1), 0., 65535.));
 }
 }
-void Input::sendInputs(UINT count, INPUT* events) {
+bool Input::sendInputs(UINT count, INPUT* events) {
     if (sink_) {
         sink_(sinkCtx_, count, events);
-        return;
+        return true;
     }
-    if (SendInput(count, events, sizeof(INPUT)) == 0) {
+    UINT sent = SendInput(count, events, sizeof(INPUT));
+    if (sent < count) {
         syncDesktop(true);
-        SendInput(count, events, sizeof(INPUT));
+        sent += SendInput(count - sent, events + sent, sizeof(INPUT));
     }
+    return sent == count;
 }
 void Input::mouse(DWORD flags, LONG x, LONG y, DWORD data) {
     INPUT e{};
@@ -232,43 +234,191 @@ void Input::receiveBinary(const uint8_t* data, size_t len) {
         break;
     }
 }
-void Input::receive(std::string_view message) {
-    if (message.size() > 8192) return;
+namespace {
+// Windows requires each frame to include every active pointer in the process.
+// One viewer at a time owns the single remote contact. Pairs stay local.
+std::mutex injectionMutex;
+Input* owner = nullptr;
+struct TouchApi {
+    decltype(&InjectTouchInput) inject = nullptr;
+    TouchApi() {
+        DWORD session = 0;
+        if (!ProcessIdToSessionId(GetCurrentProcessId(), &session) || !session) return;
+        auto dll = GetModuleHandleW(L"user32.dll");
+        auto init = reinterpret_cast<decltype(&InitializeTouchInjection)>(
+            GetProcAddress(dll, "InitializeTouchInjection"));
+        auto fn = reinterpret_cast<decltype(inject)>(GetProcAddress(dll, "InjectTouchInput"));
+        if (init && fn && init(1, TOUCH_FEEDBACK_DEFAULT)) inject = fn;
+    }
+};
+const TouchApi& touchApi() {
+    static const TouchApi api;
+    return api;
+}
+LONG touchPixel(double n, LONG lo, LONG hi, int origin, int size, bool test) {
+    const double pixel = lo + std::clamp(n, 0., 1.) * (double(hi) - lo - 1.);
+    if (test) return LONG(std::round(pixel));
+    const double first = GetSystemMetrics(origin);
+    const double last = first + std::max(1, GetSystemMetrics(size)) - 1;
+    return LONG(std::clamp(std::round(pixel), first, last));
+}
+constexpr auto touchError = R"({"type":"TouchError","v":2,"error":"contact rejected"})";
+}
+
+bool Input::touchAvailable() const {
+    if (sink_) return touchSink_ != nullptr;
+    const auto desktop = checkThreadInputDesktop();
+    return desktop.attachedToInput && !desktop.isSecure && touchApi().inject;
+}
+
+bool Input::injectTouch(POINT point, UINT32 flags) {
+    std::lock_guard lock(injectionMutex);
+    if (owner && owner != this) return false;
+    POINTER_TOUCH_INFO info{};
+    auto& pi = info.pointerInfo;
+    pi.pointerType = PT_TOUCH;
+    pi.pointerId = 1;
+    pi.ptPixelLocation = point;
+    pi.pointerFlags = flags;
+    bool ok = false;
+    if (touchSink_) {
+        ok = touchSink_(sinkCtx_, info);
+    } else if (!sink_ && touchApi().inject) {
+        // Adjacent frames can fall in the same Windows timestamp tick.
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            ok = touchApi().inject(1, &info) != FALSE;
+            if (ok || GetLastError() != ERROR_NOT_READY) break;
+            Sleep(1);
+        }
+    }
+    if (ok && (flags & POINTER_FLAG_DOWN)) owner = this;
+    if (flags & POINTER_FLAG_UP) owner = nullptr;
+    if (ok) lastPoint_ = point;
+    return ok;
+}
+
+void Input::cancelTouch() {
+    if (contact_ < 0) return;
+    if (!injectTouch(lastPoint_, POINTER_FLAG_UP | POINTER_FLAG_CANCELED))
+        OutputDebugStringW(L"TailRemote: touch cancellation failed\n");
+    contact_ = -1;
+}
+void Input::expireTouch(uint64_t now) {
+    std::lock_guard lock(mutex_);
+    if (contact_ >= 0 && now >= lastUpdate_ && now - lastUpdate_ >= 2000) cancelTouch();
+}
+void Input::setBounds(RECT bounds) {
+    std::lock_guard lock(mutex_);
+    if (!EqualRect(&bounds, &bounds_)) cancelTouch();
+    bounds_ = bounds;
+}
+
+bool Input::writeText(const std::string& text) {
+    if (text.empty()) return false;
+    const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), int(text.size()), nullptr, 0);
+    if (size <= 0) return false;
+    std::wstring chars(size, L'\0');
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), int(text.size()), chars.data(), size) != size)
+        return false;
+    for (int i = 0; i < size; ++i) {
+        const auto c = chars[i];
+        if (c == L'\n' && i && chars[i - 1] == L'\r') continue;
+        INPUT pair[2]{};
+        pair[0].type = INPUT_KEYBOARD;
+        auto& key = pair[0].ki;
+        if (c == L'\r' || c == L'\n' || c == L'\t') {
+            key.wScan = scanCode(c == L'\t' ? "Tab" : "Enter");
+            key.dwFlags = KEYEVENTF_SCANCODE;
+        } else {
+            key.wScan = c;
+            key.dwFlags = KEYEVENTF_UNICODE;
+        }
+        pair[1] = pair[0];
+        pair[1].ki.dwFlags |= KEYEVENTF_KEYUP;
+        if (!sendInputs(2, pair)) return false;
+    }
+    return true;
+}
+
+std::string Input::receive(std::string_view message) {
+    if (message.size() > 8192) return {};
     auto doc = JsonDoc::parse(message);
     auto e = doc.root();
-    if (!e.isObject()) return;
+    if (!e.isObject()) return {};
     std::lock_guard lock(mutex_);
-    if (!sink_) syncDesktop();
     auto type = e.str("type");
     auto action = e.str("action");
+    const bool v2 = e["v"].isInt() && e.i64("v") == 2;
+    if (type == "InputHello" && v2) {
+        negotiated_ = true;
+        return std::string(R"({"type":"InputCapabilities","v":2,"keys":true,"text":true,"maxBytes":768,"maxContacts":1,"nativeTouch":)")
+            + (touchAvailable() ? "true}" : "false}");
+    }
+    if (type == "TouchInput") {
+        const auto id = e.i64("id", -1);
+        if (!v2 || !negotiated_ || !e["id"].isInt() || id < 0 || id > UINT32_MAX) return touchError;
+        if (action == "cancel" && contact_ == id) {
+            cancelTouch();
+            return {};
+        }
+        const bool down = action == "down";
+        if (down ? contact_ >= 0 : contact_ != id) return touchError;
+        auto x = e["x"], y = e["y"];
+        if ((!down && action != "update" && action != "up") ||
+            !x.isNum() || !y.isNum() || !std::isfinite(x.num()) || !std::isfinite(y.num()) ||
+            bounds_.right <= bounds_.left || bounds_.bottom <= bounds_.top || !touchAvailable()) {
+            cancelTouch();
+            return touchError;
+        }
+        POINT point{
+            touchPixel(x.num(), bounds_.left, bounds_.right, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN, sink_ != nullptr),
+            touchPixel(y.num(), bounds_.top, bounds_.bottom, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN, sink_ != nullptr)
+        };
+        const auto flags = POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT |
+            (down ? POINTER_FLAG_DOWN : POINTER_FLAG_UPDATE);
+        // UP must use exactly the preceding update location.
+        if (!injectTouch(point, flags)) {
+            cancelTouch();
+            return touchError;
+        }
+        contact_ = id;
+        lastUpdate_ = GetTickCount64();
+        if (action == "up") {
+            const bool ok = injectTouch(point, POINTER_FLAG_UP);
+            contact_ = -1;
+            if (!ok) return touchError;
+        }
+        return {};
+    }
+    if (!sink_) syncDesktop();
+    if (type == "TextInput") {
+        const auto seq = e["seq"].isInt() ? e.i64("seq") : 0;
+        const auto text = e.str("text");
+        const bool expected = negotiated_ && v2 && seq > 0 && uint64_t(seq) == nextText_;
+        const bool ok = expected && text.size() <= 768 && writeText(text);
+        if (expected) ++nextText_;
+        return std::string(R"({"type":"TextResult","v":2,"seq":)") + std::to_string(seq)
+            + (ok ? R"(,"ok":true})" : R"(,"ok":false,"error":"invalid sequence, text or injection failure"})");
+    }
     if (type == "key") {
         if (action == "down" || action == "up") {
             handleKey(e.str("code"), action == "down");
         }
     } else if (type == "text") {
-        auto text = e.str("text");
-        int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), int(text.size()), nullptr, 0);
-        std::wstring chars(size, L'\0');
-        MultiByteToWideChar(CP_UTF8, 0, text.data(), int(text.size()), chars.data(), size);
-        for (auto c : chars) {
-            INPUT pair[2]{};
-            for (auto& event : pair) { event.type = INPUT_KEYBOARD; event.ki.wScan = c; event.ki.dwFlags = KEYEVENTF_UNICODE; }
-            pair[1].ki.dwFlags |= KEYEVENTF_KEYUP;
-            sendInputs(2, pair);
-        }
+        writeText(e.str("text"));
     } else if (type == "pointer" || type == "wheel") {
         auto xv = e["x"], yv = e["y"];
-        if (!xv.isNum() || !yv.isNum()) return;
+        if (!xv.isNum() || !yv.isNum() || !std::isfinite(xv.num()) || !std::isfinite(yv.num())) return {};
         int64_t button = 0;
         if (type == "pointer") {
             if (action == "down" || action == "up") {
                 button = e.i64("button", 0);
-                if (button < 0 || button >= static_cast<int64_t>(kMouseButtonCount)) return;
+                if (button < 0 || button >= static_cast<int64_t>(kMouseButtonCount)) return {};
             }
             const int64_t rawSeq = e.i64("seq", 0);
             const uint32_t seq = rawSeq > 0 ? static_cast<uint32_t>(rawSeq) : 0;
             if (seq != 0) {
-                if (action == "move" && hasPointerSeq_ && static_cast<int32_t>(seq - lastPointerSeq_) <= 0) return;
+                if (action == "move" && hasPointerSeq_ && static_cast<int32_t>(seq - lastPointerSeq_) <= 0) return {};
                 if (!hasPointerSeq_ || static_cast<int32_t>(seq - lastPointerSeq_) > 0) {
                     lastPointerSeq_ = seq;
                     hasPointerSeq_ = true;
@@ -291,9 +441,11 @@ void Input::receive(std::string_view message) {
             mouseButton(static_cast<uint8_t>(button), action == "down");
         }
     }
+    return {};
 }
 void Input::release() {
     std::lock_guard lock(mutex_);
+    cancelTouch();
     for (unsigned w = 0; w < 4; ++w) {
         uint64_t bits = keys_[w];
         keys_[w] = 0;

@@ -416,6 +416,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                 {
                     std::lock_guard lock(mutex);
                     for (const auto& [k, active] : sessions) {
+                        active.session->expireTouch();
                         auto d = active.session->diagnostics();
                         if (!d.error.empty()) {
                             lastSessionError = d.error;

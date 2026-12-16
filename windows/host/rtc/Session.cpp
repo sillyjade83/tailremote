@@ -106,6 +106,7 @@ void Session::onConnectedCb(void* ud) {
 void Session::onDisconnectedCb(void* ud) {
     auto* self = static_cast<Session*>(ud);
     self->closed_.store(true, std::memory_order_release);
+    self->input_.release();
 }
 
 void Session::onRequestKeyframeCb(void* ud) {
@@ -136,7 +137,7 @@ void Session::onDataChannelOpenCb(void* ud, const char* label) {
 
 void Session::onDataChannelMessageCb(void* ud, const uint8_t* data, size_t len) {
     auto* self = static_cast<Session*>(ud);
-    if (!data || len == 0) return;
+    if (!data || len == 0 || self->closed_.load()) return;
     self->peerEventCount_.fetch_add(1, std::memory_order_relaxed);
     if (data[0] != '{') {
         if (data[0] >= 0x01 && data[0] <= 0x06) {
@@ -178,7 +179,8 @@ void Session::onDataChannelMessageCb(void* ud, const uint8_t* data, size_t len) 
             return;
         }
     }
-    self->input_.receive(msg);
+    auto reply = self->input_.receive(msg);
+    if (!reply.empty()) self->sendMessage(reply);
 }
 
 void Session::startVideoLocked(VideoCodec codec, H264Profile h264Profile, CaptureFitPolicy fitPolicy) {

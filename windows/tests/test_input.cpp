@@ -25,6 +25,11 @@ namespace {
 
 struct RecordedSink {
     std::vector<INPUT> events;
+    std::vector<POINTER_INFO> contacts;
+    static bool touch(void* ctx, const POINTER_TOUCH_INFO& info) {
+        static_cast<RecordedSink*>(ctx)->contacts.push_back(info.pointerInfo);
+        return true;
+    }
     static void callback(void* ctx, UINT count, const INPUT* ev) {
         auto* self = static_cast<RecordedSink*>(ctx);
         for (UINT i = 0; i < count; ++i) self->events.push_back(ev[i]);
@@ -81,6 +86,50 @@ void assertScanKey(Input& input, RecordedSink& sink, std::string_view code, WORD
     CHECK(sink.events[1].ki.wVk == 0);
     CHECK(sink.events[1].ki.wScan == expectedScan);
     CHECK(sink.events[1].ki.dwFlags == (baseFlags | KEYEVENTF_KEYUP));
+}
+
+void testNegotiatedInput() {
+    RecordedSink sink;
+    Input input(RECT{-1920, -100, 0, 980}, &RecordedSink::callback, &sink, &RecordedSink::touch);
+    constexpr auto down = R"({"type":"TouchInput","v":2,"action":"down","id":17,"x":-1,"y":2})";
+    CHECK(!input.receive(down).empty());
+    CHECK(input.receive(R"({"type":"InputHello","v":3})").empty());
+    CHECK(input.receive(R"({"type":"InputHello","v":2})").find("\"nativeTouch\":true") != std::string::npos);
+    CHECK(input.receive(down).empty());
+    CHECK(!input.receive(down).empty());
+    CHECK(!input.receive(R"({"type":"TouchInput","v":2,"action":"up","id":18,"x":0,"y":0})").empty());
+    CHECK(sink.contacts.size() == 1);
+    CHECK(sink.contacts[0].pointerFlags & POINTER_FLAG_DOWN);
+    CHECK(sink.contacts[0].ptPixelLocation.x == -1920 && sink.contacts[0].ptPixelLocation.y == 979);
+    CHECK(input.receive(R"({"type":"TouchInput","v":2,"action":"update","id":17,"x":1,"y":0})").empty());
+    CHECK(sink.contacts.back().ptPixelLocation.x == -1 && sink.contacts.back().ptPixelLocation.y == -100);
+    CHECK(input.receive(R"({"type":"TouchInput","v":2,"action":"up","id":17,"x":1,"y":0})").empty());
+    CHECK(sink.contacts.back().pointerFlags == POINTER_FLAG_UP);
+    for (const auto& pi : sink.contacts) CHECK(pi.pointerId == 1 && pi.pointerType == PT_TOUCH);
+    CHECK(input.receive(down).empty());
+    input.expireTouch(GetTickCount64() + 2100);
+    CHECK(sink.contacts.back().pointerFlags == (POINTER_FLAG_CANCELED | POINTER_FLAG_UP));
+    CHECK(input.receive(down).empty());
+    input.release();
+    CHECK(sink.contacts.back().pointerFlags & POINTER_FLAG_CANCELED);
+    CHECK(input.receive(down).empty());
+    CHECK(input.receive(R"({"type":"TouchInput","v":2,"action":"cancel","id":17})").empty());
+    CHECK(sink.contacts.back().pointerFlags & POINTER_FLAG_CANCELED);
+    CHECK(sink.events.empty());
+
+    constexpr auto text = R"({"type":"TextInput","v":2,"seq":1,"text":"\u4e2d\ud83d\ude00\r\n\t"})";
+    CHECK(input.receive(text).find("\"ok\":true") != std::string::npos);
+    CHECK(input.receive(text).find("\"ok\":false") != std::string::npos);
+    CHECK(input.receive(R"({"type":"TextInput","v":2,"seq":3,"text":"gap"})").find("\"ok\":false") != std::string::npos);
+    CHECK(input.receive(std::string(R"({"type":"TextInput","v":2,"seq":2,"text":")") +
+        std::string(769, 'a') + "\"}").find("\"ok\":false") != std::string::npos);
+    CHECK(sink.events.size() == 10);
+    const WORD expected[] = {0x4e2d, 0xd83d, 0xde00, 0x1c, 0x0f};
+    for (unsigned i = 0; i < 10; ++i) {
+        const auto& key = sink.events[i].ki;
+        CHECK(key.wScan == expected[i / 2]);
+        CHECK(key.dwFlags == ((i < 6 ? KEYEVENTF_UNICODE : KEYEVENTF_SCANCODE) | (i % 2 ? KEYEVENTF_KEYUP : 0)));
+    }
 }
 
 void testScanCodeMapping() {
@@ -600,6 +649,7 @@ void testLiveSendInput() {
 } // namespace
 
 int main(int argc, char** argv) {
+    testNegotiatedInput();
     testScanCodeMapping();
     testHeldKeysRepeatReleaseAndMalformed();
     testMouseButtonsAndXButtons();
