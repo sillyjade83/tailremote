@@ -1648,7 +1648,7 @@ body.touch-mode #mouseButton {
   position: fixed;
   z-index: 3;
   pointer-events: none;
-  inset: min(66px, 12vh) max(10px, env(safe-area-inset-right))
+  inset: max(env(safe-area-inset-top), min(66px, 12vh)) max(10px, env(safe-area-inset-right))
     max(calc(var(--deck-inset, 0px) + 8px), env(safe-area-inset-bottom))
     max(10px, env(safe-area-inset-left));
 }

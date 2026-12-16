@@ -145,9 +145,11 @@ function floatingSwitch(button, toggle) {
   const width = () => Math.max(0, bounds.clientWidth - button.offsetWidth);
   const height = () => Math.max(0, bounds.clientHeight - button.offsetHeight);
   function position() {
-    button.style.transform = 'translate(' + Math.round(x * width()) + 'px,' + Math.round(y * height()) + 'px)';
+    // Percentage offsets follow a resized deck in the same layout pass.
+    button.style.left = (100 * x) + '%';
+    button.style.top = (100 * y) + '%';
+    button.style.transform = 'translate(' + (-100 * x) + '%,' + (-100 * y) + '%)';
   }
-  new ResizeObserver(position).observe(bounds);
   position();
   button.onpointerdown = e => {
     if (drag || e.button !== 0) return;
@@ -189,7 +191,7 @@ export function installKeyboard({ input, zoom, getHost, closePanel }) {
   const back = document.getElementById('returnToKeys');
   const visibleKey = 'tailremote.keyboard.visible';
   let features, fn = false;
-  let composing = false, sending = false, delivery = '';
+  let composing = false, sending = false, delivery = '', committed = '';
   let session = 0;
 
   function position() {
@@ -248,7 +250,7 @@ export function installKeyboard({ input, zoom, getHost, closePanel }) {
     const missing = [];
     if (!features?.keys) missing.push(t('keyboard.noKeys'));
     if (!features?.text) missing.push(t('keyboard.noText'));
-    status.textContent = delivery || missing.join(' · ');
+    status.textContent = [delivery, ...missing].filter(Boolean).join(' · ');
     status.hidden = !status.textContent;
     draft.disabled = !features?.text;
     confirm.disabled = composing || sending || !features?.text || !draft.value;
@@ -281,6 +283,7 @@ export function installKeyboard({ input, zoom, getHost, closePanel }) {
   const updateDraft = event => {
     if (event.type === 'compositionend') composing = false;
     else if (event.type.startsWith('composition') || event.isComposing) composing = true;
+    if (!composing) committed = draft.value;
     delivery = '';
     refresh();
   };
@@ -289,8 +292,8 @@ export function installKeyboard({ input, zoom, getHost, closePanel }) {
   draft.onblur = () => {
     if (!composing) return;
     // A platform can abandon composition without a final compositionend.
-    // Do not make its uncommitted value sendable.
-    draft.value = '';
+    // Preserve only the text that preceded it.
+    draft.value = committed;
     composing = false;
     refresh();
   };
@@ -305,7 +308,7 @@ export function installKeyboard({ input, zoom, getHost, closePanel }) {
     try {
       await input.sendText(value);
       if (owner !== session) return;
-      if (!composing && draft.value === value) draft.value = '';
+      if (!composing && draft.value === value) committed = draft.value = '';
       delivery = t('keyboard.sent');
     } catch (error) {
       if (owner === session) delivery = error.message;
@@ -333,7 +336,7 @@ export function installKeyboard({ input, zoom, getHost, closePanel }) {
     features = next;
     if (!next) {
       session++;
-      draft.value = '';
+      committed = draft.value = '';
       composing = sending = false;
       delivery = '';
       composer.hidden = true;
