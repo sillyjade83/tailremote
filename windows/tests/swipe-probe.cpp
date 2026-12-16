@@ -8,11 +8,21 @@
 int main(int argc, char** argv) {
     if (argc != 4) return 1;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    auto hwnd = CreateWindowExW(WS_EX_TOPMOST, L"STATIC", L"Touch probe", WS_POPUP | WS_VISIBLE,
-        40, 40, 300, 300, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    // WindowFromPoint deliberately skips static text controls.
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"TailRemoteProbe";
+    RegisterClassW(&wc);
+    auto hwnd = CreateWindowExW(WS_EX_TOPMOST, wc.lpszClassName, L"Touch probe", WS_POPUP | WS_VISIBLE,
+        40, 40, 300, 300, nullptr, nullptr, wc.hInstance, nullptr);
     if (!hwnd) return 1;
     SetForegroundWindow(hwnd);
-    Sleep(120);
+    for (int i = 0; i < 30; i++) {
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+        Sleep(10);
+    }
     if (WindowFromPoint({180, 180}) != hwnd || GetForegroundWindow() != hwnd) {
         std::puts("::warning::Touch probe window unavailable");
         return 0;

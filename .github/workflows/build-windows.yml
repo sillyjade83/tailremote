@@ -27,8 +27,9 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
-  build-windows:
-    name: Build Windows x64
+  touch-probe:
+    if: github.event_name == 'workflow_dispatch'
+    name: Compare touch parameters
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -44,6 +45,12 @@ jobs:
           for %%m in (0 1 7) do swipe-probe.exe 1 0 %%m
           swipe-probe.exe 2 1 0
           swipe-probe.exe 2 1 7
+
+  build-windows:
+    name: Build Windows x64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
 
       - name: Cache Mbed TLS (Windows x64)
         uses: actions/cache@v4
