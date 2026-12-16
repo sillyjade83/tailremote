@@ -148,7 +148,6 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   let lastClick = { button: -1, count: 0 };
   const held = new Set();
   const wireHeld = new Set();
-  const pendingModReleases = new Map();
   const { latched } = state;
   let onModifiersChange = null;
   function wireModMask() {
@@ -203,47 +202,62 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     queuedMove = null;
     enqueue(() => emitKey(action, code, flags, repeat));
   }
-  function consumeLatched() {
-    if (!latched.size) return [];
-    const codes = [...latched];
-    latched.clear();
-    for (const c of codes) pendingModReleases.set(c, (pendingModReleases.get(c) || 0) + 1);
-    onModifiersChange?.();
-    return codes;
-  }
-  function releaseLatchedCodes(codes, emit) {
-    const active = [];
-    for (const c of codes) {
-      const n = pendingModReleases.get(c) || 0;
-      if (!n) continue;
-      if (n === 1) pendingModReleases.delete(c);
-      else pendingModReleases.set(c, n - 1);
-      if (!held.has(c)) active.push(c);
-    }
-    for (const c of active) {
-      emit('up', c, 0);
-    }
-  }
-  function clearLatched() {
-    const codes = consumeLatched();
-    if (!codes.length) return;
-    releaseLatchedCodes(codes, (action, code, flags) => key(action, code, flags));
-  }
-  function keyTap(code) {
-    key('down', code, 0);
-    key('up', code, 0);
-    if (latched.size && !modifierBits[code]) clearLatched();
-  }
+  // A quick tap latches a modifier. Chords and long holds are momentary.
+  const presses = new Map();
   function toggleModifier(code) {
     if (!modifierBits[code]) return;
-    if (latched.has(code)) {
-      latched.delete(code);
-      if (!held.has(code)) key('up', code, 0);
+    if (latched.delete(code)) {
+      if (!held.has(code)) key('up', code);
     } else {
       latched.add(code);
-      key('down', code, 0);
+      if (!held.has(code)) key('down', code);
     }
     onModifiersChange?.();
+  }
+  function useModifiers() {
+    for (const code of latched) {
+      const press = presses.get(code);
+      if (press) press.used = true;
+    }
+  }
+  function clearOneShot() {
+    for (const code of latched) if (!presses.has(code)) toggleModifier(code);
+  }
+  function pressKey(code) {
+    if (presses.has(code) || features?.keys === false) return;
+    const press = { start: performance.now(), used: latched.has(code) };
+    presses.set(code, press);
+    if (modifierBits[code]) {
+      if (!latched.has(code)) toggleModifier(code);
+      return;
+    }
+    useModifiers();
+    key('down', code);
+    if (/^(Backspace|Arrow.+|Key[A-Z]|Digit\d|Numpad\d|Space|Comma|Period|Slash|Backslash|Semicolon|Quote|Minus|Equal|BracketLeft|BracketRight|Backquote)$/.test(code)) {
+      const repeat = () => {
+        if (presses.get(code) !== press) return;
+        key('down', code, 0, true);
+        press.timer = setTimeout(repeat, 55);
+      };
+      press.timer = setTimeout(repeat, 450);
+    }
+  }
+  function releaseKey(code, cancelled = false) {
+    const press = presses.get(code);
+    if (!press) return;
+    presses.delete(code);
+    clearTimeout(press.timer);
+    if (modifierBits[code]) {
+      if (latched.has(code) && (cancelled || press.used || performance.now() - press.start >= 350))
+        toggleModifier(code);
+    } else {
+      if (!held.has(code)) key('up', code);
+      clearOneShot();
+    }
+  }
+  function cancelKeys() {
+    for (const press of presses.values()) clearTimeout(press.timer);
+    presses.clear();
   }
   function pointAt(clientX, clientY, crop = false) {
     const frame = zoom.frame;
@@ -424,12 +438,15 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     }
     event.preventDefault();
     if (down) {
+      if (!modifierBits[event.code]) useModifiers();
       held.add(event.code);
     } else {
       held.delete(event.code);
+      if (presses.has(event.code)) return;
       if (latched.delete(event.code)) onModifiersChange?.();
     }
     key(down ? 'down' : 'up', event.code, eventModifiers(event), event.repeat);
+    if (!down && !modifierBits[event.code]) clearOneShot();
   }
   stage.addEventListener('keydown', hardwareKey);
   stage.addEventListener('keyup', hardwareKey);
@@ -446,11 +463,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     clearHudAvoidance,
     moveTrackpad,
     cancelGesture,
-    cancelSoftKeyboard,
     isTouchGestureActive,
-    openSoftKeyboard,
-    closeSoftKeyboard,
-    isSoftKeyboardOpen,
   } = installTouchInput({
     stage,
     zoom,
@@ -464,22 +477,12 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     pointer,
     send,
     contact: event => getProtocol?.()?.contact(event),
-    transmit,
-    emitKey,
-    enqueue,
-    paste,
-    keyTap,
-    clearLatched,
-    consumeLatched,
-    releaseLatchedCodes,
-    onBeforePaste,
-    onRemoteClipboardAction,
   });
 
   function releaseAll() {
     cancelPending?.();
     rawTransmit.cancelPending?.();
-    cancelSoftKeyboard();
+    cancelKeys();
     inputGeneration++;
     clearPendingPaste();
     pendingInput = null;
@@ -490,7 +493,6 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     held.clear();
     wireHeld.clear();
     latched.clear();
-    pendingModReleases.clear();
     if (hadLatched) onModifiersChange?.();
     const buttonsToRelease = wireButtons | state.buttons;
     for (let button = 0; button < buttonBits.length; button++)
@@ -506,7 +508,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   function resetOnChannelClose() {
     cancelPending?.();
     rawTransmit.cancelPending?.();
-    cancelSoftKeyboard();
+    cancelKeys();
     inputGeneration++;
     clearPendingPaste();
     pendingInput = null;
@@ -516,7 +518,6 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     held.clear();
     wireHeld.clear();
     latched.clear();
-    pendingModReleases.clear();
     if (hadLatched) onModifiersChange?.();
     state.buttons = 0;
     wireButtons = 0;
@@ -543,39 +544,15 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       return protocol.sendText(value);
     },
     sendSas,
-    openSoftKeyboard,
-    closeSoftKeyboard,
-    isSoftKeyboardOpen,
     getAnchorClientY() {
       const { frame } = zoom;
       return frame ? frame.top + state.pos.y * frame.height : null;
     },
-    keyTap,
-    keyCombo(modCode, keyCode) {
-      const bit = modifierBits[modCode] || 0;
-      const consumed = consumeLatched();
-      const combo = () => {
-        const pressed = !wireHeld.has(modCode);
-        if (pressed) emitKey('down', modCode, 0);
-        emitKey('down', keyCode, 0);
-        emitKey('up', keyCode, 0);
-        if (pressed) emitKey('up', modCode, 0);
-        if (consumed.length) releaseLatchedCodes(consumed, emitKey);
-      };
-      if (onBeforePaste && keyCode === 'KeyV' && (bit === 2 || bit === 8)) {
-        paste(combo, undefined, () => {
-          if (consumed.length) releaseLatchedCodes(consumed, emitKey);
-        });
-      }
-      else if (onRemoteClipboardAction && (keyCode === 'KeyC' || keyCode === 'KeyX') && (bit === 2 || bit === 8)) {
-        enqueue(() => {
-          onRemoteClipboardAction();
-          combo();
-        });
-      } else enqueue(combo);
-    },
+    focusStage: () => stage.focus({ preventScroll: true }),
+    isSoftKeyboardOpen: () => document.activeElement === softKeyboard,
+    pressKey,
+    releaseKey,
     toggleModifier,
-    clearLatched,
     hasModifier: (code) => latched.has(code),
     set onModifiersChange(fn) {
       onModifiersChange = fn;

@@ -104,7 +104,23 @@
           <span id="dropCursorLabel" class="dropCursorLabel"></span>
         </div>
       </div>
-      <div id="keyBar" class="touch-only" role="toolbar" aria-label="Special keys" data-i18n-aria="keys.special" hidden></div>
+      <div id="keyBar" class="touch-only" role="toolbar" aria-label="Special keys" data-i18n-aria="keys.special" hidden>
+        <div class="keyboardTools">
+          <button id="fnToggle" aria-pressed="false">Fn</button>
+          <button id="textToggle" aria-pressed="false">Send Text</button>
+          <button id="secureKeys" hidden>Ctrl+Alt+Del</button>
+          <button id="hideKeys" aria-label="Hide keyboard" data-i18n-aria="keys.hide">⌄</button>
+        </div>
+        <div id="inputStatus" role="status" hidden></div>
+        <div id="keyLayout"></div>
+        <div id="textDraft" hidden>
+          <textarea id="softKeyboard" aria-label="Remote text input" data-i18n-aria="toolbar.remoteInput"
+            rows="1" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Compose locally"></textarea>
+          <button id="sendDraft">Send</button>
+          <button id="draftBackspace" aria-label="Remote Backspace">⌫</button>
+          <button id="draftEnter" aria-label="Remote Enter">↵</button>
+        </div>
+      </div>
       <div id="connection" role="status">
         <div class="connectionCard">
           <div class="connectionBrand">
@@ -214,16 +230,6 @@
         </button>
       </nav>
       <button id="revealBar" aria-label="Show controls" title="Show controls" data-i18n-aria="toolbar.showControls" data-i18n-title="toolbar.showControls"></button>
-      <textarea
-        id="softKeyboard"
-        aria-label="Remote text input"
-        data-i18n-aria="toolbar.remoteInput"
-        rows="1"
-        autocomplete="off"
-        autocorrect="off"
-        autocapitalize="off"
-        spellcheck="false"
-      ></textarea>
       <dialog id="panel">
         <div id="panelContent"></div>
         <template id="displayMode">

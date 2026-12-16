@@ -278,7 +278,10 @@ export function initSession({
     session.stopJb?.();
     clearFirstFrameWatchdog(session, false);
     session.sendInput?.cancelPending?.();
-    if (session === current) getInput().releaseAll({ cancelPaste: true });
+    if (session === current) {
+      getInput().releaseAll();
+      getInput().setCapabilities(null);
+    }
     session.protocol.close();
     session.pc.close();
     if (session.id) {
@@ -393,6 +396,7 @@ export function initSession({
         clearFirstFrameWatchdog(session, true);
         ++version;
         getInput().releaseAll();
+        getInput().setCapabilities(null);
         protocol.close();
         current = null;
         session.pc.close();

@@ -19,18 +19,7 @@ export function installTouchInput({
   pointer,
   send,
   contact,
-  transmit,
-  emitKey,
-  enqueue,
-  paste,
-  keyTap,
-  clearLatched,
-  consumeLatched,
-  releaseLatchedCodes,
-  onBeforePaste,
-  onRemoteClipboardAction,
 }) {
-  const { latched } = state;
   const statsHud = document.getElementById('statsHud');
   let hudRect = null;
   const invalidateHudRect = () => { hudRect = null; };
@@ -208,7 +197,11 @@ export function installTouchInput({
   stage.addEventListener(
     'touchstart',
     (event) => {
-      if (!touchViewer || !zoom.frame) return;
+      if (!touchViewer) return;
+      if (!zoom.frame) {
+        endContact();
+        return;
+      }
       if (hardwarePointer) {
         hardwarePointer = false;
         renderCursor();
@@ -243,7 +236,7 @@ export function installTouchInput({
         }
         state.pos = target;
         if (native) {
-          const point = { id: touches[0].identifier, ...target };
+          const point = { id: touches[0].identifier >>> 0, ...target };
           if (contact({ ...point, action: 'down' })) {
             remote = point;
             heartbeat = setInterval(() => {
@@ -286,7 +279,7 @@ export function installTouchInput({
       const dx = p.x - g.last.x,
         dy = p.y - g.last.y;
       if (g.native && g.count === 1) {
-        if (remote && remote.id === touches[0].identifier) {
+        if (remote && remote.id === (touches[0].identifier >>> 0)) {
           state.pos = pointAt(p.x, p.y, true);
           remote = { id: remote.id, ...state.pos };
           contact({ ...remote, action: 'update' });
@@ -343,7 +336,7 @@ export function installTouchInput({
       const g = gesture;
       if (g.native && g.count === 1) {
         const last = event.changedTouches?.[0];
-        if (remote && zoom.frame && last?.identifier === remote.id) {
+        if (remote && zoom.frame && last && (last.identifier >>> 0) === remote.id) {
           state.pos = pointAt(last.clientX, last.clientY, true);
           remote = { id: remote.id, ...state.pos };
         }
@@ -375,120 +368,6 @@ export function installTouchInput({
     gesture = null;
   });
 
-  // Zero-width space sentinel for soft-keyboard backspace detection.
-  const spacer = '\u200b';
-  let composing = false;
-  let compositionTimer = 0;
-  let compositionCancelled = false;
-  function resetField() {
-    softKeyboard.value = spacer;
-    if (typeof softKeyboard.setSelectionRange === 'function') {
-      softKeyboard.setSelectionRange(1, 1);
-    }
-  }
-  function cancelSoftKeyboard() {
-    composing = false;
-    compositionCancelled = true;
-    if (compositionTimer) {
-      clearTimeout(compositionTimer);
-      compositionTimer = 0;
-    }
-    if (softKeyboard) resetField();
-  }
-  function flushText() {
-    const value = softKeyboard.value.replace(/^\u200b/, '');
-    if (value) {
-      if (latched.size && /^[a-z\d]$/i.test(value)) {
-        const code = /[a-z]/i.test(value) ? 'Key' + value.toUpperCase() : 'Digit' + value;
-        const mods = modifiers();
-        if (onBeforePaste && code === 'KeyV' && (((mods & 8) && !(mods & 1)) || (mods & 2)) && !(mods & 4)) {
-          const consumed = consumeLatched ? consumeLatched() : [];
-          const emit = emitKey || ((action, kcode, flags) => transmit({ type: 'key', action, code: kcode, modifiers: flags, repeat: false }));
-          paste(
-            () => {
-              emit('down', code, mods);
-              emit('up', code, mods);
-              if (consumed.length) releaseLatchedCodes?.(consumed, emit);
-            },
-            undefined,
-            () => {
-              if (consumed.length) releaseLatchedCodes?.(consumed, emit);
-            },
-          );
-        } else {
-          if (onRemoteClipboardAction && (code === 'KeyC' || code === 'KeyX') && (((mods & 8) && !(mods & 1)) || (mods & 2)) && !(mods & 4)) {
-            enqueue(() => onRemoteClipboardAction());
-          }
-          keyTap(code);
-        }
-      } else {
-        let chunk = '';
-        for (const character of value) {
-          if (chunk.length + character.length > 1024) {
-            send({ type: 'text', text: chunk });
-            chunk = '';
-          }
-          chunk += character;
-        }
-        if (chunk) send({ type: 'text', text: chunk });
-        if (latched.size) clearLatched?.();
-      }
-    }
-    resetField();
-  }
-  const specialKeys = {
-    deleteContentBackward: 'Backspace',
-    deleteContentForward: 'Delete',
-    insertLineBreak: 'Enter',
-    insertParagraph: 'Enter',
-  };
-  softKeyboard.addEventListener('beforeinput', (event) => {
-    if (event.isComposing || composing) return;
-    const special = specialKeys[event.inputType];
-    if (special && event.cancelable) {
-      event.preventDefault();
-      keyTap(special);
-    }
-  });
-  softKeyboard.addEventListener('focus', () => {
-    compositionCancelled = false;
-  });
-  softKeyboard.addEventListener('compositionstart', () => {
-    clearTimeout(compositionTimer);
-    composing = true;
-    compositionCancelled = false;
-  });
-  softKeyboard.addEventListener('input', (event) => {
-    if (event.isComposing || composing) return;
-    if (compositionCancelled) {
-      if (event.inputType === 'insertFromComposition' || event.inputType === 'insertCompositionText') {
-        resetField();
-        return;
-      }
-      compositionCancelled = false;
-    }
-    // Some mobile keyboards send non-cancelable beforeinput events.
-    const special = specialKeys[event.inputType];
-    if (special) {
-      keyTap(special);
-      resetField();
-    } else flushText();
-  });
-  softKeyboard.addEventListener('compositionend', () => {
-    composing = false;
-    if (compositionCancelled) {
-      resetField();
-      return;
-    }
-    if (compositionTimer) clearTimeout(compositionTimer);
-    compositionTimer = setTimeout(() => {
-      compositionTimer = 0;
-      if (compositionCancelled) resetField();
-      else flushText();
-    }, 0);
-  });
-  softKeyboard.addEventListener('blur', cancelSoftKeyboard);
-
   return {
     renderCursor,
     updateHudAvoidance,
@@ -500,16 +379,6 @@ export function installTouchInput({
       clearTimeout(holdTimer);
       gesture = null;
     },
-    cancelSoftKeyboard,
     isTouchGestureActive: () => Boolean(gesture),
-    openSoftKeyboard() {
-      compositionCancelled = false;
-      resetField();
-      softKeyboard.focus({ preventScroll: true });
-    },
-    closeSoftKeyboard() {
-      if (document.activeElement === softKeyboard) stage.focus({ preventScroll: true });
-    },
-    isSoftKeyboardOpen: () => document.activeElement === softKeyboard,
   };
 }

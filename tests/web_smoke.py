@@ -619,6 +619,96 @@ def main() -> int:
 
             time.sleep(0.15)
 
+            # Boot the same minified client on a phone with a recording input channel.
+            cdp.call("Emulation.setDeviceMetricsOverride", {
+                "width": 360, "height": 780, "deviceScaleFactor": 1, "mobile": True,
+            }, session_id=session_id)
+            cdp.call("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 5}, session_id=session_id)
+            cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source": """
+              window.framesSent = [];
+              const create = RTCPeerConnection.prototype.createDataChannel;
+              RTCPeerConnection.prototype.createDataChannel = function(label, options) {
+                const dc = create.call(this, label, options);
+                if (label !== 'input') return dc;
+                Object.defineProperty(dc, 'readyState', {value: 'open'});
+                window.reply = msg => dc.onmessage({ data: JSON.stringify({v: 2, ...msg}) });
+                dc.send = data => {
+                  if (typeof data !== 'string') {
+                    const bytes = new Uint8Array(data);
+                    framesSent.push({op: bytes[0], code: new TextDecoder().decode(bytes.slice(4))});
+                  } else if (data.startsWith('{')) framesSent.push(JSON.parse(data));
+                };
+                queueMicrotask(() => dc.onopen());
+                return dc;
+              };
+              RTCPeerConnection.prototype.setRemoteDescription = () => Promise.resolve();
+            """}, session_id=session_id)
+            cdp.call("Page.reload", session_id=session_id)
+
+            def mobile(expr: str) -> Any:
+                return cdp.evaluate(expr, session_id)
+
+            def touch(kind: str, *points: tuple[int, int]) -> None:
+                cdp.call("Input.dispatchTouchEvent", {
+                    "type": "touch" + kind,
+                    "touchPoints": [dict(x=x, y=y, id=i) for i, (x, y) in enumerate(points)],
+                }, session_id=session_id)
+
+            def tap(selector: str) -> None:
+                point = mobile(f"""(() => {{
+                  const r = document.querySelector({json.dumps(selector)}).getBoundingClientRect();
+                  return [r.x + r.width / 2, r.y + r.height / 2];
+                }})()""")
+                touch("Start", point)
+                touch("End")
+
+            wait_until(lambda: mobile("window.framesSent?.some(m => m.type === 'InputHello')"), "Missing input hello")
+            mobile("""connection.style.display = 'none';
+              const video = document.querySelector('#screen');
+              Object.defineProperties(video, {videoWidth:{value:1440}, videoHeight:{value:900}});
+              video.dispatchEvent(new Event('resize'));
+              reply({type:'InputCapabilities', keys:true, nativeTouch:true, maxContacts:1, text:true, maxBytes:768});
+            """)
+            tap("#mouseButton")
+            wait_until(lambda: mobile("JSON.parse(localStorage.getItem('tailremote.display.win-seam'))?.touch === 'direct'"),
+                       "Touch mode was not saved")
+            touch("Start", (120, 390))
+            touch("Start", (120, 390), (240, 390))
+            touch("Move", (60, 390), (300, 390))
+            touch("End")
+            contacts = mobile("framesSent.filter(m => m.type === 'TouchInput').map(m => m.action)")
+            if contacts != ["down", "cancel"] or mobile("framesSent.some(m => [2,3,4].includes(m.op))"):
+                raise RuntimeError(f"Native pinch arbitration failed: {contacts!r}")
+
+            tap("#keyboardButton")
+            wait_until(lambda: mobile("!keyBar.hidden && !textToggle.disabled"), "Missing keyboard")
+            tap('[data-code="ControlLeft"]')
+            tap('[data-code="KeyC"]')
+            wait_until(lambda: mobile("framesSent.filter(m => m.op === 6).length === 2"), "Missing key releases")
+            keys = mobile("framesSent.filter(m => [5,6].includes(m.op)).map(m => [m.op,m.code])")
+            if keys != [[5,"ControlLeft"],[5,"KeyC"],[6,"KeyC"],[6,"ControlLeft"]]:
+                raise RuntimeError(f"Unexpected keyboard chord: {keys!r}")
+            tap("#fnToggle")
+            wait_until(lambda: mobile("!!document.querySelector('[data-code=NumpadEnter]')"), "Missing Fn layer")
+            tap("#textToggle")
+            wait_until(lambda: mobile("document.activeElement === softKeyboard"), "Missing draft focus")
+            cdp.call("Input.imeSetComposition", {"text": "中文", "selectionStart": 2, "selectionEnd": 2}, session_id=session_id)
+            if not mobile("sendDraft.disabled && !framesSent.some(m => m.type === 'TextInput')"):
+                raise RuntimeError("IME composition must stay local")
+            cdp.call("Input.insertText", {"text": "中文😀"}, session_id=session_id)
+            if not mobile("!sendDraft.disabled && !framesSent.some(m => m.type === 'TextInput')"):
+                raise RuntimeError("Commit must wait for Send")
+            tap("#sendDraft")
+            wait_until(lambda: mobile("framesSent.some(m => m.type === 'TextInput')"), "Missing TextInput")
+            if mobile("framesSent.find(m => m.type === 'TextInput').text") != "中文😀":
+                raise RuntimeError("Draft text changed")
+            mobile("reply({type:'TextResult',seq:1,ok:true})")
+            wait_until(lambda: mobile("!softKeyboard.value"), "Draft did not clear after acknowledgment")
+            tap("#draftBackspace")
+            wait_until(lambda: mobile("framesSent.some(m => m.op === 6 && m.code === 'Backspace')"), "Missing Backspace")
+            tap("#hideKeys")
+            wait_until(lambda: mobile("keyBar.hidden"), "Keyboard did not dismiss")
+
             with diag.lock:
                 errors = (
                     [f"console.error: {e}" for e in diag.console_errors]

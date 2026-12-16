@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { inputSender, installInput } from '../web/input.js';
 import { trackpadGain } from '../web/input-touch.js';
-import { installMobileUI } from '../web/mobile-ui.js';
+import { keyboardRows } from '../web/mobile-ui.js';
 
 function createStageHarness(extraOpts = {}) {
   const listeners = new Map();
@@ -219,66 +219,6 @@ test('hardwareKey forwards IME Process/229 and isComposing physical keys on #sta
   ]);
 });
 
-test('softKeyboard composition defers text until compositionend and cancels cleanly on blur', async () => {
-  const skListeners = new Map();
-  const softKeyboard = {
-    value: '\u200b',
-    selectionStart: 1,
-    selectionEnd: 1,
-    addEventListener(type, fn) {
-      if (!skListeners.has(type)) skListeners.set(type, new Set());
-      skListeners.get(type).add(fn);
-    },
-    setSelectionRange(start, end) {
-      this.selectionStart = start;
-      this.selectionEnd = end;
-    },
-    focus() {},
-    blur() {},
-  };
-  const emitSK = (type, event = {}) => {
-    for (const fn of skListeners.get(type) ?? []) fn(event);
-  };
-  const { sent } = createStageHarness({ softKeyboard });
-
-  emitSK('compositionstart');
-  let beforePrevented = false;
-  emitSK('beforeinput', {
-    isComposing: true,
-    inputType: 'deleteContentBackward',
-    cancelable: true,
-    preventDefault() { beforePrevented = true; },
-  });
-  softKeyboard.value = '\u200bㄅ';
-  emitSK('input', { isComposing: true, inputType: 'insertCompositionText' });
-  assert.equal(beforePrevented, false);
-  assert.equal(sent.length, 0);
-
-  softKeyboard.value = '\u200b測試';
-  emitSK('compositionend');
-  await new Promise((r) => setTimeout(r, 10));
-  assert.deepEqual(sent, [{ type: 'text', text: '測試' }]);
-  assert.equal(softKeyboard.value, '\u200b');
-
-  softKeyboard.value = '\u200bHello! + 你好';
-  emitSK('input', { inputType: 'insertText' });
-  assert.deepEqual(sent.at(-1), { type: 'text', text: 'Hello! + 你好' });
-  emitSK('beforeinput', { inputType: 'deleteContentBackward', cancelable: false });
-  softKeyboard.value = '';
-  emitSK('input', { inputType: 'deleteContentBackward' });
-  assert.deepEqual(sent.slice(-2).map(e => [e.code, e.action]), [['Backspace', 'down'], ['Backspace', 'up']]);
-
-  // Blur during composition cancels pending commit
-  sent.length = 0;
-  emitSK('compositionstart');
-  softKeyboard.value = '\u200bㄅ';
-  emitSK('blur');
-  emitSK('compositionend');
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(sent.length, 0);
-  assert.equal(softKeyboard.value, '\u200b');
-});
-
 test('trackpadGain scales smoothly by frame width while preserving micro-move precision', () => {
   // Portrait phone (<= 450px): always 1.0 regardless of swipe speed
   assert.equal(trackpadGain(390, 0), 1);
@@ -311,52 +251,6 @@ test('mouse emulation double tap sends host click counts at normalized coordinat
     ['down', 1, 1], ['up', 0, 1], ['down', 1, 2], ['up', 0, 2],
   ]);
   assert.ok(sent.every(e => e.x === 0.25 && e.y === 0.75));
-});
-
-test('mobile mode switch saves preference and Windows key strip sends modifiers, keys and SAS', () => {
-  const element = () => ({
-    children: [], attrs: {}, style: { setProperty() {} },
-    append(...nodes) { this.children.push(...nodes); },
-    replaceChildren() { this.children = []; },
-    addEventListener(type, fn) { this[type] = fn; },
-    setAttribute(key, value) { this.attrs[key] = value; },
-    querySelector() { return this.label ??= {}; },
-  });
-  const softKeyboard = element();
-  const { input, sent } = createStageHarness({ softKeyboard, touchViewer: true });
-  const keyBar = element(), mouseButton = element(), keyboardButton = element();
-  globalThis.document.createElement = element;
-  globalThis.document.getElementById = id => ({ mouseButton, keyboardButton, softKeyboard, keyBar })[id];
-  const prefs = { touch: 'trackpad' };
-  const saved = [];
-  installMobileUI({
-    touchViewer: true, input,
-    getPrefs: () => prefs, save: () => saved.push(prefs.touch),
-    getHost: () => ({ platform: 'windows' }), closePanel() {},
-  });
-  input.setCapabilities({ nativeTouch: true, keys: true });
-  mouseButton.onclick();
-  assert.equal(mouseButton.attrs['aria-pressed'], 'false');
-  mouseButton.onclick();
-  assert.deepEqual(saved, ['direct', 'trackpad']);
-  sent.length = 0;
-  keyboardButton.onclick();
-  assert.equal(keyBar.hidden, false);
-  const keys = new Map(keyBar.children[0].children.map(b => [b.textContent, b]));
-  for (const label of ['Ctrl','Alt','Shift','Win','Esc','Tab','Enter','⌫','Del','←','↑','↓','→','Ctrl+Alt+Del']) {
-    assert.ok(keys.has(label), label);
-  }
-  keys.get('Ctrl').onclick();
-  assert.equal(keys.get('Ctrl').attrs['aria-pressed'], 'true');
-  keys.get('←').onclick();
-  assert.equal(keys.get('Ctrl').attrs['aria-pressed'], 'false');
-  assert.deepEqual(sent.map(e => [e.code, e.action]), [
-    ['ControlLeft', 'down'], ['ArrowLeft', 'down'], ['ArrowLeft', 'up'], ['ControlLeft', 'up'],
-  ]);
-  keys.get('Ctrl+Alt+Del').onclick();
-  assert.deepEqual(sent.at(-1), { type: 'sas' });
-  softKeyboard.blur();
-  assert.equal(keyBar.hidden, true);
 });
 
 test('hardwareKey triggers clipboard sync for Ctrl+Shift+C/V and ignores Meta+Shift+C/V', async () => {
@@ -603,5 +497,53 @@ test('Non-Windows host passes Ctrl+Alt+End and Ctrl+Alt+Delete through as normal
       ['key', 'down', 'End'],
       ['key', 'down', 'Delete'],
     ]);
+  }
+});
+
+test('Main and Fn layers expose physical DOM codes for both sides and the keypad', () => {
+  const codes = fn => keyboardRows(fn, 'windows').flat().map(([code]) => code);
+  const main = codes(false), fn = codes(true);
+  for (const c of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') assert.ok(main.includes('Key' + c));
+  for (let i = 0; i <= 9; ++i) {
+    assert.ok(main.includes('Digit' + i));
+    assert.ok(fn.includes('Numpad' + i));
+  }
+  for (let i = 1; i <= 12; ++i) assert.ok(fn.includes('F' + i));
+  for (const mod of ['Control','Shift','Meta','Alt'])
+    for (const side of ['Left','Right']) assert.ok(main.includes(mod + side));
+  for (const code of ['PrintScreen','Pause','ScrollLock','Insert','ArrowLeft','NumpadEnter','NumpadDivide'])
+    assert.ok(fn.includes(code));
+});
+
+test('virtual modifiers latch once, toggle off and stay held through chords', () => {
+  const { input, sent } = createStageHarness();
+  const tap = code => { input.pressKey(code); input.releaseKey(code); };
+  tap('ControlLeft');
+  assert.equal(input.hasModifier('ControlLeft'), true);
+  tap('KeyC');
+  assert.deepEqual(sent.map(e => [e.code, e.action]), [
+    ['ControlLeft', 'down'], ['KeyC', 'down'], ['KeyC', 'up'], ['ControlLeft', 'up'],
+  ]);
+  tap('ShiftLeft');
+  tap('ShiftLeft');
+  assert.equal(input.hasModifier('ShiftLeft'), false);
+  input.pressKey('AltRight');
+  tap('Tab');
+  assert.equal(input.hasModifier('AltRight'), true);
+  input.releaseKey('AltRight');
+  assert.equal(input.hasModifier('AltRight'), false);
+});
+
+test('virtual key repeat stops on cancellation and backgrounding', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { input, sent, dispatchWindow } = createStageHarness();
+  for (const code of ['Backspace','ArrowLeft','KeyA']) {
+    input.pressKey(code);
+    t.mock.timers.tick(450);
+    assert.equal(sent.at(-1).repeat, true);
+    if (code === 'KeyA') dispatchWindow('blur');
+    else input.releaseKey(code, true);
+    t.mock.timers.tick(500);
+    assert.equal(sent.at(-1).action, 'up');
   }
 });
