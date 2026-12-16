@@ -1,8 +1,10 @@
 # Run on a dedicated interactive Windows test machine only.
 param([Parameter(Mandatory)][string]$TestInput)
 $ErrorActionPreference = 'Stop'
+$script:failed = $false
 function Invoke-TestSwipe([string]$Name, [long]$Handle = 0) {
     $trace = & $TestInput --swipe $Handle
+    if ($LASTEXITCODE -eq 1) { $script:failed = $true }
     $level = if ($LASTEXITCODE -eq 0) { 'notice' } else { 'warning' }
     Write-Output "::${level}::$Name $trace"
 }
@@ -24,6 +26,9 @@ if (Test-Path $edge) {
         $window.Refresh()
         if ($window.MainWindowTitle -match 'down=\d+ move=\d+ up=\d+ cancel=\d+ scroll=\d+') {
             Write-Output "::notice::Edge $($Matches[0])"
+            if ($Matches[0] -match 'down=[1-9]\d* .*scroll=0$') {
+                Write-Output '::warning::Edge received the contact but did not scroll'
+            }
         }
         $null = $window.CloseMainWindow()
     } else { Write-Output '::warning::Edge test window unavailable' }
@@ -50,3 +55,5 @@ try {
 } catch {
     Write-Output '::warning::No measurable Settings scroll area on this desktop'
 }
+if ($script:failed) { throw 'Native swipe failed. See the target annotations.' }
+exit 0

@@ -91,6 +91,9 @@ export function inputProtocol(channel, onChange, debug) {
       } else if (msg.type === 'TouchResult') {
         debug?.receive(msg);
       } else if (msg.type === 'TouchError') {
+        // Keep the first injection failure visible. Later in-flight updates
+        // can only report that the rejected contact no longer exists.
+        if (!features.nativeTouch) return true;
         debug?.receive(msg);
         publish({ ...features, nativeTouch: false }, 'Native touch rejected. Reconnect to retry.');
       } else if (msg.type === 'TextResult') {

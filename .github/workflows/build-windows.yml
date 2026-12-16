@@ -18,6 +18,11 @@ on:
       - '.github/workflows/release.yml'
       - '.github/workflows/ci-checks.yml'
   workflow_dispatch:
+    inputs:
+      compare_touch:
+        description: Run the isolated Windows pointer parameter comparison
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,7 +33,7 @@ concurrency:
 
 jobs:
   touch-probe:
-    if: github.event_name == 'workflow_dispatch'
+    if: inputs.compare_touch
     name: Compare touch parameters
     runs-on: windows-latest
     steps:
@@ -36,7 +41,6 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Compare the Windows touch API parameters
-        if: github.event_name == 'workflow_dispatch'
         shell: cmd
         run: |
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
