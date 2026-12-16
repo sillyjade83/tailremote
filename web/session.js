@@ -176,6 +176,7 @@ export let retireOnPageHide;
 
 export function initSession({
   touchViewer,
+  touchDebug,
   getHost,
   getDisplay,
   getPrefs,
@@ -371,7 +372,7 @@ export function initSession({
         if (current !== session) return;
         getInput().setCapabilities(features);
         if (error) getTransfer()?.showToast(error, 5000);
-      });
+      }, touchDebug);
       session.protocol = protocol;
       getInput().setCapabilities(null);
       channel.onopen = () => protocol.open();

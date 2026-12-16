@@ -18,7 +18,8 @@ export function* textChunks(value, limit) {
   if (chunk) yield chunk;
 }
 
-export function inputProtocol(channel, onChange) {
+export function inputProtocol(channel, onChange, debug) {
+  let touchSeq = 0;
   let features = legacyInput;
   let seq = 0;
   let pending;
@@ -51,7 +52,9 @@ export function inputProtocol(channel, onChange) {
   }
 
   function close() {
+    if (closed) return;
     closed = true;
+    debug?.close();
     clearTimeout(helloTimer);
     finish('Disconnected. Delivery uncertain.');
   }
@@ -60,13 +63,15 @@ export function inputProtocol(channel, onChange) {
     open() {
       if (closed) return;
       helloTimer = setTimeout(() => publish(legacyInput, 'Legacy host. Native touch and Send Text unavailable.'), 1500);
-      send({ type: 'InputHello' });
+      debug?.reset();
+      send({ type: 'InputHello', touchDebug: debug ? true : undefined });
     },
     close,
     receive(msg) {
       if (closed || msg?.v !== 2) return false;
       if (msg.type === 'InputCapabilities') {
         clearTimeout(helloTimer);
+        debug?.receive(msg);
         const maxBytes = Math.min(768, msg.maxBytes);
         publish({
           keys: msg.keys === true,
@@ -74,7 +79,10 @@ export function inputProtocol(channel, onChange) {
           text: msg.text === true && Number.isInteger(maxBytes) && maxBytes >= 4,
           maxBytes,
         });
+      } else if (msg.type === 'TouchResult') {
+        debug?.receive(msg);
       } else if (msg.type === 'TouchError') {
+        debug?.receive(msg);
         publish({ ...features, nativeTouch: false }, 'Native touch rejected. Reconnect to retry.');
       } else if (msg.type === 'TextResult') {
         if (pending && msg.seq === seq) finish(msg.ok === true ? null : 'Send failed. Check for partial text.');
@@ -83,7 +91,10 @@ export function inputProtocol(channel, onChange) {
     },
     contact(event) {
       if (closed || (!features.nativeTouch && event.action !== 'cancel')) return false;
-      if (send({ ...event, type: 'TouchInput' })) return true;
+      if (send({ ...event, type: 'TouchInput', seq: debug ? ++touchSeq : undefined })) {
+        debug?.sent(event);
+        return true;
+      }
       publish({ ...features, nativeTouch: false }, 'Touch connection lost.');
       return false;
     },

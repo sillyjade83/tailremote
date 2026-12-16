@@ -20,9 +20,9 @@ public:
     void receiveBinary(const uint8_t* data, size_t len);
     void release();
 private:
-    bool touchAvailable() const;
-    bool injectTouch(POINT point, UINT32 flags);
-    void cancelTouch();
+    bool touchAvailable();
+    bool injectTouch(int64_t id, POINT point, UINT32 flags);
+    bool cancelTouch();
     bool writeText(const std::string& text);
     bool sendInputs(UINT count, INPUT* events);
     void mouse(DWORD flags, LONG x = 0, LONG y = 0, DWORD data = 0);
@@ -35,6 +35,9 @@ private:
     void* sinkCtx_ = nullptr;
     TouchSink touchSink_;
     std::mutex mutex_;
+    bool touchDebug_ = false;
+    DWORD touchError_ = 0;
+    uint64_t touchReceived_ = 0, touchAccepted_ = 0;
     int64_t contact_ = -1;
     POINT lastPoint_{};
     uint64_t lastUpdate_ = 0;

@@ -4,6 +4,7 @@ import { api } from './api.js';
 import { viewerMatchTarget } from './display-mode.js';
 import { initLanguage, onLanguageChange, t } from './i18n.js';
 import { createZoom, createDesktopView } from './zoom.js';
+import { installTouchDebug } from './touch-debug.js';
 import { installInput } from './input.js';
 import { installTransfer } from './transfer.js';
 import { installKeyboard } from './keyboard.js';
@@ -489,6 +490,7 @@ function startViewer() {
   });
   initSession({
     touchViewer,
+    touchDebug: installTouchDebug(stage, running),
     getHost,
     getDisplay,
     getPrefs,

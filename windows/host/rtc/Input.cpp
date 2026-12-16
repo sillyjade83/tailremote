@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <cstdio>
 #include "Json.h"
 
 namespace tv {
@@ -241,14 +242,28 @@ std::mutex injectionMutex;
 Input* owner = nullptr;
 struct TouchApi {
     decltype(&InjectTouchInput) inject = nullptr;
+    DWORD session = 0;
+    DWORD error = ERROR_NOT_SUPPORTED;
     TouchApi() {
-        DWORD session = 0;
-        if (!ProcessIdToSessionId(GetCurrentProcessId(), &session) || !session) return;
+        if (!ProcessIdToSessionId(GetCurrentProcessId(), &session)) {
+            error = GetLastError();
+            return;
+        }
+        if (!session) return;
         auto dll = GetModuleHandleW(L"user32.dll");
         auto init = reinterpret_cast<decltype(&InitializeTouchInjection)>(
             GetProcAddress(dll, "InitializeTouchInjection"));
         auto fn = reinterpret_cast<decltype(inject)>(GetProcAddress(dll, "InjectTouchInput"));
-        if (init && fn && init(1, TOUCH_FEEDBACK_DEFAULT)) inject = fn;
+        if (!init || !fn) { error = ERROR_PROC_NOT_FOUND; return; }
+        if (init(1, TOUCH_FEEDBACK_DEFAULT)) {
+            inject = fn;
+            error = ERROR_SUCCESS;
+        } else {
+            error = GetLastError();
+            char message[128];
+            std::snprintf(message, sizeof message, "TailRemote InitializeTouchInjection result=0 error=%lu session=%lu\n", error, session);
+            OutputDebugStringA(message);
+        }
     }
 };
 const TouchApi& touchApi() {
@@ -262,18 +277,27 @@ LONG touchPixel(double n, LONG lo, LONG hi, int origin, int size, bool test) {
     const double last = first + std::max(1, GetSystemMetrics(size)) - 1;
     return LONG(std::clamp(std::round(pixel), first, last));
 }
-constexpr auto touchError = R"({"type":"TouchError","v":2,"error":"contact rejected"})";
 }
 
-bool Input::touchAvailable() const {
+bool Input::touchAvailable() {
+    touchError_ = 0;
     if (sink_) return touchSink_ != nullptr;
     const auto desktop = checkThreadInputDesktop();
-    return desktop.attachedToInput && !desktop.isSecure && touchApi().inject;
+    if (!desktop.attachedToInput || desktop.isSecure) {
+        touchError_ = desktop.lastError ? desktop.lastError : ERROR_ACCESS_DENIED;
+        return false;
+    }
+    const auto& api = touchApi();
+    touchError_ = api.error;
+    return api.inject != nullptr;
 }
 
-bool Input::injectTouch(POINT point, UINT32 flags) {
+bool Input::injectTouch(int64_t id, POINT point, UINT32 flags) {
     std::lock_guard lock(injectionMutex);
-    if (owner && owner != this) return false;
+    if (owner && owner != this) {
+        touchError_ = ERROR_BUSY;
+        return false;
+    }
     POINTER_TOUCH_INFO info{};
     auto& pi = info.pointerInfo;
     pi.pointerType = PT_TOUCH;
@@ -283,11 +307,22 @@ bool Input::injectTouch(POINT point, UINT32 flags) {
     bool ok = false;
     if (touchSink_) {
         ok = touchSink_(sinkCtx_, info);
+        touchError_ = ok ? 0 : ERROR_GEN_FAILURE;
     } else if (!sink_ && touchApi().inject) {
         // Adjacent frames can fall in the same Windows timestamp tick.
         for (int attempt = 0; attempt < 3; ++attempt) {
             ok = touchApi().inject(1, &info) != FALSE;
-            if (ok || GetLastError() != ERROR_NOT_READY) break;
+            touchError_ = ok ? ERROR_SUCCESS : GetLastError();
+            if (touchDebug_ || !ok) {
+                const char* action = flags & POINTER_FLAG_CANCELED ? "cancel" : flags & POINTER_FLAG_DOWN ? "down" :
+                    flags & POINTER_FLAG_UP ? "up" : "update";
+                char line[256];
+                std::snprintf(line, sizeof line,
+                    "TailRemote InjectTouchInput session=%lu thread=%lu id=%lld ptr=1 %s xy=%ld,%ld flags=%x result=%d error=%lu\n",
+                    touchApi().session, GetCurrentThreadId(), id, action, point.x, point.y, flags, int(ok), touchError_);
+                OutputDebugStringA(line);
+            }
+            if (ok || touchError_ != ERROR_NOT_READY) break;
             Sleep(1);
         }
     }
@@ -298,11 +333,11 @@ bool Input::injectTouch(POINT point, UINT32 flags) {
     return ok;
 }
 
-void Input::cancelTouch() {
-    if (contact_ < 0) return;
-    if (!injectTouch(lastPoint_, POINTER_FLAG_UP | POINTER_FLAG_CANCELED))
-        OutputDebugStringW(L"TailRemote: touch cancellation failed\n");
+bool Input::cancelTouch() {
+    if (contact_ < 0) return true;
+    const bool ok = injectTouch(contact_, lastPoint_, POINTER_FLAG_UP | POINTER_FLAG_CANCELED);
     contact_ = -1;
+    return ok;
 }
 void Input::expireTouch(uint64_t now) {
     std::lock_guard lock(mutex_);
@@ -352,25 +387,43 @@ std::string Input::receive(std::string_view message) {
     const bool v2 = e["v"].isInt() && e.i64("v") == 2;
     if (type == "InputHello" && v2) {
         negotiated_ = true;
+        touchDebug_ = e.boolean("touchDebug");
+        const bool available = touchAvailable();
         return std::string(R"({"type":"InputCapabilities","v":2,"keys":true,"text":true,"maxBytes":768,"maxContacts":1,"nativeTouch":)")
-            + (touchAvailable() ? "true}" : "false}");
+            + (available ? "true" : "false") + ",\"touchError\":" + std::to_string(touchError_)
+            + ",\"touchDebug\":" + (touchDebug_ ? "true}" : "false}");
     }
     if (type == "TouchInput") {
+        ++touchReceived_;
         const auto id = e.i64("id", -1);
-        if (!v2 || !negotiated_ || !e["id"].isInt() || id < 0 || id > UINT32_MAX) return touchError;
-        if (action == "cancel" && contact_ == id) {
-            cancelTouch();
-            return {};
-        }
+        auto reply = [&](const char* reason = nullptr, DWORD error = 0) -> std::string {
+            if (!reason) {
+                ++touchAccepted_;
+                if (!touchDebug_) return {};
+            }
+            // Echo only numeric fields and local reason codes, never arbitrary payloads.
+            char data[384];
+            std::snprintf(data, sizeof data,
+                R"({"v":2,"type":"%s","id":%lld,"seq":%lld,"received":%llu,"accepted":%llu,"active":%lld,"x":%ld,"y":%ld,"error":"%s","win32":%lu})",
+                reason ? "TouchError" : "TouchResult", id, e.i64("seq", 0), touchReceived_, touchAccepted_,
+                contact_, lastPoint_.x, lastPoint_.y, reason ? reason : "", error);
+            return data;
+        };
+        if (!v2 || !negotiated_ || !e["id"].isInt() || id < 0 || id > UINT32_MAX) return reply("protocol");
+        if (action == "cancel" && contact_ == id)
+            return cancelTouch() ? reply() : reply("cancel", touchError_);
         const bool down = action == "down";
-        if (down ? contact_ >= 0 : contact_ != id) return touchError;
+        if (down ? contact_ >= 0 : contact_ != id) return reply("contact");
         auto x = e["x"], y = e["y"];
+        auto reject = [&](const char* reason, DWORD error) {
+            cancelTouch();
+            return reply(reason, error);
+        };
         if ((!down && action != "update" && action != "up") ||
             !x.isNum() || !y.isNum() || !std::isfinite(x.num()) || !std::isfinite(y.num()) ||
-            bounds_.right <= bounds_.left || bounds_.bottom <= bounds_.top || !touchAvailable()) {
-            cancelTouch();
-            return touchError;
-        }
+            bounds_.right <= bounds_.left || bounds_.bottom <= bounds_.top)
+            return reject("coordinates", 0);
+        if (!touchAvailable()) return reject("unavailable", touchError_);
         POINT point{
             touchPixel(x.num(), bounds_.left, bounds_.right, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN, sink_ != nullptr),
             touchPixel(y.num(), bounds_.top, bounds_.bottom, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN, sink_ != nullptr)
@@ -378,20 +431,14 @@ std::string Input::receive(std::string_view message) {
         const auto flags = POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT |
             (down ? POINTER_FLAG_DOWN : POINTER_FLAG_UPDATE);
         // UP must use exactly the preceding update location.
-        if (!injectTouch(point, flags)) {
-            cancelTouch();
-            return touchError;
-        }
+        if (!injectTouch(id, point, flags)) return reject(down ? "down" : "update", touchError_);
         contact_ = id;
         lastUpdate_ = GetTickCount64();
         if (action == "up") {
-            if (!injectTouch(point, POINTER_FLAG_UP)) {
-                cancelTouch();
-                return touchError;
-            }
+            if (!injectTouch(id, point, POINTER_FLAG_UP)) return reject("up", touchError_);
             contact_ = -1;
         }
-        return {};
+        return reply();
     }
     if (type == "TextInput") {
         const auto seq = e["seq"].isInt() ? e.i64("seq") : 0;
