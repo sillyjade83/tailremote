@@ -89,7 +89,10 @@ export function inputProtocol(channel, onChange) {
     },
     async sendText(value) {
       if (!features.text || pending || !value) throw new Error('Send Text unavailable.');
+      // A Unicode-mode match in this range is an unpaired surrogate.
+      if (/[\uD800-\uDFFF]/u.test(value)) throw new Error('Invalid Unicode text.');
       for (const text of textChunks(value, features.maxBytes)) {
+        if (!features.text || closed) throw new Error('Send interrupted. Check for partial text.');
         await new Promise((resolve, reject) => {
           const timer = setTimeout(() => {
             finish('No acknowledgment. Check for partial text.');

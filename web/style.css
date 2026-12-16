@@ -1737,3 +1737,46 @@ body.touch-mode #mouseButton {
   color: white;
 }
 #physicalKeys button:focus-visible { outline-offset: -3px; }
+#composer {
+  display: flex;
+  align-items: center;
+  padding: 8px 2px;
+  gap: 2px;
+}
+#composer button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: clamp(40px, 10.9vw, 56px);
+  height: 44px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+#composer svg { width: 24px; fill: none; stroke-width: 1.8; }
+#composer .pressed { background: #3466aa; }
+#composer #confirmText {
+  width: auto;
+  min-width: 44px;
+  padding-inline: 8px;
+  color: #10243b;
+  background: #b8d7ff;
+  font-size: 14px;
+}
+#localDraft {
+  flex: 1 1 auto;
+  min-width: 0;
+  resize: none;
+  border: 0;
+  border-bottom: 2px solid #999;
+  border-radius: 0;
+  padding: 9px 2px;
+  outline: none;
+  background: transparent;
+  font-size: 17px;
+  line-height: 24px;
+  margin-right: 5px;
+  touch-action: auto;
+  -webkit-touch-callout: default;
+}
+#localDraft:focus { border-color: #5989f8; }

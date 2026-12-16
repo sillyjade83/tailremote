@@ -117,6 +117,14 @@
       <section id="keyboardDeck" data-i18n-aria="keyboard.toggle" hidden>
         <div id="keyboardStatus" role="status" hidden></div>
         <div id="physicalKeys"></div>
+        <div id="composer" hidden>
+          <button type="button" id="returnToKeys" data-i18n-aria="keyboard.toggle" data-i18n-title="keyboard.toggle"></button>
+          <textarea id="localDraft" rows="1" autocomplete="off" autocorrect="off" autocapitalize="off"
+                    spellcheck="false" data-i18n-aria="keyboard.compose" data-i18n-placeholder="keyboard.compose"></textarea>
+          <button type="button" id="confirmText" data-i18n="keyboard.send" disabled>Send</button>
+          <button type="button" data-code="Backspace"></button>
+          <button type="button" data-code="Enter"></button>
+        </div>
       </section>
       <div id="connection" role="status">
         <div class="connectionCard">

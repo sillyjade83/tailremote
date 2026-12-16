@@ -1,4 +1,4 @@
-import { t } from './i18n.js';
+import { onLanguageChange, t } from './i18n.js';
 
 // Coordinates in key widths. Half-width offsets preserve the stagger and
 // the gaps between the three Fn blocks. Only physical keys get a wire code.
@@ -183,8 +183,14 @@ export function installKeyboard({ input, zoom, getHost, closePanel }) {
   const grid = document.getElementById('physicalKeys');
   const toggle = document.getElementById('keyboardSwitch');
   const status = document.getElementById('keyboardStatus');
+  const composer = document.getElementById('composer');
+  const draft = document.getElementById('localDraft');
+  const confirm = document.getElementById('confirmText');
+  const back = document.getElementById('returnToKeys');
   const visibleKey = 'tailremote.keyboard.visible';
   let features, fn = false;
+  let composing = false, sending = false, delivery = '';
+  let session = 0;
 
   function position() {
     const vv = window.visualViewport;
@@ -225,7 +231,8 @@ export function installKeyboard({ input, zoom, getHost, closePanel }) {
         };
       } else if (name === 'Compose') {
         key.dataset.action = 'compose';
-        key.disabled = true;
+        key.disabled = !features?.text;
+        key.onclick = () => switchMode(true);
       } else {
         key.dataset.code = name;
         if (/^(Shift|Control|Meta|Alt)/.test(name)) key.setAttribute('aria-pressed', 'false');
@@ -234,20 +241,110 @@ export function installKeyboard({ input, zoom, getHost, closePanel }) {
       grid.append(key);
     }
     modifiers();
-    status.textContent = !features?.keys ? t('keyboard.noKeys') : '';
+    refresh();
+  }
+
+  function refresh() {
+    const missing = [];
+    if (!features?.keys) missing.push(t('keyboard.noKeys'));
+    if (!features?.text) missing.push(t('keyboard.noText'));
+    status.textContent = delivery || missing.join(' · ');
     status.hidden = !status.textContent;
+    draft.disabled = !features?.text;
+    confirm.disabled = composing || sending || !features?.text || !draft.value;
+    for (const key of composer.querySelectorAll('[data-code]')) key.disabled = !features?.keys || sending;
     position();
   }
+
+  function switchMode(text) {
+    input.releaseAll();
+    delivery = '';
+    composer.hidden = !text;
+    grid.hidden = text;
+    if (text) {
+      refresh();
+      // iOS requires focus in the original user activation.
+      draft.focus({ preventScroll: true });
+    } else {
+      input.focusStage();
+      render();
+    }
+  }
+
+  back.append(toggle.querySelector('svg').cloneNode(true));
+  back.onclick = () => switchMode(false);
+  for (const key of composer.querySelectorAll('[data-code]')) {
+    drawKey(key, key.dataset.code);
+    key.title = t('keyboard.remote') + ' ' + key.title;
+    key.setAttribute('aria-label', key.title);
+  }
+  const updateDraft = event => {
+    if (event.type === 'compositionend') composing = false;
+    else if (event.type.startsWith('composition') || event.isComposing) composing = true;
+    delivery = '';
+    refresh();
+  };
+  for (const type of ['compositionstart', 'compositionupdate', 'compositionend', 'beforeinput', 'input'])
+    draft.addEventListener(type, updateDraft);
+  draft.onblur = () => {
+    if (!composing) return;
+    // A platform can abandon composition without a final compositionend.
+    // Do not make its uncommitted value sendable.
+    draft.value = '';
+    composing = false;
+    refresh();
+  };
+  confirm.onclick = async () => {
+    if (confirm.disabled || composing || sending) return;
+    const value = draft.value;
+    const owner = session;
+    input.releaseAll();
+    sending = true;
+    delivery = t('keyboard.sending');
+    refresh();
+    try {
+      await input.sendText(value);
+      if (owner !== session) return;
+      if (!composing && draft.value === value) draft.value = '';
+      delivery = t('keyboard.sent');
+    } catch (error) {
+      if (owner === session) delivery = error.message;
+    } finally {
+      if (owner === session) {
+        sending = false;
+        refresh();
+      }
+    }
+  };
 
   function show(visible) {
     input.releaseAll();
     deck.hidden = !visible;
     toggle.setAttribute('aria-pressed', String(visible));
     if (visible) render();
-    else position();
+    else {
+      composer.hidden = true;
+      grid.hidden = false;
+      delivery = '';
+      position();
+    }
   }
   input.onCapabilitiesChange(next => {
     features = next;
+    if (!next) {
+      session++;
+      draft.value = '';
+      composing = sending = false;
+      delivery = '';
+      composer.hidden = true;
+      grid.hidden = false;
+    }
+    if (!deck.hidden) {
+      input.releaseAll();
+      render();
+    }
+  });
+  onLanguageChange(() => {
     if (!deck.hidden) {
       input.releaseAll();
       render();
