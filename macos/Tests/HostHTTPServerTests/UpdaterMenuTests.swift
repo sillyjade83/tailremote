@@ -292,6 +292,13 @@ final class UpdaterMenuTests: XCTestCase {
         }
     }
 
+    func testCustomHostHasNoUpstreamApplicationFeed() async {
+        let host = AppUpdater()
+        let result = await host.checkForUpdates(manual: true, showAlerts: false)
+        XCTAssertTrue(result?.contains("custom-ui") == true)
+        XCTAssertFalse(host.installAvailableForRemote())
+    }
+
     func testMenuUpdateAvailableStartsInstallAndShowsProgress() async throws {
         let version = "99.0.0"
         let manifestURL = URL(string: "https://updates.invalid/latest.json")!

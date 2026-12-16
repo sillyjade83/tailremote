@@ -10,6 +10,9 @@ on:
       - 'tests/*.test.mjs'
       - 'tests/clipboard-harness.mjs'
       - 'tests/web_smoke.py'
+      - 'tests/web_update.py'
+      - 'scripts/stamp-web.py'
+      - 'VERSION'
       - 'tests/e2e/smoke/cdp.py'
       - 'tests/e2e/smoke/web_harness.py'
       - 'tests/e2e/smoke/__init__.py'
@@ -43,6 +46,24 @@ jobs:
 
       - name: Run headless Chromium web smoke test
         run: python3 tests/web_smoke.py
+
+      - name: Verify viewer updates and worker retirement
+        run: python3 tests/web_update.py
+
+  macos-viewer:
+    name: Check macOS app update isolation
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify staged app and update policy
+        run: |
+          ./tailrtc/scripts/build_mbedtls_min.sh
+          ./macos/build.sh --debug
+          app=macos/.build/TailRemote.app/Contents
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = "$(cat VERSION)"
+          test -s "$app/Resources/Web/version.json"
+          swift test --package-path macos --filter UpdaterMenuTests/testCustomHostHasNoUpstreamApplicationFeed
 
   tailrtc-tests:
     name: TailRTC C Unit Tests (ASan/UBSan)

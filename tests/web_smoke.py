@@ -261,11 +261,12 @@ def main() -> int:
                   document.getElementById('qualityButton').click();
                   const qualOpen = panel.open;
                   document.getElementById('updateButton').click();
-                  const updOpen = panel.open;
+                  const hostOfferIgnored = document.getElementById('updateButton').hidden &&
+                    !document.getElementById('viewerUpdate').open;
                   // Leave Display panel open before display removal to verify reconnect closes it
                   document.getElementById('displayButton').click();
                   const dispOpen = panel.open;
-                  return { dispOpen, qualOpen, updOpen };
+                  return { dispOpen, qualOpen, hostOfferIgnored };
                 })()""",
                 session_id,
             )
