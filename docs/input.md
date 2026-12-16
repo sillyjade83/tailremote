@@ -28,9 +28,11 @@ Each new JSON message carries `"v":2`. See [input-protocol.js](../web/input-prot
 
 | Direction | Message | Fields and behavior |
 |---|---|---|
-| Viewer → host | InputHello | Sent on channel open |
-| Host → viewer | InputCapabilities | Boolean nativeTouch, keys, text. maxContacts is 1 and maxBytes is 768 |
-| Viewer → host | TouchInput | id, action (down, update, up, cancel), x and y normalized to the selected display |
+| Viewer → host | InputHello | Sent on channel open. Optional touchDebug requests per-event receipts |
+| Host → viewer | InputCapabilities | Boolean nativeTouch, keys, text. maxContacts is 1 and maxBytes is 768. Newer hosts also advertise the current geometry epoch and touch diagnostics |
+| Viewer → host | TouchInput | id, action (down, update, up, cancel), x and y normalized to the selected display, epoch when advertised and seq during diagnostics |
+| Host → viewer | TouchGeometry | New bounds or display epoch. Frames tagged with another epoch cannot operate on this display |
+| Host → viewer | TouchResult | Debug receipt with seq, received and accepted counts, active wire ID (-1 when idle), mapped pixel coordinates and Win32 result |
 | Host → viewer | TouchError | Contact rejected. No automatic conversion to mouse |
 | Viewer → host | TextInput | seq begins at 1 per session. text is UTF-8, at most 768 decoded bytes per chunk |
 | Host → viewer | TextResult | seq and ok, plus error on failure |
@@ -43,9 +45,36 @@ The client sends one text chunk at a time, splits on Unicode scalar boundaries a
 
 The client subtracts the translated video frame origin and divides by its displayed width and height, including local zoom. The host checks numeric coordinates and positive display extents, clamps fractions to [0,1], and rounds each axis to origin + fraction × (extent − 1). It clips to the physical virtual screen, including negative offsets. Main.cpp requests per-monitor DPI awareness v2. Display bounds already use pixels. No extra browser or Windows scale is applied.
 
-The browser identifier's 32 bits map to Windows pointer ID 1 for the contact lifetime. The host serializes ownership across sessions. Only one remote contact is supported process-wide because additional fingers control the viewport. Pressure and contact size are omitted. UP follows an update at exactly the same point. Cancel sends UP with CANCELED. The viewer sends stationary updates every 500 ms. Host maintenance checks roughly once per second and cancels after two seconds without updates. Changed bounds, session teardown and disconnect also release the contact. The client cancels on backgrounding, connection loss and mode changes. A broken channel cannot guarantee delivery of a terminal event, so the watchdog is independent of client cleanup.
+The client preserves the browser touch identifier on the wire. Windows injection uses slot 0 for the lifetime of the contact. The host serializes ownership across sessions. Only one remote contact is supported process-wide because additional fingers control the viewport. Pressure and contact size are omitted. UP follows an update at exactly the same point. Cancel sends UP with CANCELED. The viewer sends stationary updates every 500 ms. Host maintenance checks roughly once per second and cancels after two seconds without updates. Changed bounds, a display switch, a change away from the default input desktop, session teardown and disconnect also release the contact. The client cancels on backgrounding, connection loss and mode changes. A broken channel cannot guarantee delivery of a terminal event, so the watchdog is independent of client cleanup.
 
 The portable host runs in the interactive session. With Remote Unlock, [Service.cpp](../windows/host/Service.cpp) launches a separate `--host` process on the active console session's default desktop using a session-specific duplicate of its service token. Touch requires a nonzero session, an attached default input desktop and successful initialization of the Windows 8+ injection APIs. TailRemote targets Windows 10/11. Session 0, UAC secure desktops and the lock screen are outside native touch support. Windows integrity restrictions can block injection into elevated apps. UIAccess requires an appropriately signed, trusted installation. This change grants no UIAccess or elevation. Secure or elevated targets have not been verified.
+
+### Tracing a swipe
+
+Use **Stream** to check the version and build against `/version.json`. Install the complete matching Windows package. The injection fix lives in the Windows executable. Add `?touchDebug=1` to the display URL (or `&touchDebug=1` after other parameters) and reconnect. Remove the flag and reload to disable diagnostics. No settings or traces are saved in browser storage.
+
+- **Surface** counts touch pointers on the viewer. The DOM pointer ID, Touch.identifier on the wire and Windows injection slot are different identifiers. The stage uses non-passive Touch Events and prevents the browser default. Touch targets stay bound to their starting surface. A tap wholly in a letterbox margin has no remote coordinate. Start inside the displayed desktop.
+- **Sent** counts accepted data-channel sends. Movement keeps the latest sample per animation frame and flushes pending motion before UP. DOWN and CANCEL are immediate. A second surface finger discards pending motion and cancels the contact before local pan/zoom. Lifting one finger cannot resume the swipe. The keyboard is a separate target. Opening or closing it releases active input.
+- **Host** counts received and accepted messages. **Acked** counts successful receipts. The last result shows physical pixels and the Win32 error on failure. A receipt covers the entire message, including the final matching UPDATE and UP. No receipt is needed to send the next frame. A missing receipt on an older host does not prove failure.
+- On Windows, capture `OutputDebugStringA` with a debugger or DebugView. Successful calls are logged only with diagnostics enabled. Failed calls include the return value and error code. Treat coordinates as sensitive. No key identities or draft text are part of this trace.
+- If the host accepts every frame and the app stays still, compare a scrollable Settings list and [the touch logger](../windows/tests/touch-logger.html) in Edge. The page leaves native pan enabled. A **target-side** pointercancel followed by a rising scroll offset is normal when Edge takes over scrolling. Native input cannot force a particular control to pan.
+
+### Host-only reproduction
+
+Build with `./windows/build.ps1 -Architecture x64 -UnitTests`. On an isolated interactive desktop, run `test_input.exe --swipe` from the output directory for a foreground Win32 pointer receiver, or run `./windows/tests/swipe.ps1 -TestInput <path-to-test_input.exe>` for that receiver, the local Edge page and Settings. The tool feeds DOWN, 24 updates about 16 ms apart, and UP through the real host parser without a viewer. It checks the target window before each frame. The script opens the installed apps list and measures a scrollable control through UI Automation, without logging its contents.
+
+The [original test](https://github.com/sillyjade83/tailremote/actions/runs/49812518721) rejected DOWN in all three targets. The [instrumented run](https://github.com/sillyjade83/tailremote/actions/runs/49813228539) reported received 1, accepted 0 and error 87 (ERROR_INVALID_PARAMETER) at InjectTouchInput. The [parameter comparison](https://github.com/sillyjade83/tailremote/actions/runs/49814882257/job/153481402314) reproduced that failure with maxCount 1 and pointerId 1 regardless of contact area, orientation or pressure. Changing only pointerId to 0 succeeded. Raising maxCount to 2 also accepted ID 1. The host keeps its single-contact limit. Use the optional **Compare touch parameters** workflow input to repeat this isolated check.
+
+The [fixed Windows run](https://github.com/sillyjade83/tailremote/actions/runs/49815097648/job/153482216653) used the original swipe tool with slot 0. The native receiver counted 1 DOWN, 25 in-contact updates (24 movements and the final position before UP), 1 UP and 0 cancellations. Edge saw 1 pointerdown, 3 pointermoves, then native scroll takeover and a 309 CSS pixel scroll. Windows Settings moved from 0% to 6.61%. The API comparison and application tests ran on hosted Windows desktops. They do not exercise a physical phone, the Remote Unlock helper or a secure desktop.
+
+### Touch acceptance on a phone
+
+Use iOS Safari and Android Chrome with **Touch** selected. Repeat over LAN Direct, Tailscale and a test link with about 150 ms delay each way. Compare the viewer and host counters once the link drains.
+
+- [ ] Tap a button, then swipe up and down in a long Windows Settings list and a long Edge page. Confirm taps work and the scroll offset changes in both directions.
+- [ ] Swipe a map or touch-aware drawing surface. Verify native app behavior, including a stationary hold. Repeat while zoomed, with the keyboard open, and on another monitor with different DPI.
+- [ ] Add a second finger during motion. Verify immediate cancellation, local pan and zoom, no resume on the remaining finger and no mouse drag or wheel substitution.
+- [ ] During a swipe change mode, show or hide the keyboard, background Safari, disconnect and switch displays. Verify a fresh tap works after each and no old contact remains. Check keyboard taps never produce desktop contacts.
 
 ## Physical key mapping
 
