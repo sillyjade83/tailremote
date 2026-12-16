@@ -74,3 +74,27 @@ test('a lost text acknowledgment stops further chunks and disables resending', a
   await assert.rejects(p.sendText('retry'), /unavailable/);
   p.close();
 });
+
+test('the negotiated UTF-8 limit preserves supplementary characters and normalized line endings', async () => {
+  const { p, sent, offer } = pair();
+  p.receive({ ...offer, keys: false, maxBytes: 4096 });
+  const prefix = '中'.repeat(255);
+  const sending = p.sendText(prefix + '😀\r\n\t𠀀');
+  assert.equal(sent.at(-1).text, prefix);
+  p.receive({ type: 'TextResult', v: 2, seq: 1, ok: true });
+  await Promise.resolve();
+  assert.equal(sent.at(-1).text, '😀\n\t𠀀');
+  p.receive({ type: 'TextResult', v: 2, seq: 2, ok: true });
+  await sending;
+  p.close();
+});
+
+test('invalid UTF-16 is rejected before transmitting even a valid prefix', async () => {
+  const { p, sent, offer } = pair();
+  p.receive(offer);
+  for (const invalid of ['valid prefix\ud800', '\udc00']) {
+    await assert.rejects(p.sendText(invalid), /Invalid Unicode/);
+  }
+  assert.equal(sent.length, 1);
+  p.close();
+});

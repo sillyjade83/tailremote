@@ -5,6 +5,7 @@ import { trackpadGain } from '../web/input-touch.js';
 
 function createStageHarness(extraOpts = {}) {
   const listeners = new Map();
+  const documentListeners = new Map();
   const windowListeners = new Map();
   const add = (map, type, fn) => {
     if (!map.has(type)) map.set(type, new Set());
@@ -25,7 +26,7 @@ function createStageHarness(extraOpts = {}) {
     hidden: false,
     activeElement: null,
     getElementById: () => null,
-    addEventListener() {},
+    addEventListener: (type, fn) => add(documentListeners, type, fn),
     removeEventListener() {},
   };
   globalThis.requestAnimationFrame = (cb) => setTimeout(cb, 0);
@@ -131,7 +132,8 @@ function createStageHarness(extraOpts = {}) {
     return { prevented };
   }
 
-  return { sent, input, stage, dispatchKey, dispatchPaste, dispatchStage, dispatchWindow };
+  const dispatchDocument = type => emit(documentListeners, type, { type });
+  return { sent, input, stage, dispatchKey, dispatchPaste, dispatchStage, dispatchWindow, dispatchDocument };
 }
 
 test('hardwareKey forwards Chromium dead keys (keyCode 229, key === "Dead")', () => {
@@ -353,7 +355,8 @@ test('releaseAll cancels pending sender timers through production wrapper callba
   assert.equal(relFrames.length, 1);
 });
 
-test('only the active reliable channel releases latched modifiers on close', () => {
+test('only the active reliable channel releases latched modifiers and repeats on close', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const previous = new EventTarget();
   const current = new EventTarget();
   current.readyState = 'open';
@@ -362,12 +365,17 @@ test('only the active reliable channel releases latched modifiers on close', () 
   const { input } = createStageHarness({ send: inputSender(current) });
 
   input.toggleModifier('ShiftLeft');
+  input.pressKey('KeyZ');
   previous.dispatchEvent(new Event('close'));
   assert.equal(input.hasModifier('ShiftLeft'), true);
 
   current.readyState = 'closed';
   current.dispatchEvent(new Event('close'));
   assert.equal(input.hasModifier('ShiftLeft'), false);
+  current.readyState = 'open';
+  current.send = () => assert.fail('repeat survived close');
+  t.mock.timers.tick(1000);
+  input.releaseKey('KeyZ');
 });
 
 test('mouse side buttons (3/4) cancel browser navigation and emit paired down/up events', () => {
@@ -520,7 +528,7 @@ test('virtual modifiers latch once, toggle off and stay held through chords', ()
 test('virtual key repeat stops on cancellation and backgrounding', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { input, sent, dispatchWindow } = createStageHarness();
-  for (const code of ['Backspace','ArrowLeft','KeyA']) {
+  for (const code of ['Backspace', 'ArrowLeft', 'IntlBackslash', 'NumpadMultiply', 'KeyA']) {
     input.pressKey(code);
     t.mock.timers.tick(450);
     assert.equal(sent.at(-1).repeat, true);
@@ -554,4 +562,44 @@ test('window blur releases native touch and all held virtual keys once', () => {
   input.releaseAll();
   assert.deepEqual(contacts.map(c => c.action), ['down', 'cancel']);
   assert.deepEqual(sent.filter(e => e.action === 'up').map(e => e.code).sort(), ['KeyR','ShiftLeft']);
+});
+
+for (const reason of ['disconnect', 'keys disabled', 'visibilitychange', 'pagehide', 'blur']) {
+  test(reason + ' releases all held and latched keys and stops repeats', t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { input, sent, dispatchWindow, dispatchDocument } = createStageHarness();
+    input.setCapabilities({ keys: true });
+    input.pressKey('ControlRight');
+    input.releaseKey('ControlRight');
+    input.pressKey('ShiftLeft');
+    input.pressKey('Backspace');
+    if (reason === 'disconnect') input.setCapabilities(null);
+    else if (reason === 'keys disabled') input.setCapabilities({ keys: false });
+    else if (reason === 'visibilitychange') {
+      dispatchDocument(reason);
+      assert.equal(sent.length, 3);
+      document.hidden = true;
+      dispatchDocument(reason);
+    } else dispatchWindow(reason);
+    assert.equal(input.hasModifier('ControlRight'), false);
+    assert.equal(input.hasModifier('ShiftLeft'), false);
+    assert.deepEqual(sent.filter(e => e.action === 'up').map(e => e.code).sort(),
+      ['Backspace', 'ControlRight', 'ShiftLeft']);
+    input.releaseKey('Backspace');
+    input.releaseKey('ShiftLeft');
+    input.releaseAll();
+    t.mock.timers.tick(1000);
+    assert.equal(sent.length, 6);
+  });
+}
+
+test('long modifier hold releases without latching even without a chord', t => {
+  const { input, sent } = createStageHarness();
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  input.pressKey('MetaLeft');
+  now += 500;
+  input.releaseKey('MetaLeft');
+  assert.equal(input.hasModifier('MetaLeft'), false);
+  assert.deepEqual(sent.map(e => e.action), ['down', 'up']);
 });

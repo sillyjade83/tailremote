@@ -58,6 +58,9 @@ def main() -> int:
         profile_dir.mkdir()
 
         shutil.copytree(WEB_SRC_DIR, web_dir)
+        version = (REPO_ROOT / "VERSION").read_text().strip()
+        subprocess.run([sys.executable, REPO_ROOT / "scripts/stamp-web.py", web_dir, version], check=True)
+        identity = json.loads((web_dir / "version.json").read_text())
         subprocess.run([sys.executable, str(MINIFY_SCRIPT), str(web_dir)], check=True)
 
         status_state = dict(MOCK_STATUS)
@@ -655,12 +658,14 @@ def main() -> int:
                     "touchPoints": [dict(x=x, y=y, id=i) for i, (x, y) in enumerate(points)],
                 }, session_id=session_id)
 
-            def tap(selector: str) -> None:
-                point = mobile(f"""(() => {{
+            def center(selector: str):
+                return mobile(f"""(() => {{
                   const r = document.querySelector({json.dumps(selector)}).getBoundingClientRect();
                   return [r.x + r.width / 2, r.y + r.height / 2];
                 }})()""")
-                touch("Start", point)
+
+            def tap(selector: str) -> None:
+                touch("Start", center(selector))
                 touch("End")
 
             wait_until(lambda: mobile("window.framesSent?.some(m => m.type === 'InputHello')"), "Missing input hello")
@@ -670,6 +675,9 @@ def main() -> int:
               video.dispatchEvent(new Event('resize'));
               reply({type:'InputCapabilities', keys:true, nativeTouch:true, maxContacts:1, text:true, maxBytes:768});
             """)
+            about = mobile("document.getElementById('viewerVersion').textContent")
+            if version not in about or identity['build'] not in about:
+                raise RuntimeError(f"Viewer build mismatch {about!r}")
             tap("#mouseButton")
             wait_until(lambda: mobile("JSON.parse(localStorage.getItem('tailremote.display.win-seam'))?.touch === 'direct'"),
                        "Touch mode was not saved")
@@ -680,6 +688,112 @@ def main() -> int:
             contacts = mobile("framesSent.filter(m => m.type === 'TouchInput').map(m => m.action)")
             if contacts != ["down", "cancel"] or mobile("framesSent.some(m => [2,3,4].includes(m.op))"):
                 raise RuntimeError(f"Native pinch arbitration failed: {contacts!r}")
+
+            if not mobile("keyboardDeck.hidden"):
+                raise RuntimeError("The on-screen keyboard must start off")
+            tap("#keyboardSwitch")
+            wait_until(lambda: mobile("!keyboardDeck.hidden && !physicalKeys.hidden"), "Keyboard did not open")
+            tap('#physicalKeys [data-code="ControlLeft"]')
+            tap('#physicalKeys [data-code="KeyC"]')
+            keys = mobile("framesSent.filter(m => [5,6].includes(m.op)).map(m => [m.op,m.code])")
+            if keys != [[5,"ControlLeft"],[5,"KeyC"],[6,"KeyC"],[6,"ControlLeft"]]:
+                raise RuntimeError("Unexpected sticky chord")
+            shift = center('[data-code="ShiftLeft"]')
+            letter = center('[data-code="KeyA"]')
+            touch("Start", shift)
+            touch("Start", shift, letter)
+            touch("Cancel")
+            if mobile("physicalKeys.querySelector('.pressed, [aria-pressed=true]') !== null"):
+                raise RuntimeError("Cancelled keys stayed active")
+            if not mobile("['KeyA','ShiftLeft'].every(c => framesSent.some(m => m.op === 6 && m.code === c))"):
+                raise RuntimeError("Cancellation did not release every finger")
+
+            # Switching layers during a press must release before discarding the DOM.
+            touch("Start", letter)
+            mobile("physicalKeys.querySelector('[data-action=fn]').click()")
+            touch("End")
+            if not mobile("framesSent.at(-1).op === 6 && framesSent.at(-1).code === 'KeyA'"):
+                raise RuntimeError("Layer switch left a key held")
+            wait_until(lambda: mobile("!!physicalKeys.querySelector('[data-code=NumpadEnter]')"), "Missing Fn")
+            for width, height in [(320, 568), (568, 320), (360, 780)]:
+                cdp.call("Emulation.setDeviceMetricsOverride", {
+                    "width": width, "height": height, "deviceScaleFactor": 1, "mobile": True,
+                }, session_id=session_id)
+                wait_until(lambda: mobile("""(() => {
+                  const deck = keyboardDeck.getBoundingClientRect();
+                  const toggle = keyboardSwitch.getBoundingClientRect();
+                  return deck.top > 80 && deck.bottom <= innerHeight && toggle.bottom <= deck.top &&
+                    toggle.left >= 0 && toggle.right <= innerWidth &&
+                    [...physicalKeys.children].every(key => {
+                      const r = key.getBoundingClientRect();
+                      return r.width >= 22 && r.height >= 32 && r.left >= 0 && r.right <= innerWidth &&
+                        r.bottom <= innerHeight && key.title && key.getAttribute('aria-label');
+                    });
+                })()"""), "Keyboard or toggle out of bounds after rotation")
+            tap('[data-code="NumpadEnter"]')
+            if not mobile("framesSent.at(-1).op === 6 && framesSent.at(-1).code === 'NumpadEnter'"):
+                raise RuntimeError("Numpad Enter was not a physical key")
+            tap('[data-action="compose"]')
+            wait_until(lambda: mobile("document.activeElement === localDraft"), "Missing local draft focus")
+            cdp.call("Input.imeSetComposition", {"text": "中文", "selectionStart": 2, "selectionEnd": 2}, session_id=session_id)
+            if not mobile("confirmText.disabled && !framesSent.some(m => m.type === 'TextInput')"):
+                raise RuntimeError("IME composition must stay local")
+            cdp.call("Input.insertText", {"text": "中文😀"}, session_id=session_id)
+            if not mobile("!confirmText.disabled && !framesSent.some(m => m.type === 'TextInput')"):
+                raise RuntimeError("IME commit must wait for Send")
+            for code in ("Backspace", "Enter"):
+                tap(f'#composer [data-code="{code}"]')
+                if not mobile(f"framesSent.at(-1).op === 6 && framesSent.at(-1).code === '{code}' && localDraft.value === '中文😀'"):
+                    raise RuntimeError("Remote action changed the draft or missed a key release")
+            tap("#confirmText")
+            wait_until(lambda: mobile("framesSent.some(m => m.type === 'TextInput')"), "Missing TextInput")
+            if not mobile("framesSent.at(-1).text === '中文😀' && confirmText.disabled && localDraft.value"):
+                raise RuntimeError("Draft must remain until acknowledged")
+            mobile("reply({type:'TextResult',seq:1,ok:true})")
+            wait_until(lambda: mobile("!localDraft.value"), "Draft did not clear after acknowledgment")
+            # Some keyboards cancel composition without a final compositionend.
+            cdp.call("Input.insertText", {"text": "saved"}, session_id=session_id)
+            mobile("""localDraft.dispatchEvent(new CompositionEvent('compositionstart'));
+              localDraft.value += 'pending';
+              localDraft.dispatchEvent(new InputEvent('beforeinput', {isComposing:true}));
+              localDraft.blur()""")
+            if not mobile("localDraft.value === 'saved' && framesSent.filter(m => m.type === 'TextInput').length === 1"):
+                raise RuntimeError("IME cancellation lost committed text or transmitted a draft")
+            tap("#returnToKeys")
+            wait_until(lambda: mobile("composer.hidden && !physicalKeys.hidden"), "Return to keys failed")
+            touch("Start", center('[data-code="ArrowUp"]'))
+            mobile("keyboardSwitch.click()")
+            touch("End")
+            if not mobile("keyboardDeck.hidden && framesSent.at(-1).op === 6 && framesSent.at(-1).code === 'ArrowUp'"):
+                raise RuntimeError("Keyboard dismissal left a key held")
+
+            wait_until(lambda: center("#keyboardSwitch")[1] > 600, "Floating switch did not return")
+            touch("Start", center("#keyboardSwitch"))
+            touch("Move", (60, 230))
+            touch("End")
+            wait_until(lambda: center("#keyboardSwitch")[0] < 80, "Switch did not move")
+            if not mobile("keyboardDeck.hidden"):
+                raise RuntimeError("Dragging the switch toggled the keyboard")
+            tap("#keyboardSwitch")
+            wait_until(lambda: mobile("!keyboardDeck.hidden"), "Keyboard did not reopen")
+            mobile("framesSent.length = 0")
+            cdp.call("Page.reload", session_id=session_id)
+            wait_until(lambda: mobile("window.framesSent?.some(m => m.type === 'InputHello')"), "No hello after reload")
+            wait_until(lambda: mobile("!keyboardDeck.hidden") and center("#keyboardSwitch")[0] < 80,
+                       "Lost keyboard visibility or session position on reload")
+            mobile("connection.style.display='none'; reply({type:'InputCapabilities',keys:true,text:false})")
+            if not mobile("""!keyboardStatus.hidden && physicalKeys.querySelector('[data-action=compose]').disabled &&
+                !physicalKeys.querySelector('[data-code=KeyA]').disabled"""):
+                raise RuntimeError("Key-only host controls incorrectly enabled")
+            mobile("reply({type:'InputCapabilities',keys:false,text:true,maxBytes:768})")
+            if not mobile("""!keyboardStatus.hidden && !physicalKeys.querySelector('[data-action=compose]').disabled &&
+                physicalKeys.querySelector('[data-code=KeyA]').disabled"""):
+                raise RuntimeError("Text-only host controls incorrectly enabled")
+            tap('[data-action="compose"]')
+            wait_until(lambda: mobile("!composer.hidden && !localDraft.disabled && composer.querySelector('[data-code=Enter]').disabled"),
+                       "Text-only host offered remote physical actions")
+            tap("#keyboardSwitch")
+            wait_until(lambda: mobile("keyboardDeck.hidden"), "Keyboard did not dismiss")
 
             with diag.lock:
                 errors = (
