@@ -120,3 +120,36 @@ test('debug acknowledgments do not gate motion, and a stale epoch cannot replace
   assert.equal(sent.at(-1).epoch, 5);
   p.close();
 });
+
+test('300 ms simulated RTT preserves touch order without waiting for the previous receipt', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const delivered = [], receipts = [];
+  const channel = {
+    readyState: 'open',
+    send(data) {
+      const frame = JSON.parse(data);
+      if (frame.type !== 'TouchInput') return;
+      setTimeout(() => {
+        delivered.push(frame);
+        setTimeout(() => p.receive({ type: 'TouchResult', v: 2, seq: frame.seq }), 150);
+      }, 150);
+    },
+  };
+  const p = inputProtocol(channel, () => {}, {
+    reset() {}, close() {}, sent() {},
+    receive: msg => { if (msg.type === 'TouchResult') receipts.push(msg.seq); },
+  });
+  p.open();
+  p.receive({ type: 'InputCapabilities', v: 2, nativeTouch: true, maxContacts: 1, epoch: 3 });
+  const actions = ['down', ...Array(24).fill('update'), 'up', 'down', 'cancel'];
+  for (const [i, action] of actions.entries()) {
+    p.contact({ id: 0, action, x: 0.5, y: 1 - i / actions.length });
+    t.mock.timers.tick(16);
+  }
+  assert.ok(delivered.length > receipts.length && receipts.length < actions.length);
+  t.mock.timers.tick(150);
+  t.mock.timers.tick(150);
+  assert.deepEqual(delivered.map(m => m.action), actions);
+  assert.deepEqual(receipts, actions.map((_, i) => i + 1));
+  p.close();
+});
