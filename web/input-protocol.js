@@ -82,7 +82,7 @@ export function inputProtocol(channel, onChange) {
       return true;
     },
     contact(event) {
-      if (!features.nativeTouch && event.action !== 'cancel') return false;
+      if (closed || (!features.nativeTouch && event.action !== 'cancel')) return false;
       if (send({ ...event, type: 'TouchInput' })) return true;
       publish({ ...features, nativeTouch: false }, 'Touch connection lost.');
       return false;

@@ -225,6 +225,10 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   }
   function pressKey(code) {
     if (presses.has(code) || features?.keys === false) return;
+    if (code === 'Delete' && getHost?.()?.platform === 'windows' && (wireModMask() & 14) === 6) {
+      sendSas();
+      return;
+    }
     const press = { start: performance.now(), used: latched.has(code) };
     presses.set(code, press);
     if (modifierBits[code]) {
@@ -533,7 +537,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   return {
     releaseAll,
     setCapabilities(next) {
-      if (features?.nativeTouch && !next?.nativeTouch) releaseAll();
+      if ((features?.nativeTouch && !next?.nativeTouch) || next?.keys === false) releaseAll();
       features = next;
       onCapabilitiesChange?.(features);
     },

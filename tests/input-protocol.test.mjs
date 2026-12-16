@@ -51,3 +51,26 @@ test('Send Text waits for matching acknowledgments and stops on rejection or dis
   p.close();
   await assert.rejects(lost, /uncertain/);
 });
+
+test('old hosts retain keys and lose no pointer semantics when negotiation times out', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { p, sent, changes } = pair();
+  t.mock.timers.tick(1500);
+  assert.deepEqual(changes.at(-1), { keys: true, nativeTouch: false, text: false });
+  assert.equal(p.contact({ action: 'down', id: 0, x: 0, y: 0 }), false);
+  assert.equal(sent.length, 1);
+  p.close();
+});
+
+test('a lost text acknowledgment stops further chunks and disables resending', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { p, sent, changes, offer } = pair();
+  p.receive(offer);
+  const result = p.sendText('first chunk only');
+  t.mock.timers.tick(5000);
+  await assert.rejects(result, /acknowledgment/);
+  assert.equal(sent.length, 2);
+  assert.equal(changes.at(-1).text, false);
+  await assert.rejects(p.sendText('retry'), /unavailable/);
+  p.close();
+});

@@ -547,3 +547,28 @@ test('virtual key repeat stops on cancellation and backgrounding', t => {
     assert.equal(sent.at(-1).action, 'up');
   }
 });
+
+test('virtual Ctrl+Alt+Delete uses the Windows secure attention request', () => {
+  const { input, sent } = createStageHarness({ getHost: () => ({ platform: 'windows' }) });
+  for (const code of ['ControlLeft', 'AltRight', 'Delete']) {
+    input.pressKey(code);
+    input.releaseKey(code);
+  }
+  assert.equal(sent.at(-1).type, 'sas');
+  assert.equal(sent.some(e => e.code === 'Delete'), false);
+  assert.equal(input.hasModifier('ControlLeft'), false);
+});
+
+test('window blur releases native touch and all held virtual keys once', () => {
+  const contacts = [];
+  const { input, sent, dispatchStage, dispatchWindow } = createStageHarness({
+    touchViewer: true, getProtocol: () => ({ contact: event => contacts.push(event) }),
+  });
+  dispatchStage('touchstart', { targetTouches: [{ identifier: 4, clientX: 40, clientY: 40 }] });
+  input.pressKey('ShiftLeft');
+  input.pressKey('KeyR');
+  dispatchWindow('blur');
+  input.releaseAll();
+  assert.deepEqual(contacts.map(c => c.action), ['down', 'cancel']);
+  assert.deepEqual(sent.filter(e => e.action === 'up').map(e => e.code).sort(), ['KeyR','ShiftLeft']);
+});
