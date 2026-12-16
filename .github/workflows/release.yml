@@ -32,23 +32,29 @@ permissions:
 jobs:
   meta:
     runs-on: ubuntu-latest
-    permissions: {}
     outputs:
       version: ${{ steps.v.outputs.version }}
       tag: ${{ steps.v.outputs.tag }}
       signing_policy: ${{ steps.v.outputs.signing_policy }}
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - id: v
         shell: bash
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
         run: |
           if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            RAW="${{ inputs.version }}"
+            RAW="$REQUESTED_VERSION"
             POLICY="${{ inputs.signing_policy }}"
           else
             RAW="${GITHUB_REF_NAME}"
             POLICY="release-signing"
           fi
-          VERSION="${RAW#v}"
+          VERSION="$(cat VERSION)"
+          if [[ "${RAW#v}" != "$VERSION" ]]; then
+            echo "Release version must match VERSION" >&2
+            exit 1
+          fi
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
           echo "signing_policy=${POLICY}" >> "$GITHUB_OUTPUT"
@@ -71,9 +77,6 @@ jobs:
           swiftc --version
           VER=$(xcodebuild -version | tr '\n' '-' | tr -cs 'A-Za-z0-9._-' '_')
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
-
-      - name: Verify release version
-        run: test "$(cat VERSION)" = "${{ needs.meta.outputs.version }}"
 
       - name: Import Apple Developer ID certificate (if configured)
         env:

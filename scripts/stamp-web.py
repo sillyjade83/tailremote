@@ -27,8 +27,13 @@ def stamp(directory, info):
     index = directory / 'index.html'
     html = index.read_text(encoding='utf-8')
     html = html.replace('<head>', f'<head>\n    <meta name="tailremote-build" content="{key}" />')
-    for name in ('app.js', 'style.css'):
-        html = html.replace(f'"/{name}"', f'"/{name}?build={key}"')
+    # Version module imports as well as the entry point for unbundled builds.
+    html = re.sub(r'"/([\w.-]+\.(?:js|css))"', rf'"/\1?build={key}"', html)
+    for module in directory.glob('*.js'):
+        source = module.read_text(encoding='utf-8')
+        stamped = re.sub(r"""(from ['"]\./[\w.-]+\.js)(?=['"])""", rf'\1?build={key}', source)
+        if source != stamped:
+            module.write_text(stamped, encoding='utf-8')
     index.write_text(html, encoding='utf-8')
     # A cached importScripts dependency could otherwise resurrect an old worker.
     (directory / 'service-worker.js').write_bytes((directory / 'sw.js').read_bytes())

@@ -101,6 +101,7 @@ jobs:
           name: windows-x64-unsigned-binaries
           path: |
             ${{ steps.build.outputs.out_dir }}/TailRemote.exe
+            ${{ steps.build.outputs.out_dir }}/Web/
             ${{ steps.build.outputs.out_dir }}/tailremote.com
             ${{ steps.build.outputs.out_dir }}/TailRemote.Setup.exe
             ${{ steps.build.outputs.out_dir }}/LICENSE
