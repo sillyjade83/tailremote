@@ -681,35 +681,6 @@ def main() -> int:
             if contacts != ["down", "cancel"] or mobile("framesSent.some(m => [2,3,4].includes(m.op))"):
                 raise RuntimeError(f"Native pinch arbitration failed: {contacts!r}")
 
-            tap("#keyboardButton")
-            wait_until(lambda: mobile("!keyBar.hidden && !textToggle.disabled"), "Missing keyboard")
-            tap('[data-code="ControlLeft"]')
-            tap('[data-code="KeyC"]')
-            wait_until(lambda: mobile("framesSent.filter(m => m.op === 6).length === 2"), "Missing key releases")
-            keys = mobile("framesSent.filter(m => [5,6].includes(m.op)).map(m => [m.op,m.code])")
-            if keys != [[5,"ControlLeft"],[5,"KeyC"],[6,"KeyC"],[6,"ControlLeft"]]:
-                raise RuntimeError(f"Unexpected keyboard chord: {keys!r}")
-            tap("#fnToggle")
-            wait_until(lambda: mobile("!!document.querySelector('[data-code=NumpadEnter]')"), "Missing Fn layer")
-            tap("#textToggle")
-            wait_until(lambda: mobile("document.activeElement === softKeyboard"), "Missing draft focus")
-            cdp.call("Input.imeSetComposition", {"text": "中文", "selectionStart": 2, "selectionEnd": 2}, session_id=session_id)
-            if not mobile("sendDraft.disabled && !framesSent.some(m => m.type === 'TextInput')"):
-                raise RuntimeError("IME composition must stay local")
-            cdp.call("Input.insertText", {"text": "中文😀"}, session_id=session_id)
-            if not mobile("!sendDraft.disabled && !framesSent.some(m => m.type === 'TextInput')"):
-                raise RuntimeError("Commit must wait for Send")
-            tap("#sendDraft")
-            wait_until(lambda: mobile("framesSent.some(m => m.type === 'TextInput')"), "Missing TextInput")
-            if mobile("framesSent.find(m => m.type === 'TextInput').text") != "中文😀":
-                raise RuntimeError("Draft text changed")
-            mobile("reply({type:'TextResult',seq:1,ok:true})")
-            wait_until(lambda: mobile("!softKeyboard.value"), "Draft did not clear after acknowledgment")
-            tap("#draftBackspace")
-            wait_until(lambda: mobile("framesSent.some(m => m.op === 6 && m.code === 'Backspace')"), "Missing Backspace")
-            tap("#hideKeys")
-            wait_until(lambda: mobile("keyBar.hidden"), "Keyboard did not dismiss")
-
             with diag.lock:
                 errors = (
                     [f"console.error: {e}" for e in diag.console_errors]

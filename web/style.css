@@ -539,8 +539,7 @@ body.view-mode {
   transform: rotate(0deg);
 }
 #toolbar #pinBarButton[aria-pressed='true'],
-#toolbar #mouseButton[aria-pressed='true'],
-#toolbar #keyboardButton[aria-pressed='true'] {
+#toolbar #mouseButton[aria-pressed='true'] {
   background: rgba(59, 130, 246, 0.28);
   color: #93c5fd;
 }
@@ -1565,90 +1564,6 @@ body:not(.touch-mode) .touch-only {
   dialog button {
     min-height: 38px;
   }
-}
-#keyBar {
-  position: fixed;
-  z-index: 9;
-  left: 0;
-  right: 0;
-  bottom: var(--kb-offset, 0px);
-  background: #202124;
-  color: #f1f3f4;
-  padding: 4px max(4px, env(safe-area-inset-right)) max(5px, env(safe-area-inset-bottom)) max(4px, env(safe-area-inset-left));
-  box-shadow: 0 -1px 0 #ffffff25, 0 -6px 20px #0003;
-  touch-action: none;
-  -webkit-touch-callout: none;
-}
-.keyboardTools, #textDraft, .keyRow {
-  display: flex;
-  align-items: stretch;
-  gap: 2px;
-}
-.keyboardTools, #textDraft {
-  gap: 5px;
-  margin-bottom: 4px;
-}
-#keyBar button {
-  background: #35363a;
-  color: inherit;
-  flex: none;
-  font-size: 13px;
-  line-height: 1;
-  border-radius: 6px;
-  border: 0;
-  padding: 0 9px;
-  min-height: 35px;
-  white-space: nowrap;
-  touch-action: none;
-}
-#keyBar #hideKeys {
-  margin-left: auto;
-  font-size: 21px;
-  min-width: 40px;
-}
-#inputStatus {
-  font-size: 12px;
-  padding: 2px 4px 6px;
-  color: #d2e3fc;
-}
-.keyRow + .keyRow { margin-top: 2px; }
-#keyLayout button {
-  flex: 1 1 0;
-  min-width: 0;
-  height: clamp(29px, 9vh, 54px);
-  min-height: 0;
-  padding: 0;
-  border-radius: 4px;
-  background: #101113;
-  font-size: clamp(11px, 3.2vw, 16px);
-  font-weight: 500;
-}
-#keyLayout button[aria-pressed] { background: #303136; }
-#keyLayout button[data-code^="Key"], #keyLayout button[data-code^="Digit"] {
-  font-size: clamp(14px, 4vw, 18px);
-}
-#keyBar button:active,
-#keyBar button[aria-pressed='true'],
-#keyBar #sendDraft {
-  background: #a8c7fa;
-  color: #062e6f;
-}
-#keyBar button:disabled { opacity: 0.5; }
-#textDraft button { min-width: 40px; font-size: 16px; }
-#softKeyboard {
-  flex: 1;
-  min-width: 0;
-  font-size: 16px;
-  line-height: 22px;
-  padding: 8px;
-  resize: none;
-  background: #111214;
-  border: 0;
-  border-bottom: 2px solid #8ab4f8;
-  border-radius: 5px;
-  outline: none;
-  touch-action: auto;
-  -webkit-touch-callout: default;
 }
 body.touch-mode #full,
 body.touch-mode #toolbar .divider {

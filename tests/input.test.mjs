@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { inputSender, installInput } from '../web/input.js';
 import { trackpadGain } from '../web/input-touch.js';
-import { keyboardRows } from '../web/mobile-ui.js';
 
 function createStageHarness(extraOpts = {}) {
   const listeners = new Map();
@@ -59,7 +58,6 @@ function createStageHarness(extraOpts = {}) {
     },
     touchViewer: false,
     touchCursor: null,
-    softKeyboard: { addEventListener() {}, focus() {}, blur() {}, value: '' },
     send: (msg) => sent.push(msg),
     mode: () => 'direct',
     ...extraOpts,
@@ -498,21 +496,6 @@ test('Non-Windows host passes Ctrl+Alt+End and Ctrl+Alt+Delete through as normal
       ['key', 'down', 'Delete'],
     ]);
   }
-});
-
-test('Main and Fn layers expose physical DOM codes for both sides and the keypad', () => {
-  const codes = fn => keyboardRows(fn, 'windows').flat().map(([code]) => code);
-  const main = codes(false), fn = codes(true);
-  for (const c of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') assert.ok(main.includes('Key' + c));
-  for (let i = 0; i <= 9; ++i) {
-    assert.ok(main.includes('Digit' + i));
-    assert.ok(fn.includes('Numpad' + i));
-  }
-  for (let i = 1; i <= 12; ++i) assert.ok(fn.includes('F' + i));
-  for (const mod of ['Control','Shift','Meta','Alt'])
-    for (const side of ['Left','Right']) assert.ok(main.includes(mod + side));
-  for (const code of ['PrintScreen','Pause','ScrollLock','Insert','ArrowLeft','NumpadEnter','NumpadDivide'])
-    assert.ok(fn.includes(code));
 });
 
 test('virtual modifiers latch once, toggle off and stay held through chords', () => {

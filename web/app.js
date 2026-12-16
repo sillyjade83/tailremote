@@ -566,7 +566,6 @@ function startViewer() {
     touchViewer,
     stage,
     touchCursor: $('touchCursor'),
-    softKeyboard: $('softKeyboard'),
     mode: () => prefs?.touch || 'trackpad',
     getProtocol: () => current?.protocol,
     getHost,
@@ -609,15 +608,7 @@ function startViewer() {
     input.releaseAll();
     panels.closePanel();
   });
-  const { refreshTouchMode } = installMobileUI({
-    touchViewer,
-    zoom,
-    input,
-    getHost,
-    getPrefs,
-    save,
-    closePanel: panels.closePanel,
-  });
+  const { refreshTouchMode } = installMobileUI({ touchViewer, input, getPrefs, save });
 
   window.addEventListener('popstate', load);
   window.addEventListener('pagehide', () => {

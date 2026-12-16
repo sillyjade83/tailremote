@@ -11,7 +11,6 @@ export function installTouchInput({
   zoom,
   touchViewer,
   touchCursor,
-  softKeyboard,
   mode,
   state,
   modifiers,
@@ -220,7 +219,7 @@ export function installTouchInput({
       const secondTap = !direct && count === 1 && lastTap &&
         Math.hypot(p.x - lastTap.x, p.y - lastTap.y) <= 32;
       forgetTap();
-      if (document.activeElement !== softKeyboard) stage.focus({ preventScroll: true });
+      if (document.activeElement?.tagName !== 'TEXTAREA') stage.focus({ preventScroll: true });
       gesture = { count, last: p, start: p, direct, native, moved, drag: false };
       if (count >= 3) {
         gesture.kind = 'pan';

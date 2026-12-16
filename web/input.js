@@ -16,9 +16,9 @@ const modifierBits = {
 const buttonBits = [1, 4, 2, 8, 16];
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
-export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, getHost, getProtocol, onBeforePaste, onRemoteClipboardAction }) {
+export function installInput({ stage, zoom, touchViewer, touchCursor, send, cancelPending, mode, getHost, getProtocol, onBeforePaste, onRemoteClipboardAction }) {
   let features = null;
-  let onCapabilitiesChange;
+  const capabilityListeners = new Set();
   const rawTransmit = send;
   let wireButtons = 0;
   function transmit(event) {
@@ -473,7 +473,6 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     zoom,
     touchViewer,
     touchCursor,
-    softKeyboard,
     mode,
     state,
     modifiers,
@@ -539,9 +538,9 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     setCapabilities(next) {
       if ((features?.nativeTouch && !next?.nativeTouch) || next?.keys === false) releaseAll();
       features = next;
-      onCapabilitiesChange?.(features);
+      for (const listener of capabilityListeners) listener(features);
     },
-    set onCapabilitiesChange(fn) { onCapabilitiesChange = fn; },
+    onCapabilitiesChange(fn) { capabilityListeners.add(fn); },
     sendText(value) {
       const protocol = getProtocol?.();
       if (!protocol) return Promise.reject(new Error('Disconnected'));
@@ -553,7 +552,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       return frame ? frame.top + state.pos.y * frame.height : null;
     },
     focusStage: () => stage.focus({ preventScroll: true }),
-    isSoftKeyboardOpen: () => document.activeElement === softKeyboard,
+    isEditingText: () => document.activeElement?.tagName === 'TEXTAREA',
     pressKey,
     releaseKey,
     toggleModifier,

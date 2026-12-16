@@ -131,7 +131,7 @@ export function installPanels({
       activeTrigger.setAttribute('aria-expanded', 'false');
       activeTrigger = null;
     }
-    if (!input.isSoftKeyboardOpen()) stage.focus({ preventScroll: true });
+    if (!input.isEditingText()) stage.focus({ preventScroll: true });
     scheduleHide();
   });
   document.addEventListener('pointerdown', (e) => {

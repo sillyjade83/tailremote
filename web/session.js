@@ -723,7 +723,7 @@ export function initSession({
     clearSlowConnect();
     $('connection').hidden = true;
     refreshSound();
-    if (!panel.open && !getInput().isSoftKeyboardOpen()) stage.focus({ preventScroll: true });
+    if (!panel.open && !getInput().isEditingText()) stage.focus({ preventScroll: true });
     onFirstFrame();
   };
 

@@ -79,7 +79,6 @@ function createTouchHarness({
   const stageListeners = new Map();
   const windowListeners = new Map();
   const videoListeners = new Map();
-  const softKbListeners = new Map();
   let resizeCallback = null;
 
   const add = (map, type, fn) => {
@@ -132,13 +131,6 @@ function createTouchHarness({
     style: {},
     classList: makeClassList(),
   };
-  const softKeyboard = {
-    value: '',
-    addEventListener: (type, fn) => add(softKbListeners, type, fn),
-    focus() { globalThis.document.activeElement = softKeyboard; },
-    setSelectionRange() {},
-  };
-
   const zoom = createZoom(stage, video);
   const state = {
     pos: { ...initialPos },
@@ -172,7 +164,6 @@ function createTouchHarness({
     zoom,
     touchViewer,
     touchCursor,
-    softKeyboard,
     mode: () => curMode,
     state,
     modifiers: () => 0,

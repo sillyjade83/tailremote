@@ -104,23 +104,6 @@
           <span id="dropCursorLabel" class="dropCursorLabel"></span>
         </div>
       </div>
-      <div id="keyBar" class="touch-only" role="toolbar" aria-label="Special keys" data-i18n-aria="keys.special" hidden>
-        <div class="keyboardTools">
-          <button id="fnToggle" aria-pressed="false">Fn</button>
-          <button id="textToggle" aria-pressed="false">Send Text</button>
-          <button id="secureKeys" hidden>Ctrl+Alt+Del</button>
-          <button id="hideKeys" aria-label="Hide keyboard" data-i18n-aria="keys.hide">⌄</button>
-        </div>
-        <div id="inputStatus" role="status" hidden></div>
-        <div id="keyLayout"></div>
-        <div id="textDraft" hidden>
-          <textarea id="softKeyboard" aria-label="Remote text input" data-i18n-aria="toolbar.remoteInput"
-            rows="1" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Compose locally"></textarea>
-          <button id="sendDraft">Send</button>
-          <button id="draftBackspace" aria-label="Remote Backspace">⌫</button>
-          <button id="draftEnter" aria-label="Remote Enter">↵</button>
-        </div>
-      </div>
       <div id="connection" role="status">
         <div class="connectionCard">
           <div class="connectionBrand">
@@ -167,13 +150,6 @@
             <path class="touchIcon" d="M6.5 10V3a1.5 1.5 0 0 1 3 0v4l5 1.5q1.5.5 1 3L14 16H7L2 10q0-2 2-1.5z"/>
           </svg>
           <span class="modeLabel">Trackpad</span>
-        </button>
-        <button id="keyboardButton" class="touch-only" aria-pressed="false" aria-controls="keyBar" aria-label="Keys" data-i18n-aria="toolbar.keys">
-          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="1.5" y="3.5" width="13" height="9" rx="1.5" />
-            <path d="M4.25 6.5h.5m2.25 0h.5m2.25 0h.5m2 0h.5M4.25 9.5h7.5" />
-          </svg>
-          <span class="btnLabel" data-i18n="toolbar.keys">Keys</span>
         </button>
         <button id="pinBarButton" class="iconOnly" aria-pressed="false" aria-label="Pin toolbar" data-i18n-aria="toolbar.pin" title="Pin toolbar (keep visible)" data-i18n-title="toolbar.pinTitle">
           <svg class="icon pinIcon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
