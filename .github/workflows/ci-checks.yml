@@ -53,7 +53,7 @@ jobs:
   macos-viewer:
     name: Check macOS app update isolation
     if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-26
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Verify staged app and update policy
