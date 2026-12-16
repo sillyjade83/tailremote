@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>TailRemote swipe logger</title>
+<style>
+  body { height: 600vh; background: repeating-linear-gradient(#eaf2ff, white 140px); }
+  output { position: fixed; inset: 20px auto auto 20px; font: 20px monospace; }
+</style>
+<output></output>
+<script>
+  // Leave browser panning enabled. pointercancel can mean native scroll took over.
+  const counts = { pointerdown: 0, pointermove: 0, pointerup: 0, pointercancel: 0 };
+  function show() {
+    const {pointerdown, pointermove, pointerup, pointercancel} = counts;
+    document.querySelector('output').textContent = document.title =
+      'TailRemote swipe logger down=' + pointerdown + ' move=' + pointermove +
+      ' up=' + pointerup + ' cancel=' + pointercancel + ' scroll=' + Math.round(scrollY);
+  }
+  for (const type of Object.keys(counts)) addEventListener(type, event => {
+    if (event.pointerType === 'touch') counts[type]++;
+    show();
+  });
+  addEventListener('scroll', show);
+  show();
+</script>

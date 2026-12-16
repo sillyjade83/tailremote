@@ -692,7 +692,11 @@ void testLiveSendInput(bool textOnly = false) {
 
 } // namespace
 
+int testSwipe(HWND target);
+
 int main(int argc, char** argv) {
+    if (argc > 1 && std::strcmp(argv[1], "--swipe") == 0)
+        return testSwipe(argc > 2 ? reinterpret_cast<HWND>(std::strtoull(argv[2], nullptr, 10)) : nullptr);
     if (argc > 1 && std::strcmp(argv[1], "--live-text") == 0) {
         testLiveSendInput(true);
         return 0;

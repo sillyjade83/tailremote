@@ -105,6 +105,12 @@ jobs:
           }
           $result >> $env:GITHUB_STEP_SUMMARY
 
+      - name: Trace native Windows and Edge swipes on the hosted desktop
+        if: github.event_name == 'workflow_dispatch'
+        shell: powershell
+        run: |
+          ./windows/tests/swipe.ps1 -TestInput (Join-Path "${{ steps.build.outputs.out_dir }}" 'test_input.exe')
+
       - name: Package unsigned Windows x64 release artifacts
         shell: pwsh
         run: |
