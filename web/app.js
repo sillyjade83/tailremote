@@ -1,3 +1,5 @@
+import { running } from './build.js';
+import { verifyViewer, watchViewer } from './version.js';
 import { api } from './api.js';
 import { viewerMatchTarget } from './display-mode.js';
 import { initLanguage, onLanguageChange, t } from './i18n.js';
@@ -8,11 +10,7 @@ import { installMobileUI } from './mobile-ui.js';
 import { installPanels } from './panels.js';
 import {
   $,
-  clearCompletedUpdateVersion,
-  completedUpdateVersion,
-  hostUpdating,
   initOverlay,
-  receiveHostUpdate,
   refreshHud,
   resetWeakNetworkDetector,
   showAuth,
@@ -79,6 +77,7 @@ startViewer();
 
 function startViewer() {
   initLanguage();
+  if (!verifyViewer(running)) return;
   document.body.classList.add('view-mode');
   $('viewer').hidden = false;
   const video = $('screen');
@@ -307,11 +306,7 @@ function startViewer() {
       const status = await api('/api/status');
       if (!isSelectionCurrent(generation)) return;
       host = status;
-      if (completedUpdateVersion && status.update?.current !== completedUpdateVersion) {
-        clearCompletedUpdateVersion();
-      }
-      receiveHostUpdate(host.update);
-      if (hostUpdating) return;
+      reportHost(host.update);
       if (host.sameDevice) {
         showConnection(t('conn.sameDevice'), true);
         $('reconnect').hidden = true;
@@ -407,7 +402,6 @@ function startViewer() {
       prevSession?.id &&
       current === prevSession &&
       prevSession.pc?.connectionState === 'connected' &&
-      !hostUpdating &&
       prevCodec === prefs.codec &&
       !(prefs.audio && !prevSession.audio)
     ) {
@@ -518,7 +512,7 @@ function startViewer() {
   $('keepDirection').onclick = () => showConnection(t('conn.kept'), true);
   $('reconnect').onclick = load;
   $('fallbackH264Button').onclick = () => {
-    if (hostUpdating || !display || !prefs) return;
+    if (!display || !prefs) return;
     resetStartupRecovery();
     resetHevcAutoFallback();
     prefs.codec = 'H264';
@@ -608,9 +602,12 @@ function startViewer() {
     refreshHud,
     scheduleHide,
     clearHideTimer: () => clearTimeout(hideTimer),
-    onHostUpdate: receiveHostUpdate,
     onCodecChange: resetHevcAutoFallback,
     showToast: (msg, ms) => transfer.showToast(msg, ms),
+  });
+  const reportHost = watchViewer(running, message => transfer.showToast(message, 8000), () => {
+    input.releaseAll();
+    panels.closePanel();
   });
   const { refreshTouchMode } = installMobileUI({
     touchViewer,

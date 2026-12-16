@@ -116,9 +116,6 @@ export function createWeakNetworkDetector({ warmupTicks = 5, requiredStreak = 4 
   };
 }
 
-export let hostUpdating = false;
-export let completedUpdateVersion = null;
-export let receiveHostUpdate;
 export let refreshHud;
 export let resetWeakNetworkDetector;
 export let showConnection;
@@ -127,10 +124,6 @@ export let startSlowConnectDiag;
 export let showAuth;
 export let setTouchCursorShape;
 export let resetRemoteCursor;
-
-export function clearCompletedUpdateVersion() {
-  completedUpdateVersion = null;
-}
 
 export function initOverlay({
   getHost,
@@ -148,8 +141,6 @@ export function initOverlay({
 }) {
   const stage = $('stage');
   const touchCursor = $('touchCursor');
-  let updatePollTimer;
-  let updatePollGeneration = 0;
   let hudTimer;
   let hudPrev = null;
   let hudPath = '';
@@ -162,71 +153,6 @@ export function initOverlay({
   let slowConnectTimer;
   let slowConnectPoll;
   let activeTouchCursorShape = 'default';
-
-  completedUpdateVersion = sessionStorage.getItem('tailremote-updated-version');
-  sessionStorage.removeItem('tailremote-updated-version');
-
-  receiveHostUpdate = (update) => {
-    const panels = getPanels();
-    panels.refreshUpdate(update);
-    if (hostUpdating && ['error', 'available', 'idle'].includes(update?.state)) {
-      hostUpdating = false;
-      ++updatePollGeneration;
-      clearTimeout(updatePollTimer);
-      sessionStorage.removeItem('tailremote-updated-version');
-      completedUpdateVersion = null;
-      const session = getCurrent();
-      if (session?.pc.connectionState === 'connected') {
-        $('connection').hidden = true;
-        $('connectionSub').hidden = true;
-        session.armFirstFrameWatchdog?.();
-      } else showConnection(t('update.failed'), true, {
-        context: 'Host update',
-        error: update.error || 'Update failed',
-      });
-      if (update.state === 'error') getTransfer().showToast(update.error || t('update.failed'), 5000);
-      return;
-    }
-    if (update?.state !== 'installing' || hostUpdating) return;
-    panels.closePanel();
-    sessionStorage.setItem('tailremote-updated-version', update.available || '');
-    showConnection(t('update.reconnectingTitle', { version: update.available || '' }));
-    hostUpdating = true;
-    $('connectionSub').textContent = t('update.reconnectingSub');
-    $('connectionSub').hidden = false;
-    const expectedVersion = update.available;
-    const pollGeneration = ++updatePollGeneration;
-    const deadline = Date.now() + 45000;
-    const poll = async () => {
-      if (!hostUpdating || pollGeneration !== updatePollGeneration) return;
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) {
-        hostUpdating = false;
-        showConnection(t('conn.lost'), true, {
-          context: 'Host update reconnect',
-          error: 'Timed out waiting for host after update',
-        });
-        return;
-      }
-      try {
-        const response = await fetch('/api/status', { cache: 'no-store', signal: AbortSignal.timeout(Math.min(remaining, 2000)) });
-        if (!hostUpdating || pollGeneration !== updatePollGeneration) return;
-        if (response.ok) {
-          const status = await response.json();
-          if (!hostUpdating || pollGeneration !== updatePollGeneration) return;
-          if (expectedVersion && status.update?.current === expectedVersion) {
-            location.reload();
-            return;
-          }
-          receiveHostUpdate(status.update);
-        }
-      } catch {}
-      if (hostUpdating && pollGeneration === updatePollGeneration) {
-        updatePollTimer = setTimeout(poll, Math.min(350, Math.max(0, deadline - Date.now())));
-      }
-    };
-    updatePollTimer = setTimeout(poll, 400);
-  };
 
   function setRevealNetState(state) {
     const bar = $('revealBar');
@@ -419,7 +345,6 @@ export function initOverlay({
   }
 
   showConnection = (title, failed = false, aiDiag = null) => {
-    if (hostUpdating) return;
     $('connectionSub').hidden = true;
     clearConnectOverlay();
     $('connection').hidden = false;
@@ -460,7 +385,7 @@ export function initOverlay({
   startSlowConnectDiag = (session) => {
     clearSlowConnect();
     const updateDiag = async () => {
-      if (hostUpdating || getCurrent() !== session || $('connection').hidden || $('connection').classList.contains('failed')) {
+      if (getCurrent() !== session || $('connection').hidden || $('connection').classList.contains('failed')) {
         clearSlowConnect();
         return;
       }
@@ -478,7 +403,7 @@ export function initOverlay({
           }
         }
       } catch {}
-      if (hostUpdating || getCurrent() !== session || $('connection').hidden || $('connection').classList.contains('failed')) return;
+      if (getCurrent() !== session || $('connection').hidden || $('connection').classList.contains('failed')) return;
       const sub = $('connectionSub');
       if (ice !== 'connected' && ice !== 'completed') {
         sub.textContent = t('conn.diagIce', { state: ice });
