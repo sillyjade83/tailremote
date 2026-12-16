@@ -1,6 +1,10 @@
 const DICT = {
   en: {
     'stage.aria': 'Remote desktop',
+    'keyboard.toggle': 'On-screen keyboard',
+    'keyboard.fn': 'Function layer',
+    'keyboard.compose': 'Send text',
+    'keyboard.noKeys': 'Physical keys unavailable',
     'hud.connecting': 'Connecting…',
     'hud.waiting': 'Waiting…',
     'hud.loss': '{pct}% loss',
@@ -138,6 +142,10 @@ const DICT = {
   },
   'zh-Hans': {
     'stage.aria': '远程桌面',
+    'keyboard.toggle': '屏幕键盘',
+    'keyboard.fn': '功能键层',
+    'keyboard.compose': '发送文字',
+    'keyboard.noKeys': '实体按键不可用',
     'hud.connecting': '正在连接…',
     'hud.waiting': '等待中…',
     'hud.loss': '{pct}% 丢包',
@@ -268,6 +276,10 @@ const DICT = {
   },
   'zh-Hant': {
     'stage.aria': '遠端桌面',
+    'keyboard.toggle': '螢幕鍵盤',
+    'keyboard.fn': '功能鍵層',
+    'keyboard.compose': '傳送文字',
+    'keyboard.noKeys': '實體按鍵無法使用',
     'hud.connecting': '連線中…',
     'hud.waiting': '等待中…',
     'hud.loss': '{pct}% 掉包',
@@ -398,6 +410,10 @@ const DICT = {
   },
   ja: {
     'stage.aria': 'リモートデスクトップ',
+    'keyboard.toggle': 'スクリーンキーボード',
+    'keyboard.fn': 'ファンクションキー',
+    'keyboard.compose': 'テキストを送信',
+    'keyboard.noKeys': '物理キーは使用できません',
     'hud.connecting': '接続中…',
     'hud.waiting': '待機中…',
     'hud.loss': '損失 {pct}%',
@@ -528,6 +544,10 @@ const DICT = {
   },
   ko: {
     'stage.aria': '원격 데스크톱',
+    'keyboard.toggle': '화상 키보드',
+    'keyboard.fn': '기능 키',
+    'keyboard.compose': '텍스트 보내기',
+    'keyboard.noKeys': '물리 키를 사용할 수 없습니다',
     'hud.connecting': '연결 중…',
     'hud.waiting': '대기 중…',
     'hud.loss': '{pct}% 손실',
@@ -658,6 +678,10 @@ const DICT = {
   },
   de: {
     'stage.aria': 'Remote-Desktop',
+    'keyboard.toggle': 'Bildschirmtastatur',
+    'keyboard.fn': 'Funktionstasten',
+    'keyboard.compose': 'Text senden',
+    'keyboard.noKeys': 'Physische Tasten nicht verfügbar',
     'hud.connecting': 'Verbinden…',
     'hud.waiting': 'Warten…',
     'hud.loss': '{pct}% Verlust',
@@ -788,6 +812,10 @@ const DICT = {
   },
   fr: {
     'stage.aria': 'Bureau à distance',
+    'keyboard.toggle': 'Clavier visuel',
+    'keyboard.fn': 'Touches de fonction',
+    'keyboard.compose': 'Envoyer du texte',
+    'keyboard.noKeys': 'Touches physiques indisponibles',
     'hud.connecting': 'Connexion…',
     'hud.waiting': 'En attente…',
     'hud.loss': '{pct}% perte',
@@ -918,6 +946,10 @@ const DICT = {
   },
   es: {
     'stage.aria': 'Escritorio remoto',
+    'keyboard.toggle': 'Teclado en pantalla',
+    'keyboard.fn': 'Teclas de función',
+    'keyboard.compose': 'Enviar texto',
+    'keyboard.noKeys': 'Teclas físicas no disponibles',
     'hud.connecting': 'Conectando…',
     'hud.waiting': 'Esperando…',
     'hud.loss': '{pct}% pérdida',
@@ -1048,6 +1080,10 @@ const DICT = {
   },
   pt: {
     'stage.aria': 'Área de trabalho remota',
+    'keyboard.toggle': 'Teclado na tela',
+    'keyboard.fn': 'Teclas de função',
+    'keyboard.compose': 'Enviar texto',
+    'keyboard.noKeys': 'Teclas físicas indisponíveis',
     'hud.connecting': 'Conectando…',
     'hud.waiting': 'Aguardando…',
     'hud.loss': '{pct}% perda',

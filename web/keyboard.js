@@ -1,0 +1,265 @@
+import { t } from './i18n.js';
+
+// Coordinates in key widths. Half-width offsets preserve the stagger and
+// the gaps between the three Fn blocks. Only physical keys get a wire code.
+export function keyboardLayout(fn) {
+  const keys = [];
+  function row(y, x, ...items) {
+    for (const item of items) {
+      const [name, width = 1, height = 1] = Array.isArray(item) ? item : [item];
+      keys.push({ name, x, y, width, height });
+      x += width;
+    }
+  }
+  const chars = (str, prefix) => [...str].map(c => prefix + c);
+  const left = ['Fn', 'ControlLeft', 'MetaLeft', 'AltLeft'];
+  if (!fn) {
+    row(0, 0, 'Backquote', ...chars('1234567890', 'Digit'), 'Minus', 'Equal', 'Backspace');
+    row(1, 0, 'Tab', ...chars('QWERTYUIOP', 'Key'), 'BracketLeft', 'BracketRight', 'Backslash');
+    row(2, 1.5, ...chars('ASDFGHJKL', 'Key'), 'Semicolon', 'Quote', ['Enter', 1.5]);
+    row(3, 0, 'ShiftLeft', 'IntlBackslash', ...chars('ZXCVBNM', 'Key'), 'Comma', 'Period', 'Slash', ['ShiftRight', 2]);
+    row(4, 0, ...left, ['Space', 5], 'AltRight', 'MetaRight', 'ContextMenu', 'ControlRight', 'Compose');
+  } else {
+    row(0, 0, 'Escape', 'F1', 'F2', 'F3', 'F4');
+    row(1, 0, 'Tab', 'F5', 'F6', 'F7', 'F8');
+    row(2, 1, 'F9', 'F10', 'F11', 'F12');
+    row(3, 0, 'ShiftLeft');
+    row(3, 1.5, 'PrintScreen', 'ScrollLock');
+    row(4, 0, ...left, 'Space');
+
+    row(0, 6.5, 'NumpadDivide', 'NumpadMultiply', 'NumpadSubtract');
+    row(1, 5.5, ...chars('789', 'Numpad'), ['NumpadAdd', 1, 2]);
+    row(2, 5.5, ...chars('456', 'Numpad'));
+    row(3, 5.5, ...chars('123', 'Numpad'), ['NumpadEnter', 1, 2]);
+    row(4, 5.5, ['Numpad0', 2], 'NumpadDecimal');
+
+    row(0, 10, 'Insert', 'Home', 'PageUp', 'Backspace');
+    row(1, 10, 'Delete', 'End', 'PageDown');
+    row(2, 11, 'ArrowUp');
+    row(3, 10, 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'ShiftRight');
+    row(4, 10, 'AltRight', 'MetaRight', 'ControlRight', 'Compose');
+  }
+  return keys;
+}
+
+const legends = {
+  Backquote: '`', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']',
+  Backslash: '\\', IntlBackslash: '\\', Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/',
+  Escape: 'Esc', PrintScreen: 'Prt\nSc', ScrollLock: 'Scr\nLk',
+  NumpadDivide: '/', NumpadMultiply: '*', NumpadSubtract: '-', NumpadAdd: '+', NumpadDecimal: '.',
+  Insert: 'Ins', Delete: 'Del', PageUp: 'Pg↑', PageDown: 'Pg↓',
+  ControlLeft: 'Ctrl', ControlRight: 'Ctrl', AltLeft: 'Alt', AltRight: 'Alt',
+};
+const icons = {
+  Tab: 'M2 3v7m20 4v7M6 7h16M10 3 6 7l4 4M18 17H2m12-4 4 4-4 4',
+  Backspace: 'M2 12 8 5h14v14H8ZM11 9l6 6m0-6-6 6',
+  Enter: 'M20 4v11H4m5-5-5 5 5 5',
+  Shift: 'M9 20v-9H5l7-7 7 7h-4v9Z',
+  Space: 'M3 15v2h18v-2',
+  ContextMenu: 'M4 3h16v18H4ZM8 8h8m-8 4h8m-8 4h8',
+  Meta: 'M3 5l8-1v7H3Zm10-1.3 8-1.2V11h-8ZM3 13h8v7l-8-1Zm10 0h8v8.5l-8-1.2Z',
+  Compose: 'M4 16 16 4l4 4L8 20H4Zm13-13 1-1q1-1 2 0l2 2q1 1 0 2l-1 1Z',
+  ArrowUp: 'M12 21V3m-7 7 7-7 7 7',
+  ArrowLeft: 'M21 12H3m7-7-7 7 7 7',
+  ArrowRight: 'M3 12h18m-7-7 7 7-7 7',
+  ArrowDown: 'M12 3v18m-7-7 7 7 7-7',
+};
+
+function drawKey(button, name, platform) {
+  const base = name.replace(/^(Shift|Meta)(Left|Right)$/, '$1').replace('NumpadEnter', 'Enter');
+  const meta = platform === 'windows' ? 'Windows' : platform === 'linux' ? 'Super' : 'Command';
+  const label = name === 'Compose' ? t('keyboard.compose') : name === 'Fn' ? t('keyboard.fn')
+    : name.replace(/^Key([A-Z])$/, '$1').replace(/^Digit/, '').replace(/^Meta/, meta)
+      .replace(/([a-z])([A-Z0-9])/g, '$1 $2').replace('Intl Backslash', 'International Backslash');
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  if (base === 'Meta' && platform !== 'windows') {
+    button.textContent = platform === 'linux' ? 'Super' : '⌘';
+  } else if (icons[base]) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const path = document.createElementNS(svg.namespaceURI, 'path');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    path.setAttribute('d', icons[base]);
+    if (base === 'Meta' || base === 'Compose') path.setAttribute('fill', 'currentColor');
+    else path.setAttribute('stroke', 'currentColor');
+    svg.append(path);
+    button.append(svg);
+  } else {
+    button.textContent = legends[name] ?? name.replace(/^(Digit|Numpad)(\d)$/, '$2').replace(/^Key([A-Z])$/, (_, c) => c.toLowerCase());
+  }
+  if (button.textContent.length > 2) button.classList.add('compactLegend');
+}
+
+function bindKeys(deck, input) {
+  const pointers = new Map();
+  function reset() {
+    for (const key of pointers.values()) key.classList.remove('pressed');
+    pointers.clear();
+  }
+  input.onKeysReleased = reset;
+  deck.addEventListener('pointerdown', event => {
+    const key = event.target.closest('button');
+    if (!key || key.disabled || event.button !== 0) return;
+    event.preventDefault();
+    if (!key.dataset.code || key.classList.contains('pressed')) return;
+    key.setPointerCapture(event.pointerId);
+    pointers.set(event.pointerId, key);
+    key.classList.add('pressed');
+    input.pressKey(key.dataset.code);
+  });
+  deck.addEventListener('pointerup', event => {
+    const key = pointers.get(event.pointerId);
+    if (!key) return;
+    pointers.delete(event.pointerId);
+    key.classList.remove('pressed');
+    input.releaseKey(key.dataset.code);
+  });
+  deck.addEventListener('lostpointercapture', event => {
+    if (pointers.has(event.pointerId)) input.releaseAll();
+  });
+  deck.addEventListener('pointercancel', () => input.releaseAll());
+  deck.addEventListener('click', event => {
+    const key = event.target.closest('button[data-code]');
+    // Keyboard and assistive activation produce a click without pointer events.
+    if (event.detail === 0 && key && !key.disabled) {
+      input.pressKey(key.dataset.code);
+      input.releaseKey(key.dataset.code);
+    }
+  });
+  deck.addEventListener('contextmenu', event => {
+    if (event.target.tagName !== 'TEXTAREA') event.preventDefault();
+  });
+}
+
+// Store fractions of the reachable area so rotation and the device keyboard
+// never strand the handle off screen. A drag must not also toggle the deck.
+function floatingSwitch(button, toggle) {
+  const bounds = button.parentElement;
+  const storageKey = 'tailremote.keyboard.position';
+  let x = 1, y = 0.93, drag;
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(storageKey));
+    if ([saved?.x, saved?.y].every(v => Number.isFinite(v) && v >= 0 && v <= 1)) ({ x, y } = saved);
+  } catch {}
+  const width = () => Math.max(0, bounds.clientWidth - button.offsetWidth);
+  const height = () => Math.max(0, bounds.clientHeight - button.offsetHeight);
+  function position() {
+    button.style.transform = 'translate(' + Math.round(x * width()) + 'px,' + Math.round(y * height()) + 'px)';
+  }
+  new ResizeObserver(position).observe(bounds);
+  position();
+  button.onpointerdown = e => {
+    if (drag || e.button !== 0) return;
+    e.preventDefault();
+    button.setPointerCapture(e.pointerId);
+    drag = { id: e.pointerId, startX: e.clientX, startY: e.clientY, x, y };
+  };
+  button.onpointermove = e => {
+    if (drag?.id !== e.pointerId) return;
+    const dx = e.clientX - drag.startX, dy = e.clientY - drag.startY;
+    if (!drag.moved && Math.hypot(dx, dy) < 7) return;
+    drag.moved = true;
+    const clamp = v => Math.max(0, Math.min(1, v));
+    x = clamp(drag.x + dx / (width() || 1));
+    y = clamp(drag.y + dy / (height() || 1));
+    position();
+  };
+  button.onpointerup = e => {
+    if (drag?.id !== e.pointerId) return;
+    const moved = drag.moved;
+    drag = null;
+    if (!moved) toggle();
+    else try { sessionStorage.setItem(storageKey, JSON.stringify({ x, y })); } catch {}
+  };
+  button.onlostpointercapture = button.onpointercancel = () => { drag = null; };
+  button.onclick = event => { if (event.detail === 0) toggle(); };
+  button.oncontextmenu = event => event.preventDefault();
+}
+
+export function installKeyboard({ input, zoom, getHost, closePanel }) {
+  const viewer = document.getElementById('viewer');
+  const deck = document.getElementById('keyboardDeck');
+  const grid = document.getElementById('physicalKeys');
+  const toggle = document.getElementById('keyboardSwitch');
+  const status = document.getElementById('keyboardStatus');
+  const visibleKey = 'tailremote.keyboard.visible';
+  let features, fn = false;
+
+  function position() {
+    const vv = window.visualViewport;
+    const offset = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+    const inset = deck.hidden ? 0 : offset + deck.offsetHeight;
+    viewer.style.setProperty('--ime-gap', offset + 'px');
+    viewer.style.setProperty('--deck-inset', inset + 'px');
+    zoom.setKeyboardInset?.(inset, input.getAnchorClientY());
+  }
+  new ResizeObserver(position).observe(deck);
+  window.visualViewport?.addEventListener('resize', position);
+  window.visualViewport?.addEventListener('scroll', position);
+  window.addEventListener('resize', position);
+
+  function modifiers() {
+    for (const key of grid.querySelectorAll('[data-code][aria-pressed]')) {
+      key.setAttribute('aria-pressed', String(input.hasModifier(key.dataset.code)));
+    }
+  }
+  input.onModifiersChange = modifiers;
+  bindKeys(deck, input);
+
+  function render() {
+    grid.replaceChildren();
+    for (const { name, x, y, width, height } of keyboardLayout(fn)) {
+      const key = document.createElement('button');
+      key.type = 'button';
+      key.style.gridColumn = (2 * x + 1) + ' / span ' + (2 * width);
+      key.style.gridRow = (y + 1) + ' / span ' + height;
+      drawKey(key, name, getHost()?.platform);
+      if (name === 'Fn') {
+        key.dataset.action = 'fn';
+        key.setAttribute('aria-pressed', String(fn));
+        key.onclick = () => {
+          input.releaseAll();
+          fn = !fn;
+          render();
+        };
+      } else if (name === 'Compose') {
+        key.dataset.action = 'compose';
+        key.disabled = true;
+      } else {
+        key.dataset.code = name;
+        if (/^(Shift|Control|Meta|Alt)/.test(name)) key.setAttribute('aria-pressed', 'false');
+        key.disabled = !features?.keys;
+      }
+      grid.append(key);
+    }
+    modifiers();
+    status.textContent = !features?.keys ? t('keyboard.noKeys') : '';
+    status.hidden = !status.textContent;
+    position();
+  }
+
+  function show(visible) {
+    input.releaseAll();
+    deck.hidden = !visible;
+    toggle.setAttribute('aria-pressed', String(visible));
+    if (visible) render();
+    else position();
+  }
+  input.onCapabilitiesChange(next => {
+    features = next;
+    if (!deck.hidden) {
+      input.releaseAll();
+      render();
+    }
+  });
+  floatingSwitch(toggle, () => {
+    closePanel();
+    show(deck.hidden);
+    input.focusStage();
+    try { localStorage.setItem(visibleKey, deck.hidden ? '0' : '1'); } catch {}
+  });
+  let visible = false;
+  try { visible = localStorage.getItem(visibleKey) === '1'; } catch {}
+  show(visible);
+}

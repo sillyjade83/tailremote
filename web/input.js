@@ -149,7 +149,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
   const held = new Set();
   const wireHeld = new Set();
   const { latched } = state;
-  let onModifiersChange = null;
+  let onModifiersChange, onKeysReleased;
   function wireModMask() {
     let mask = 0;
     for (const code of wireHeld) mask |= modifierBits[code] || 0;
@@ -237,7 +237,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
     }
     useModifiers();
     key('down', code);
-    if (/^(Backspace|Arrow.+|Key[A-Z]|Digit\d|Numpad\d|Space|Comma|Period|Slash|Backslash|Semicolon|Quote|Minus|Equal|BracketLeft|BracketRight|Backquote)$/.test(code)) {
+    if (/^(Backspace|Arrow.+|Key[A-Z]|Digit\d|Numpad(?:\d|Add|Subtract|Multiply|Divide|Decimal)|IntlBackslash|Space|Comma|Period|Slash|Backslash|Semicolon|Quote|Minus|Equal|BracketLeft|BracketRight|Backquote)$/.test(code)) {
       const repeat = () => {
         if (presses.get(code) !== press) return;
         key('down', code, 0, true);
@@ -262,6 +262,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
   function cancelKeys() {
     for (const press of presses.values()) clearTimeout(press.timer);
     presses.clear();
+    onKeysReleased?.();
   }
   function pointAt(clientX, clientY, crop = false) {
     const frame = zoom.frame;
@@ -528,6 +529,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
   }
   setReliableChannelCloseHandler(resetOnChannelClose);
   // Release device state on deactivation.
+  window.addEventListener('pagehide', releaseAll);
   window.addEventListener('blur', () => releaseAll({ cancelPaste: true }));
   stage.addEventListener('blur', () => releaseAll({ cancelPaste: true }));
   document.addEventListener('visibilitychange', () => {
@@ -536,7 +538,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
   return {
     releaseAll,
     setCapabilities(next) {
-      if ((features?.nativeTouch && !next?.nativeTouch) || next?.keys === false) releaseAll();
+      if (!next || (features?.nativeTouch && !next.nativeTouch) || !next.keys) releaseAll();
       features = next;
       for (const listener of capabilityListeners) listener(features);
     },
@@ -557,6 +559,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
     releaseKey,
     toggleModifier,
     hasModifier: (code) => latched.has(code),
+    set onKeysReleased(fn) { onKeysReleased = fn; },
     set onModifiersChange(fn) {
       onModifiersChange = fn;
     },

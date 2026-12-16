@@ -104,6 +104,20 @@
           <span id="dropCursorLabel" class="dropCursorLabel"></span>
         </div>
       </div>
+      <div id="keyboardBounds">
+        <button type="button" id="keyboardSwitch" aria-controls="keyboardDeck" aria-pressed="false"
+                data-i18n-aria="keyboard.toggle" data-i18n-title="keyboard.toggle">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="1.5" y="5" width="21" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M5 9h.1M8.5 9h.1M12 9h.1M15.5 9h.1M19 9h.1M5 12h.1M8.5 12h.1M12 12h.1M15.5 12h.1M19 12h.1M8 15.2h8"
+                  stroke="currentColor" stroke-linecap="round" stroke-width="1.9"/>
+          </svg>
+        </button>
+      </div>
+      <section id="keyboardDeck" data-i18n-aria="keyboard.toggle" hidden>
+        <div id="keyboardStatus" role="status" hidden></div>
+        <div id="physicalKeys"></div>
+      </section>
       <div id="connection" role="status">
         <div class="connectionCard">
           <div class="connectionBrand">

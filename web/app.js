@@ -6,6 +6,7 @@ import { initLanguage, onLanguageChange, t } from './i18n.js';
 import { createZoom, createDesktopView } from './zoom.js';
 import { installInput } from './input.js';
 import { installTransfer } from './transfer.js';
+import { installKeyboard } from './keyboard.js';
 import { installMobileUI } from './mobile-ui.js';
 import { installPanels } from './panels.js';
 import {
@@ -608,6 +609,7 @@ function startViewer() {
     input.releaseAll();
     panels.closePanel();
   });
+  installKeyboard({ input, zoom, getHost, closePanel: panels.closePanel });
   const { refreshTouchMode } = installMobileUI({ touchViewer, input, getPrefs, save });
 
   window.addEventListener('popstate', load);
