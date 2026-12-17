@@ -122,6 +122,11 @@ static void testUltrawideAndStandardResolutions() {
 }
 
 static void testHevcResolveAndMaxCaptureOverride() {
+    // Main level 4 permits 1080p30, but 1080p60 exceeds its samples/second.
+    const auto level4 = resolveHevcLimits("level-id=120;profile-id=1");
+    CHECK((fittedPixelSize(1920, 1080, 30, level4) == PixelSize{1920, 1080}));
+    CHECK(fittedPixelSize(1920, 1080, 60, level4).width < 1920);
+    CHECK((fittedPixelSize(1920, 1080, 60, resolveHevcLimits("level-id=123")) == PixelSize{1920, 1080}));
     const auto clamped = resolveHevcLimits("level-id=93;profile-id=1;tier-flag=0;tx-mode=SRST");
     CHECK(clamped.maxBlocksPerFrame == 983040);
     CHECK((fittedPixelSize(2940, 1912, 60, clamped) == PixelSize{922, 598}));

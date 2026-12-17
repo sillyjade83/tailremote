@@ -276,3 +276,26 @@ test('keyboardInset adds bottom pan slack when zoomed in and clamps back on dism
   h.view.setKeyboardInset(0);
   assert.ok(Math.abs(h.view.frame.top - normalMinTop) < 1e-9);
 });
+
+test('1:1 maps source to device pixels through rotation, pan, resize and return to fit', () => {
+  const h = createHarness({ dpr: 3, stageRect: { left: 0, top: 0, width: 430, height: 932 } });
+  h.view.setPixelPerfect(true);
+  assert.equal(h.view.frame.width * 3, 1920);
+  assert.equal(h.view.frame.height * 3, 1080);
+  assert.equal(h.video.style.width, '640px');
+  assert.match(h.video.style.transform, /scale\(1\)/);
+  h.view.panBy(3.14, 0);
+  assert.ok(Number.isInteger(h.view.frame.left * 3));
+  h.setStageRect({ left: 0, top: 0, width: 932, height: 430 });
+  assert.equal(h.view.frame.width * 3, 1920);
+  assert.ok(h.view.scale < 1);
+  h.setVideoSize(1280, 720);
+  assert.equal(h.view.frame.width * 3, 1280);
+  h.view.setPixelPerfect(false);
+  assert.equal(h.view.scale, 1);
+  assert.ok(h.view.frame.width > 1280 / 3);
+  h.view.setPixelPerfect(true);
+  h.view.zoomAt(2, { x: 466, y: 215 });
+  assert.equal(h.view.pixelPerfect, false);
+  assert.equal(h.view.scale, 2);
+});

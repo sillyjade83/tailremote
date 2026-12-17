@@ -409,6 +409,7 @@ export function installPanels({
     if (current?.id) {
       try {
         await api('/api/sessions/' + encodeURIComponent(current.id) + '/stream', 'POST', payload);
+        if (current === getCurrent() && payload.videoQuality) current.sendRaw?.('request-keyframe');
         return;
       } catch {
       }
@@ -428,6 +429,7 @@ export function installPanels({
     syncDataSaverUi?.(currentPrefs.dataSaver);
     updateLiveStream({
       fps: mode.fps,
+      ...(getHost()?.platform === 'windows' && { videoQuality: mode.videoQuality }),
       updateBitrate: true,
       maxBitrateMbps: mode.maxBitrateMbps,
     });
@@ -452,6 +454,24 @@ export function installPanels({
       if (modeButtons[1]) modeButtons[1].setAttribute('aria-pressed', String(Boolean(isSaver)));
     };
     content.append(el('p', t('panel.streamModeDesc'), 'sub'));
+    if (getHost()?.platform === 'windows') {
+      selectField(content, t('panel.videoQuality'), [
+        ['auto', t('panel.auto')], ['sharp', t('panel.sharp')], ['smooth', t('panel.smooth')],
+      ], prefs.videoQuality, value => {
+        prefs.videoQuality = value;
+        // Selecting a quality target explicitly leaves the 3 Mbps saver cap.
+        setDataSaver(false);
+      });
+    }
+    if (touchViewer) {
+      const pixels = el('button', zoom.pixelPerfect ? t('panel.fit') : t('panel.pixel'), 'panelActionBtn');
+      pixels.type = 'button';
+      pixels.onclick = () => {
+        zoom.setPixelPerfect(!zoom.pixelPerfect);
+        closePanel();
+      };
+      content.append(pixels);
+    }
     segmentedField(
       content,
       t('panel.statsHud'),

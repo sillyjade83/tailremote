@@ -1796,3 +1796,28 @@ body.touch-mode #mouseButton {
   color: #f4faf8;
   background: #071912dc;
 }
+
+#videoDebug {
+  position: absolute;
+  z-index: 4;
+  left: max(5px, env(safe-area-inset-left));
+  top: max(52px, env(safe-area-inset-top));
+  max-width: min(470px, 95%);
+  pointer-events: none;
+  background: #080e16df;
+  color: white;
+  padding: 6px;
+  font: 11px/1.3 monospace;
+  overflow-wrap: anywhere;
+}
+#videoDebug pre { white-space: pre-wrap; margin: 0 0 4px; font: inherit; }
+#videoDebug button {
+  pointer-events: auto;
+  touch-action: manipulation;
+  padding: 8px;
+  margin-right: 4px;
+  background: #d2e6ff;
+  color: #132436;
+  font: 600 12px system-ui;
+  border-radius: 6px;
+}
