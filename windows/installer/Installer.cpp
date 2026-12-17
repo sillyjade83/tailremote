@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cwchar>
+#include <memory>
 #include <optional>
 #include <thread>
 #include <vector>
@@ -38,6 +39,8 @@ enum class State { Ready, Working, Done, Error };
 Mode gMode = Mode::Install;
 State gState = State::Ready;
 bool gOptRemoteUnlock = true;
+bool gExistingInstall = false;
+bool gExistingService = false;
 bool gOptDesktopShortcut = false;
 bool gWasUserHostRunning = false;
 bool gAutoRelaunched = false;
@@ -263,7 +266,8 @@ void layoutControls() {
     bool showOpts = (gMode == Mode::Install && gState == State::Ready);
     ShowWindow(gRemoteBtn, showOpts ? SW_SHOWNA : SW_HIDE);
     ShowWindow(gDesktopBtn, showOpts ? SW_SHOWNA : SW_HIDE);
-    ShowWindow(gChangeBtn, showOpts ? SW_SHOWNA : SW_HIDE);
+    EnableWindow(gRemoteBtn, !gExistingService);
+    ShowWindow(gChangeBtn, showOpts && !gExistingInstall ? SW_SHOWNA : SW_HIDE);
     if (showOpts) {
         MoveWindow(gRemoteBtn, px(48), px(118), cw - px(96), px(28), TRUE);
         MoveWindow(gDesktopBtn, px(48), px(154), cw - px(96), px(28), TRUE);
@@ -350,6 +354,15 @@ bool isUserHostRunning() {
 
 void startWork() {
     if (gState == State::Working) return;
+    bool removeSettings = false;
+    if (gMode == Mode::Uninstall) {
+        int answer = MessageBoxW(gWnd,
+            L"Also delete TailRemote settings.json (including credentials) from ProgramData and the "
+            L"uninstalling administrator's legacy LocalAppData folder? Choose No to keep them.",
+            L"Uninstall TailRemote", MB_YESNOCANCEL | MB_DEFBUTTON2 | MB_ICONQUESTION);
+        if (answer != IDYES && answer != IDNO) return;
+        removeSettings = answer == IDYES;
+    }
     gState = State::Working;
     gErrorMsg.clear();
     gWasUserHostRunning = (gMode == Mode::Install) && isUserHostRunning();
@@ -362,18 +375,19 @@ void startWork() {
     bool svc = gOptRemoteUnlock;
     bool desk = gOptDesktopShortcut;
 
-    std::thread([owner, uninstall, dir, svc, desk] {
+    std::thread([owner, uninstall, dir, svc, desk, removeSettings] {
+        const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         bool ok = false;
         std::wstring err;
         if (isElevated()) {
-            ok = uninstall ? performUninstall(err) : performInstall(dir, svc, desk, err);
+            ok = uninstall ? performUninstall(err, removeSettings) : performInstall(dir, svc, desk, err);
         } else {
             // Re-launch self elevated for the actual privileged install/uninstall step
             std::wstring params = L"--setup --parent-pid " + std::to_wstring(GetCurrentProcessId());
             if (!gSetupExe.empty()) params += L" --setup-exe " + quoteWin32Arg(gSetupExe);
             if (!gPayloadDir.empty()) params += L" --payload-dir " + quoteWin32Arg(gPayloadDir);
             params += uninstall
-                ? L" --run-uninstall"
+                ? (removeSettings ? L" --run-uninstall --remove-settings" : L" --run-uninstall")
                 : (L" --run-install " + quoteWin32Arg(dir) + L" " + (svc ? L"1 " : L"0 ") + (desk ? L"1" : L"0"));
             SHELLEXECUTEINFOW sei{sizeof sei};
             sei.fMask = SEE_MASK_NOCLOSEPROCESS;
@@ -387,7 +401,7 @@ void startWork() {
                 DWORD code = GetLastError();
                 err = (code == ERROR_CANCELLED) ? L"CANCELLED" : L"Administrator approval required.";
             } else if (sei.hProcess) {
-                WaitForSingleObject(sei.hProcess, 120000);
+                WaitForSingleObject(sei.hProcess, INFINITE);
                 DWORD code = 1;
                 GetExitCodeProcess(sei.hProcess, &code);
                 CloseHandle(sei.hProcess);
@@ -395,6 +409,7 @@ void startWork() {
                 if (!ok) err = L"Setup operation failed (code " + std::to_wstring(code) + L").";
             }
         }
+        if (SUCCEEDED(init)) CoUninitialize();
         auto *errPtr = err.empty() ? nullptr : new std::wstring(err);
         if (!PostMessageW(owner, kInstallDoneMsg, ok ? 1 : 0, reinterpret_cast<LPARAM>(errPtr)))
             delete errPtr;
@@ -648,7 +663,7 @@ LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM a, LPARAM b) {
             }
             return 0;
         }
-        if (id == IdRemoteUnlock && gState == State::Ready) {
+        if (id == IdRemoteUnlock && !gExistingService && gState == State::Ready) {
             gOptRemoteUnlock = !gOptRemoteUnlock;
             InvalidateRect(gRemoteBtn, nullptr, FALSE);
             return 0;
@@ -658,7 +673,7 @@ LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM a, LPARAM b) {
             InvalidateRect(gDesktopBtn, nullptr, FALSE);
             return 0;
         }
-        if (id == IdChangeDir && gState == State::Ready) {
+        if (id == IdChangeDir && !gExistingInstall && gState == State::Ready) {
             pickInstallFolder();
             return 0;
         }
@@ -683,6 +698,10 @@ LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM a, LPARAM b) {
         }
         break;
     }
+    case WM_CLOSE:
+        // Alt+F4 must not tear down the process during a file swap.
+        if (gState == State::Working) return 0;
+        break;
     case WM_DESTROY:
         PostQuitMessage(0);
         return 0;
@@ -697,11 +716,15 @@ int installer::runInstaller(HINSTANCE instance, int show) {
     gLang = i18n::detectSystemLanguage();
     gVersion = i18n::toWide(tv::updater::currentVersion());
     gInstallDir = defaultInstallDir();
+    gExistingInstall = !registeredInstallDir().empty();
+    gExistingService = isServiceInstalled();
+    gOptRemoteUnlock = gExistingService || !gExistingInstall;
 
     int argc = 0;
     bool silent = false;
     bool openPanelAfterSilent = false;
     std::optional<bool> silentRemoteUnlock;
+    bool removeSettings = false;
     bool runInstallWorker = false, runUninstallWorker = false;
     std::wstring workerDir = gInstallDir;
     bool workerSvc = true, workerDesk = false;
@@ -732,6 +755,7 @@ int installer::runInstaller(HINSTANCE instance, int show) {
             else if (arg == L"--no-remote-unlock") silentRemoteUnlock = false;
             else if (arg == L"--lang" && i + 1 < argc) gLang = i18n::resolveLanguage(i18n::toUtf8(argv[++i]));
             else if (arg == L"--run-uninstall" && !fromBootstrap) runUninstallWorker = true;
+            else if (arg == L"--remove-settings" && runUninstallWorker) removeSettings = true;
             else if (arg == L"--run-install" && !fromBootstrap) {
                 runInstallWorker = true;
                 if (i + 1 < argc) workerDir = argv[++i];
@@ -742,15 +766,20 @@ int installer::runInstaller(HINSTANCE instance, int show) {
         LocalFree(argv);
     }
 
-    if (runInstallWorker) {
-        std::wstring err;
-        bool ok = performInstall(workerDir, workerSvc, workerDesk, err);
+    auto reportFailure = [silent](const std::wstring& err) {
+        OutputDebugStringW((L"TailRemote.Setup " + err + L"\n").c_str());
+        if (!silent) MessageBoxW(nullptr, err.c_str(), L"TailRemote Setup", MB_ICONERROR);
+    };
+    std::wstring err;
+    if (!runUninstallWorker && gMode == Mode::Install && !checkInstallVersion(err)) {
+        reportFailure(err);
         CoUninitialize();
-        return ok ? 0 : 1;
+        return ERROR_PRODUCT_VERSION;
     }
-    if (runUninstallWorker) {
-        std::wstring err;
-        bool ok = performUninstall(err);
+    if (runInstallWorker || runUninstallWorker) {
+        bool ok = runInstallWorker ? performInstall(workerDir, workerSvc, workerDesk, err)
+                                   : performUninstall(err, removeSettings && !silent);
+        if (!ok) reportFailure(err);
         CoUninitialize();
         return ok ? 0 : 1;
     }
@@ -775,18 +804,18 @@ int installer::runInstaller(HINSTANCE instance, int show) {
             if (!ShellExecuteExW(&sei)) { CoUninitialize(); return 1; }
             DWORD code = 1;
             if (sei.hProcess) {
-                WaitForSingleObject(sei.hProcess, 120000);
+                WaitForSingleObject(sei.hProcess, INFINITE);
                 GetExitCodeProcess(sei.hProcess, &code);
                 CloseHandle(sei.hProcess);
             }
             CoUninitialize();
             return int(code);
         }
-        std::wstring err;
-        bool installSvc = silentRemoteUnlock.value_or(isServiceInstalled());
+        bool installSvc = silentRemoteUnlock.value_or(gOptRemoteUnlock);
         bool ok = gMode == Mode::Uninstall ? performUninstall(err)
                                            : performInstall(gInstallDir, installSvc, false, err);
-        if (ok && gMode == Mode::Install) {
+        if (!ok) reportFailure(err);
+        if (ok && gMode == Mode::Install && (openPanelAfterSilent || !isServiceInstalled())) {
             auto app = tv::fs::join(gInstallDir, L"TailRemote.exe");
             if (tv::fs::exists(app))
                 ShellExecuteW(nullptr, L"open", app.c_str(), openPanelAfterSilent ? nullptr : L"--tray",
@@ -835,5 +864,5 @@ int installer::runInstaller(HINSTANCE instance, int show) {
     gFmtTitle.Reset(); gFmtSub.Reset(); gFmtRegular.Reset(); gFmtSemi.Reset(); gFmtSmall.Reset(); gFmtMono.Reset();
     gRT.Reset(); gDW.Reset(); gD2D.Reset();
     CoUninitialize();
-    return 0;
+    return gState == State::Done ? 0 : (gState == State::Error ? 1 : ERROR_INSTALL_USEREXIT);
 }

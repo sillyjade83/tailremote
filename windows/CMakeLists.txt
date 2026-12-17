@@ -1,6 +1,13 @@
 cmake_minimum_required(VERSION 3.24)
+# Shadow any older build directory's cached -DTAILREMOTE_VERSION.
+file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/../VERSION" TAILREMOTE_VERSION LIMIT_COUNT 1)
 include(../scripts/viewer.cmake)
 project(TailRemoteWindows VERSION ${TAILREMOTE_VERSION} LANGUAGES C CXX RC)
+foreach(part IN ITEMS PROJECT_VERSION_MAJOR PROJECT_VERSION_MINOR PROJECT_VERSION_PATCH)
+  if(${part} GREATER 65535)
+    message(FATAL_ERROR "VERSION components must fit in Windows VERSIONINFO")
+  endif()
+endforeach()
 function(tv_add_version_rc target desc internal orig)
   set(TV_FILE_DESCRIPTION "${desc}")
   set(TV_INTERNAL_NAME "${internal}")
@@ -169,7 +176,7 @@ add_executable(TailRemote WIN32
 )
 tv_add_version_rc(TailRemote "TailRemote" "TailRemote" "TailRemote.exe")
 target_include_directories(TailRemote PRIVATE host panel installer ../shared)
-target_link_libraries(TailRemote PRIVATE host comctl32 d2d1 dwrite uiautomationcore)
+target_link_libraries(TailRemote PRIVATE host rstrtmgr comctl32 d2d1 dwrite uiautomationcore)
 
 add_executable(tailremote-cli host/cli/CliMain.c)
 tv_add_version_rc(tailremote-cli "TailRemote CLI" "tailremote" "tailremote.com")
