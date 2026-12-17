@@ -109,7 +109,7 @@ void testNegotiatedInput() {
     CHECK(sink.contacts.back().pointerFlags == POINTER_FLAG_UP);
     for (const auto& pi : sink.contacts) CHECK(pi.pointerId == 0 && pi.pointerType == PT_TOUCH);
     CHECK(input.receive(down).empty());
-    input.expireTouch(GetTickCount64() + 2100);
+    input.expireInput(GetTickCount64() + 2100);
     CHECK(sink.contacts.back().pointerFlags == (POINTER_FLAG_CANCELED | POINTER_FLAG_UP));
     CHECK(input.receive(down).empty());
     input.release();
@@ -406,6 +406,41 @@ void testMouseButtonsAndXButtons() {
     CHECK(sink.events.size() == 2);
     CHECK(sink.events[0].mi.dwFlags == MOUSEEVENTF_XUP && sink.events[0].mi.mouseData == XBUTTON1);
     CHECK(sink.events[1].mi.dwFlags == MOUSEEVENTF_XUP && sink.events[1].mi.mouseData == XBUTTON2);
+}
+
+void testDragLifetime() {
+    RecordedSink sink;
+    const RECT bounds{0, 0, 1920, 1080};
+    const auto down = makeBinaryMouseButton(true, 0);
+    {
+        Input input(bounds, &RecordedSink::callback, &sink);
+        input.receiveBinary(down.data(), down.size());
+        CHECK(sink.events.back().mi.dwFlags == MOUSEEVENTF_LEFTDOWN);
+        sink.clear();
+        input.receive(R"({"type":"PointerHold","v":2})");
+        input.expireInput(GetTickCount64() + 3000);
+        CHECK(sink.events.empty());
+        input.expireInput(GetTickCount64() + 5100);
+        CHECK(sink.events.size() == 1 && sink.events[0].mi.dwFlags == MOUSEEVENTF_LEFTUP);
+        sink.clear();
+        input.receive(R"({"type":"PointerHold","v":2})");
+        input.expireInput(GetTickCount64() + 10000);
+        input.release();
+        CHECK(sink.events.empty());
+
+        input.receive(makeJsonMouseButton(true, 0));
+        sink.clear();
+        input.setBounds(bounds, true);
+        CHECK(sink.events.size() == 1 && sink.events[0].mi.dwFlags == MOUSEEVENTF_LEFTUP);
+        input.receiveBinary(down.data(), down.size());
+        sink.clear();
+        input.release(); // Session::onDisconnectedCb and Session::stop
+        input.release();
+        CHECK(sink.events.size() == 1 && sink.events[0].mi.dwFlags == MOUSEEVENTF_LEFTUP);
+        input.receiveBinary(down.data(), down.size());
+        sink.clear();
+    }
+    CHECK(sink.events.size() == 1 && sink.events[0].mi.dwFlags == MOUSEEVENTF_LEFTUP);
 }
 
 struct ScopedKeyboardLayout {
@@ -735,6 +770,7 @@ int main(int argc, char** argv) {
     testScanCodeMapping();
     testHeldKeysRepeatReleaseAndMalformed();
     testMouseButtonsAndXButtons();
+    testDragLifetime();
     testLayoutTranslationMatrix();
     if (argc > 1 && std::strcmp(argv[1], "--live") == 0) {
         testLiveSendInput();

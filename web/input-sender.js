@@ -172,6 +172,13 @@ export function inputSender(channel, mouseChannel) {
       cancelSettle();
     }
   }
+  // A stationary hold must outlive the Windows watchdog without injecting
+  // motion or replaying DOWN. Older hosts ignore this optional message.
+  let holdPulse = null;
+  function stopHoldPulse() {
+    clearInterval(holdPulse);
+    holdPulse = null;
+  }
   function sendButton(event) {
     const ux = toU16(event.x);
     const uy = toU16(event.y);
@@ -183,6 +190,13 @@ export function inputSender(channel, mouseChannel) {
     buttonView.setUint16(5, uy, true);
     buttonView.setUint32(7, nextPointerSeq(), true);
     channel.send(buttonBuf);
+    if (!event.buttons) stopHoldPulse();
+    else if (holdPulse === null) {
+      holdPulse = setInterval(() => {
+        if (channel.readyState !== 'open' || activeSender !== sender) return stopHoldPulse();
+        if (!channel.bufferedAmount) channel.send('{"type":"PointerHold","v":2}');
+      }, 1000);
+    }
     lastSentX = ux;
     lastSentY = uy;
     lastSentMods = mods;
@@ -361,6 +375,7 @@ export function inputSender(channel, mouseChannel) {
     }
   }
   function cancelPending() {
+    stopHoldPulse();
     clearMovePending();
     pendingWheel = null;
     if (wheelPaceTimer) {

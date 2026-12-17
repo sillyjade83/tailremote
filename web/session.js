@@ -376,6 +376,10 @@ export function initSession({
       session.protocol = protocol;
       getInput().setCapabilities(null);
       channel.onopen = () => protocol.open();
+      mouseChannel.addEventListener('close', () => {
+        // The ordered input channel may still be usable for the final UP.
+        if (current === session && getPrefs()?.touch === 'trackpad') getInput().releaseAll();
+      });
       channel.onclose = () => {
         protocol.close();
         if (current === session) getInput().setCapabilities(null);
