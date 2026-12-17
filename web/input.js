@@ -549,10 +549,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
       return protocol.sendText(value);
     },
     sendSas,
-    getAnchorClientY() {
-      const { frame } = zoom;
-      return frame ? frame.top + state.pos.y * frame.height : null;
-    },
+    getAnchor: () => state.pos,
     focusStage: () => stage.focus({ preventScroll: true }),
     isEditingText: () => document.activeElement?.tagName === 'TEXTAREA',
     pressKey,

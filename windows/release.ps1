@@ -11,6 +11,9 @@ param(
 $ErrorActionPreference='Stop'
 $Version=$Version -replace '^[vV]', ''
 $root=Split-Path $PSScriptRoot -Parent
+if ($Version -ne (Get-Content -Raw "$root/VERSION").Trim()) {
+    throw 'Version must match the repository VERSION. Use tools/release.ps1 to bump it.'
+}
 
 $signToolPath=$null
 if ($SignThumbprint) {
@@ -52,12 +55,12 @@ $exePath=Join-Path $out 'TailRemote.exe'
 if (!(Test-Path -LiteralPath $exePath)) {
     throw "Release binaries not found in $out"
 }
-$expectedVer=($Version -replace '^[vV]','')
-if ($expectedVer -match '^(\d+\.\d+\.\d+)') {
-    $numericVer=$Matches[1]
-    $actualVer=(Get-Item -LiteralPath $exePath).VersionInfo.FileVersion
-    if (-not $actualVer -or ($actualVer -ne $numericVer -and -not $actualVer.StartsWith("$numericVer."))) {
-        throw "TailRemote.exe FileVersion mismatch: expected $numericVer, got '$actualVer'"
+$expectedVer=$Version
+foreach ($file in 'TailRemote.exe','tailremote.com','TailRemote.Setup.exe') {
+    $info=(Get-Item -LiteralPath (Join-Path $out $file)).VersionInfo
+    $actualVer="$($info.FileMajorPart).$($info.FileMinorPart).$($info.FileBuildPart)"
+    if ($actualVer -ne $expectedVer -or $info.FilePrivatePart -ne 0 -or $info.ProductVersion -ne $expectedVer) {
+        throw "$file version mismatch. Expected $expectedVer, got $actualVer ($($info.ProductVersion))"
     }
 }
 
@@ -322,7 +325,7 @@ with open(dst_path, "wb") as f:
             Write-Host "::warning::Windows setup.exe is $installerBytes bytes (>= $budgetLimit B budget; allowed via TAILREMOTE_ALLOW_OVER_500KB=1)."
         } else {
             Write-Host "::error::Windows setup.exe is $installerBytes bytes (>= $budgetLimit B budget)."
-            exit 1
+            throw 'Windows installer size exceeds the release budget.'
         }
     }
 } finally {

@@ -117,7 +117,7 @@ export function installTouchInput({
     const left = Math.max(0, (viewport.left - frame.left) / frame.width);
     const right = Math.min(1, (viewport.right - frame.left) / frame.width);
     const top = Math.max(0, (viewport.top - frame.top) / frame.height);
-    const bottom = Math.min(1, (viewport.bottom - (zoom.keyboardInset || 0) - frame.top) / frame.height);
+    const bottom = Math.min(1, (viewport.bottom - frame.top) / frame.height);
     state.pos = {
       x: Math.max(left, Math.min(right, state.pos.x)),
       y: Math.max(top, Math.min(bottom, state.pos.y)),
@@ -137,7 +137,7 @@ export function installTouchInput({
       x: clamp(state.pos.x + (dx * g) / frame.width),
       y: clamp(state.pos.y + (dy * g) / frame.height),
     };
-    if (zoom.isZoomed || zoom.keyboardInset) {
+    if (zoom.isZoomed) {
       const sx = frame.left + frame.width * state.pos.x;
       const sy = frame.top + frame.height * state.pos.y;
       const margin = Math.min(32, viewport.width * 0.12, viewport.height * 0.12);
@@ -146,10 +146,7 @@ export function installTouchInput({
       if (sx < viewport.left + margin) panX = viewport.left + margin - sx;
       else if (sx > viewport.right - margin) panX = viewport.right - margin - sx;
       if (sy < viewport.top + margin) panY = viewport.top + margin - sy;
-      else {
-        const bottom = viewport.bottom - (zoom.keyboardInset || 0);
-        if (sy > bottom - margin) panY = bottom - margin - sy;
-      }
+      else if (sy > viewport.bottom - margin) panY = viewport.bottom - margin - sy;
       if (panX || panY) zoom.panBy(panX, panY);
     }
     renderCursor();

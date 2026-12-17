@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { keyboardLayout } from '../web/keyboard.js';
+import { draftAction, keyboardLayout, viewerLayout } from '../web/keyboard.js';
 
 // One cell per half-key. Check the physical positions as well as the codes,
 // including the empty areas and the lower halves of the tall keypad keys.
@@ -44,4 +44,132 @@ test('Fn keeps all three blocks separate and uses physical keypad codes', () => 
     'ShiftLeft .:1 PrintScreen ScrollLock .:4 Numpad1 Numpad2 Numpad3 NumpadEnter .:1 ArrowLeft ArrowDown ArrowRight ShiftRight',
     'Fn ControlLeft MetaLeft AltLeft Space .:1 Numpad0:4 NumpadDecimal NumpadEnter .:1 AltRight MetaRight ControlRight Compose',
   ]);
+});
+
+test('visual viewport owns size and offset through focus scroll, rotation and dismissal', () => {
+  const win = { innerHeight: 844, innerWidth: 390, scrollY: 0 };
+  const full = { width: 390, height: 844, top: 0, left: 0, imeOpen: false };
+  assert.deepEqual(viewerLayout(win), full);
+  const vv = win.visualViewport = { width: 390, height: 844, offsetTop: 0, pageTop: 0 };
+  assert.deepEqual(viewerLayout(win), full);
+  win.scrollY = 71;
+  Object.assign(vv, { height: 424.5, offsetTop: 104.25, pageTop: 175.25 });
+  const open = viewerLayout(win);
+  assert.deepEqual(open, { width: 390, height: 424.5, top: 104.25, left: 0, imeOpen: true });
+  assert.equal(open.top + open.height, 528.75);
+  Object.assign(win, { innerWidth: 844, innerHeight: 390 });
+  Object.assign(vv, { width: 844, height: 162, offsetTop: 16, pageTop: 87 });
+  assert.deepEqual(viewerLayout(win), { width: 844, height: 162, top: 16, left: 0, imeOpen: true });
+  Object.assign(vv, { height: 390, offsetTop: 0, pageTop: 0 });
+  assert.equal(viewerLayout(win).imeOpen, false);
+  assert.equal(viewerLayout(win).top, 0);
+});
+
+test('resizes-content uses the smaller height once and removes the bottom safe area', () => {
+  const win = { innerHeight: 376, innerWidth: 360, visualViewport: { height: 376, width: 360 } };
+  assert.deepEqual(viewerLayout(win, 780), { width: 360, height: 376, top: 0, left: 0, imeOpen: true });
+});
+
+const both = { keys: true, text: true };
+function editor(value = '') {
+  const draft = { value };
+  const calls = [];
+  let resolve, reject;
+  const input = {
+    pressKey(code) { calls.push(['down', code]); },
+    releaseKey(code) { calls.push(['up', code]); },
+    releaseAll() {},
+    sendText(text) {
+      calls.push(['text', text]);
+      return new Promise((ok, fail) => { resolve = ok; reject = fail; });
+    },
+  };
+  const action = draftAction(draft, input, () => {});
+  return { draft, calls, action, ack: () => resolve(), fail: () => reject(new Error('Rejected')) };
+}
+
+test('empty draft presses and releases remote Enter only when keys are available', async () => {
+  const { action, calls } = editor();
+  assert.equal(action.state(both).hasText, false);
+  await action.activate({ text: true, keys: false });
+  assert.equal(calls.length, 0);
+  await action.activate(both);
+  assert.deepEqual(calls, [['down', 'Enter'], ['up', 'Enter']]);
+});
+
+test('a draft is a single acknowledged text action including tabs and newlines', async () => {
+  const value = '一\n\t🙂';
+  const { action, calls, draft, ack } = editor(value);
+  const textOnly = { text: true, keys: false };
+  assert.equal(action.state(textOnly).hasText, true);
+  const pending = action.activate(textOnly);
+  assert.equal(action.state(both).disabled, true);
+  await action.activate(both);
+  assert.equal(draft.value, value);
+  ack();
+  await pending;
+  assert.equal(draft.value, '');
+  assert.equal(action.state(textOnly).disabled, true);
+  assert.deepEqual(calls, [['text', value]]);
+});
+
+test('a rapid second tap after acknowledgment does not trigger a remote return', async t => {
+  let now = 1000;
+  t.mock.method(performance, 'now', () => now);
+  const { action, ack, calls } = editor('draft');
+  const sending = action.activate(both);
+  ack();
+  await sending;
+  now += 90;
+  await action.activate(both);
+  assert.equal(calls.length, 1);
+  now += 350;
+  await action.activate(both);
+  assert.equal(calls.length, 3);
+});
+
+test('active IME and a tap started before compositionend never submit a candidate', async () => {
+  const { action, calls, draft } = editor('saved');
+  action.edit({ type: 'compositionstart' });
+  draft.value += 'candidate';
+  await action.activate(both);
+  assert.ok(action.state(both).delivery);
+  action.cancelComposition();
+  assert.equal(draft.value, 'saved');
+  action.edit({ type: 'compositionend' });
+  await action.activate(both, true);
+  assert.equal(calls.length, 0);
+});
+
+test('rejection preserves even a whitespace draft and permits explicit retry', async () => {
+  const { action, draft, fail, calls, ack } = editor(' ');
+  const pending = action.activate(both);
+  fail();
+  await pending;
+  assert.equal(draft.value, ' ');
+  assert.equal(action.state(both).delivery, 'Rejected');
+  assert.equal(action.state(both).disabled, false);
+  assert.deepEqual(calls, [['text', ' ']]);
+  const retry = action.activate(both);
+  ack();
+  await retry;
+  assert.equal(calls.length, 2);
+  assert.equal(draft.value, '');
+});
+
+test('later edits and drafts awaiting an ack at disconnect survive late receipts', async () => {
+  for (const disconnect of [false, true]) {
+    const { action, draft, ack } = editor('original');
+    const pending = action.activate(both);
+    if (disconnect) action.disconnect();
+    else {
+      draft.value += ' added';
+      action.edit({ type: 'input' });
+    }
+    ack();
+    await pending;
+    assert.equal(draft.value, disconnect ? 'original' : 'original added');
+    assert.equal(action.state(both).disabled, false);
+    if (disconnect) assert.ok(action.state(both).delivery);
+  }
 });

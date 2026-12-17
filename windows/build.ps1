@@ -10,6 +10,9 @@ param(
 $ErrorActionPreference='Stop'
 $Version=$Version -replace '^[vV]', ''
 $root=Split-Path $PSScriptRoot -Parent
+if ($Version -ne (Get-Content -Raw "$root/VERSION").Trim()) {
+    throw 'Version must match the repository VERSION. Use tools/release.ps1 to bump it.'
+}
 New-Item -ItemType Directory -Force $Cache | Out-Null
 $Cache=(Resolve-Path $Cache).Path
 
@@ -21,8 +24,7 @@ $buildUnitTests=if($Tests -or $UnitTests){'ON'}else{'OFF'}
 $buildHttpTests=if($HttpTests){'ON'}else{'OFF'}
 & cmake -S "$root/windows" -B $build -A $platform `
     "-DTAILREMOTE_BUILD_TESTS=$buildUnitTests" `
-    "-DTAILREMOTE_HTTP_TESTS=$buildHttpTests" `
-    "-DTAILREMOTE_VERSION=$Version" | Out-Host
+    "-DTAILREMOTE_HTTP_TESTS=$buildHttpTests" | Out-Host
 if($LASTEXITCODE -ne 0){throw 'CMake configure failed'}
 & cmake --build $build --config Release --parallel | Out-Host
 if($LASTEXITCODE -ne 0){throw 'Windows build failed'}
