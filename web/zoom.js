@@ -1,6 +1,7 @@
 // Only the video moves. The same cached rectangle maps local input to the remote desktop.
 export function createZoom(stage, video) {
   let viewport, frame, baseWidth, baseHeight, savedZoom = null;
+  let pixelPerfect = false;
   let scale = 1,
     maxScale = 1,
     dpr = 1,
@@ -48,13 +49,19 @@ export function createZoom(stage, video) {
   let onChange = null;
 
   function place(requested, u, v, point) {
-    scale = Math.max(1, Math.min(maxScale, requested));
-    const width = baseWidth * scale;
-    const height = baseHeight * scale;
-    const x = offset(point.x - viewport.left - u * width, viewport.width, width);
-    const y = offsetY(point.y - viewport.top - v * height, viewport.height, height);
+    // In 1:1 mode the decoded bitmap already has the desired physical
+    // dimensions. Avoid scaling a fitted layer and snap its origin to pixels.
+    scale = pixelPerfect ? sourceWidth / (baseWidth * dpr) : Math.max(1, Math.min(maxScale, requested));
+    const width = pixelPerfect ? sourceWidth / dpr : baseWidth * scale;
+    const height = pixelPerfect ? sourceHeight / dpr : baseHeight * scale;
+    let x = offset(point.x - viewport.left - u * width, viewport.width, width);
+    let y = offsetY(point.y - viewport.top - v * height, viewport.height, height);
+    if (pixelPerfect) {
+      x = Math.round((viewport.left + x) * dpr) / dpr - viewport.left;
+      y = Math.round((viewport.top + y) * dpr) / dpr - viewport.top;
+    }
     frame = { left: viewport.left + x, top: viewport.top + y, width, height };
-    video.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0) scale(' + scale + ')';
+    video.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0) scale(' + (pixelPerfect ? 1 : scale) + ')';
     if (scale > 1) {
       const mid = center(viewport);
       savedZoom = {
@@ -108,13 +115,21 @@ export function createZoom(stage, video) {
     maxScale = Math.max(5, 2 / (fit * dpr));
     baseWidth = sourceWidth * fit;
     baseHeight = sourceHeight * fit;
-    video.style.width = baseWidth + 'px';
-    video.style.height = baseHeight + 'px';
+    sizeLayer();
     clearKbPan();
     place(pixelRatio ? pixelRatio / (fit * dpr) : 1, u, v, center(next));
   }
 
+  function sizeLayer() {
+    video.style.width = (pixelPerfect ? sourceWidth / dpr : baseWidth) + 'px';
+    video.style.height = (pixelPerfect ? sourceHeight / dpr : baseHeight) + 'px';
+  }
+
   function zoomAt(requested, anchor, target = anchor) {
+    if (pixelPerfect) {
+      pixelPerfect = false;
+      if (frame) sizeLayer();
+    }
     if (!frame) return;
     clearKbPan();
     autoKbShiftY = 0;
@@ -181,6 +196,15 @@ export function createZoom(stage, video) {
       return keyboardInset;
     },
     zoomAt,
+    get pixelPerfect() { return pixelPerfect; },
+    setPixelPerfect(enabled) {
+      pixelPerfect = enabled;
+      if (!frame) return;
+      clearKbPan();
+      sizeLayer();
+      const mid = center(viewport);
+      place(1, (mid.x - frame.left) / frame.width, (mid.y - frame.top) / frame.height, mid);
+    },
     setKeyboardInset,
     panBy(dx, dy) {
       if (frame && (scale > 1 || keyboardInset > 0)) {

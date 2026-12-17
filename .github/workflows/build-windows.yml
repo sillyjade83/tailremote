@@ -1,6 +1,14 @@
 name: Build Windows (Unsigned)
 
 on:
+  pull_request:
+    branches: [custom-ui]
+    paths:
+      - 'windows/host/media/**'
+      - 'windows/host/rtc/**'
+      - 'windows/host/HostSessionRoutes.cpp'
+      - 'windows/tests/**'
+      - '.github/workflows/build-windows.yml'
   push:
     branches:
       - main
