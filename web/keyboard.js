@@ -100,9 +100,10 @@ function bindKeys(deck, input) {
   input.onKeysReleased = reset;
   deck.addEventListener('pointerdown', event => {
     const key = event.target.closest('button');
-    if (!key || key.disabled || event.button !== 0) return;
+    if (!key || event.button !== 0) return;
+    // Even a second tap while awaiting an ACK must leave the draft focused.
     event.preventDefault();
-    if (!key.dataset.code || key.classList.contains('pressed')) return;
+    if (key.disabled || !key.dataset.code || key.classList.contains('pressed')) return;
     key.setPointerCapture(event.pointerId);
     pointers.set(event.pointerId, key);
     key.classList.add('pressed');
@@ -179,6 +180,164 @@ function floatingSwitch(button, toggle) {
   button.oncontextmenu = event => event.preventDefault();
 }
 
+// A fixed root uses layout viewport coordinates. pageTop already includes
+// document scrolling, so only offsetTop belongs in the root's CSS top.
+export function viewerLayout(win, unfocusedHeight = 0) {
+  const vv = win.visualViewport;
+  const height = vv?.height || win.innerHeight;
+  const width = vv?.width || win.innerWidth;
+  return {
+    height, width,
+    top: vv?.offsetTop ?? 0,
+    left: vv?.offsetLeft ?? 0,
+    // Android's resizes-content can shrink both heights together. This
+    // heuristic only controls safe-area padding, never the viewport size.
+    imeOpen: Math.max(win.innerHeight, unfocusedHeight) - height > 80,
+  };
+}
+
+function bindViewport(viewer, deck, composer, draft, zoom, input) {
+  const vv = window.visualViewport;
+  const debug = new URLSearchParams(location.search).get('debug') === '1'
+    ? document.createElement('pre') : null;
+  if (debug) {
+    debug.id = 'viewportDebug';
+    debug.setAttribute('aria-hidden', 'true');
+    viewer.append(debug);
+  }
+  let baseline, frame, settle;
+  function position() {
+    const focused = document.activeElement === draft;
+    if (!focused) baseline = { width: window.innerWidth, height: window.innerHeight };
+    const normal = baseline?.width === window.innerWidth ? baseline.height : 0;
+    const layout = viewerLayout(window, normal);
+    const px = (name, value) => viewer.style.setProperty(name, value + 'px');
+    px('--visual-top', layout.top);
+    px('--visual-left', layout.left);
+    px('--visual-width', layout.width);
+    px('--visual-height', layout.height);
+    viewer.classList.toggle('ime-open', layout.imeOpen);
+    const bar = deck.hidden ? 0 : deck.getBoundingClientRect().height;
+    px('--deck-inset', bar);
+    zoom.layoutKeyboard(!deck.hidden, !composer.hidden, input.getAnchor, focused);
+    if (debug) {
+      const rect = viewer.getBoundingClientRect();
+      const barRect = deck.getBoundingClientRect();
+      const stageRect = document.getElementById('stage').getBoundingClientRect();
+      const n = value => Number.isFinite(value) ? value.toFixed(1) : 'n/a';
+      debug.textContent = [
+        'vv.height ' + n(vv?.height) + ' offsetTop ' + n(vv?.offsetTop),
+        'pageTop ' + n(vv?.pageTop) + ' scrollY ' + n(window.scrollY),
+        'innerHeight ' + n(window.innerHeight) + ' bar ' + n(bar),
+        'root.height ' + n(rect.height) + ' root.top ' + n(rect.top),
+        'root.bottom ' + n(rect.bottom) + ' bar.bottom ' + n(barRect.bottom),
+        'stage.bottom ' + n(stageRect.bottom) + ' bar.top ' + n(barRect.top),
+      ].join('\n');
+    }
+  }
+  function schedule() {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = null;
+      position();
+    });
+  }
+  // WebKit may finish its focus scroll after the last resize notification.
+  function resync() {
+    schedule();
+    clearTimeout(settle);
+    settle = setTimeout(schedule, 400);
+  }
+  new ResizeObserver(position).observe(deck);
+  for (const target of [window, vv]) {
+    target?.addEventListener('resize', resync);
+    target?.addEventListener('scroll', schedule, { passive: true });
+    target?.addEventListener('scrollend', schedule);
+  }
+  window.addEventListener('orientationchange', resync);
+  window.addEventListener('pageshow', resync);
+  draft.addEventListener('focus', resync);
+  draft.addEventListener('blur', resync);
+  // Touch input prevents the browser's default focusing behavior on stage.
+  viewer.addEventListener('pointerdown', event => {
+    if (document.activeElement === draft && !deck.contains(event.target)) draft.blur();
+  }, true);
+  return position;
+}
+
+// Own the draft independently of physical key presses. A late receipt after
+// reconnect must never clear edits in a new session.
+export function draftAction(draft, input, refresh) {
+  let composing = false, sending = false, committed = draft.value;
+  let delivery = '', session = 0, revision = 0, lastSubmit = -Infinity;
+  function edit(event) {
+    if (event.type === 'compositionend') composing = false;
+    else if (event.type.startsWith('composition') || event.isComposing) composing = true;
+    if (!composing) committed = draft.value;
+    revision++;
+    if (!sending) delivery = '';
+    refresh();
+  }
+  function cancelComposition() {
+    if (!composing) return;
+    // Some keyboards abandon a candidate without firing compositionend.
+    draft.value = committed;
+    composing = false;
+    delivery = '';
+    refresh();
+  }
+  function state(features) {
+    const hasText = !!draft.value;
+    const supported = hasText || composing ? features?.text : features?.keys;
+    return {
+      hasText, composing, delivery,
+      disabled: sending || !supported,
+    };
+  }
+  async function activate(features, startedComposing = false) {
+    if (state(features).disabled) return;
+    if (composing || startedComposing) {
+      delivery = t('keyboard.finishComposition');
+      refresh();
+      return;
+    }
+    const value = draft.value;
+    if (!value) {
+      // A fast ack can turn the second half of a double tap into remote Enter.
+      if (performance.now() - lastSubmit < 300) return;
+      input.pressKey('Enter');
+      input.releaseKey('Enter');
+      return;
+    }
+    const owner = session, editAtSend = revision;
+    lastSubmit = performance.now();
+    sending = true;
+    input.releaseAll();
+    delivery = t('keyboard.sending');
+    refresh();
+    try {
+      await input.sendText(value);
+      if (owner !== session) return;
+      if (!composing && revision === editAtSend && draft.value === value) committed = draft.value = '';
+      delivery = t('keyboard.sent');
+    } catch (error) {
+      if (owner === session) delivery = error.message;
+    } finally {
+      if (owner === session) {
+        sending = false;
+        refresh();
+      }
+    }
+  }
+  function disconnect() {
+    session++;
+    if (sending) delivery = 'Disconnected. Check for partial text.';
+    if (composing) draft.value = committed;
+    composing = sending = false;
+  }
+  return { state, activate, edit, cancelComposition, disconnect };
+}
+
 export function installKeyboard({ input, zoom, getHost, closePanel }) {
   const viewer = document.getElementById('viewer');
   const deck = document.getElementById('keyboardDeck');
@@ -187,25 +346,12 @@ export function installKeyboard({ input, zoom, getHost, closePanel }) {
   const status = document.getElementById('keyboardStatus');
   const composer = document.getElementById('composer');
   const draft = document.getElementById('localDraft');
-  const confirm = document.getElementById('confirmText');
+  const enter = document.getElementById('draftEnter');
   const back = document.getElementById('returnToKeys');
   const visibleKey = 'tailremote.keyboard.visible';
   let features, fn = false;
-  let composing = false, sending = false, delivery = '', committed = '';
-  let session = 0;
-
-  function position() {
-    const vv = window.visualViewport;
-    const offset = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
-    const inset = deck.hidden ? 0 : offset + deck.offsetHeight;
-    viewer.style.setProperty('--ime-gap', offset + 'px');
-    viewer.style.setProperty('--deck-inset', inset + 'px');
-    zoom.setKeyboardInset?.(inset, input.getAnchorClientY());
-  }
-  new ResizeObserver(position).observe(deck);
-  window.visualViewport?.addEventListener('resize', position);
-  window.visualViewport?.addEventListener('scroll', position);
-  window.addEventListener('resize', position);
+  const action = draftAction(draft, input, refresh);
+  const position = bindViewport(viewer, deck, composer, draft, zoom, input);
 
   function modifiers() {
     for (const key of grid.querySelectorAll('[data-code][aria-pressed]')) {
@@ -244,27 +390,34 @@ export function installKeyboard({ input, zoom, getHost, closePanel }) {
     }
     modifiers();
     refresh();
+    position();
   }
 
   function refresh() {
     const missing = [];
     if (!features?.keys) missing.push(t('keyboard.noKeys'));
     if (!features?.text) missing.push(t('keyboard.noText'));
-    status.textContent = [delivery, ...missing].filter(Boolean).join(' · ');
+    const { delivery, hasText, disabled, composing } = action.state(features);
+    status.textContent = [composer.hidden ? '' : delivery, ...missing].filter(Boolean).join(' · ');
     status.hidden = !status.textContent;
     draft.disabled = !features?.text;
-    confirm.disabled = composing || sending || !features?.text || !draft.value;
-    for (const key of composer.querySelectorAll('[data-code]')) key.disabled = !features?.keys || sending;
-    position();
+    enter.disabled = disabled;
+    enter.classList.toggle('has-draft', hasText);
+    enter.title = composing ? t('keyboard.finishComposition')
+      : hasText ? t('keyboard.compose') : t('keyboard.remote') + ' Enter';
+    enter.setAttribute('aria-label', enter.title);
+    for (const key of composer.querySelectorAll('[data-code]')) key.disabled = !features?.keys;
+    // ResizeObserver picks up status height changes without forcing layout on every edit.
   }
 
   function switchMode(text) {
     input.releaseAll();
-    delivery = '';
+    if (!text) draft.blur();
     composer.hidden = !text;
     grid.hidden = text;
     if (text) {
       refresh();
+      position();
       // iOS requires focus in the original user activation.
       draft.focus({ preventScroll: true });
     } else {
@@ -280,44 +433,17 @@ export function installKeyboard({ input, zoom, getHost, closePanel }) {
     key.title = t('keyboard.remote') + ' ' + key.title;
     key.setAttribute('aria-label', key.title);
   }
-  const updateDraft = event => {
-    if (event.type === 'compositionend') composing = false;
-    else if (event.type.startsWith('composition') || event.isComposing) composing = true;
-    if (!composing) committed = draft.value;
-    delivery = '';
-    refresh();
-  };
   for (const type of ['compositionstart', 'compositionupdate', 'compositionend', 'beforeinput', 'input'])
-    draft.addEventListener(type, updateDraft);
-  draft.onblur = () => {
-    if (!composing) return;
-    // A platform can abandon composition without a final compositionend.
-    // Preserve only the text that preceded it.
-    draft.value = committed;
-    composing = false;
-    refresh();
-  };
-  confirm.onclick = async () => {
-    if (confirm.disabled || composing || sending) return;
-    const value = draft.value;
-    const owner = session;
-    input.releaseAll();
-    sending = true;
-    delivery = t('keyboard.sending');
-    refresh();
-    try {
-      await input.sendText(value);
-      if (owner !== session) return;
-      if (!composing && draft.value === value) committed = draft.value = '';
-      delivery = t('keyboard.sent');
-    } catch (error) {
-      if (owner === session) delivery = error.message;
-    } finally {
-      if (owner === session) {
-        sending = false;
-        refresh();
-      }
-    }
+    draft.addEventListener(type, action.edit);
+  draft.addEventListener('blur', action.cancelComposition);
+  let startedComposing = false;
+  enter.onpointerdown = () => { startedComposing = action.state(features).composing; };
+  enter.onpointercancel = () => { startedComposing = false; };
+  enter.onclick = () => {
+    // WebKit can finalize the candidate between pointerdown and click.
+    const duringComposition = startedComposing;
+    startedComposing = false;
+    action.activate(features, duringComposition);
   };
 
   function show(visible) {
@@ -326,22 +452,15 @@ export function installKeyboard({ input, zoom, getHost, closePanel }) {
     toggle.setAttribute('aria-pressed', String(visible));
     if (visible) render();
     else {
+      draft.blur();
       composer.hidden = true;
       grid.hidden = false;
-      delivery = '';
       position();
     }
   }
   input.onCapabilitiesChange(next => {
     features = next;
-    if (!next) {
-      session++;
-      committed = draft.value = '';
-      composing = sending = false;
-      delivery = '';
-      composer.hidden = true;
-      grid.hidden = false;
-    }
+    if (!next) action.disconnect();
     if (!deck.hidden) {
       input.releaseAll();
       render();

@@ -6,28 +6,7 @@ export function createZoom(stage, video) {
     dpr = 1,
     sourceWidth = 0,
     sourceHeight = 0,
-    keyboardInset = 0,
-    autoKbShiftY = 0,
-    kbUserPanned = false,
-    kbPanTimer = null;
-
-  function clearKbPan() {
-    if (kbPanTimer) {
-      clearTimeout(kbPanTimer);
-      kbPanTimer = null;
-    }
-    video.classList?.remove('kb-pan');
-  }
-
-  function startKbPan() {
-    clearKbPan();
-    video.classList?.add('kb-pan');
-    kbPanTimer = setTimeout(() => {
-      kbPanTimer = null;
-      video.classList?.remove('kb-pan');
-    }, 240);
-    kbPanTimer?.unref?.();
-  }
+    keyboard = null;
 
   function offset(start, viewLength, imageLength) {
     return imageLength <= viewLength
@@ -35,14 +14,13 @@ export function createZoom(stage, video) {
       : Math.max(viewLength - imageLength, Math.min(0, start));
   }
 
-  function offsetY(start, viewLength, imageLength) {
-    if (imageLength <= viewLength) {
-      const centered = (viewLength - imageLength) / 2;
-      return keyboardInset > 0
-        ? Math.max(centered - keyboardInset, Math.min(centered, start))
-        : centered;
-    }
-    return Math.max(viewLength - imageLength - keyboardInset, Math.min(0, start));
+  // The stage already ends at the top of the deck. Only move the
+  // video, keeping the cached input transform identical to what is drawn.
+  function reveal(start, fraction, size, length) {
+    if (!Number.isFinite(fraction) || size <= length) return start;
+    const margin = Math.min(36, length / 4);
+    const point = start + fraction * size;
+    return offset(start + Math.max(margin, Math.min(length - margin, point)) - point, length, size);
   }
 
   let onChange = null;
@@ -51,8 +29,14 @@ export function createZoom(stage, video) {
     scale = Math.max(1, Math.min(maxScale, requested));
     const width = baseWidth * scale;
     const height = baseHeight * scale;
-    const x = offset(point.x - viewport.left - u * width, viewport.width, width);
-    const y = offsetY(point.y - viewport.top - v * height, viewport.height, height);
+    let x = offset(point.x - viewport.left - u * width, viewport.width, width);
+    let y = offset(point.y - viewport.top - v * height, viewport.height, height);
+    if (keyboard?.text && height < viewport.height) y = viewport.height - height;
+    if (keyboard && !keyboard.manual) {
+      const anchor = keyboard.getAnchor();
+      x = reveal(x, anchor?.x, width, viewport.width);
+      y = reveal(y, anchor?.y, height, viewport.height);
+    }
     frame = { left: viewport.left + x, top: viewport.top + y, width, height };
     video.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0) scale(' + scale + ')';
     if (scale > 1) {
@@ -85,7 +69,14 @@ export function createZoom(stage, video) {
     let u = 0.5,
       v = 0.5,
       pixelRatio = 0;
-    if (frame) {
+    const origin = keyboard?.origin;
+    if (keyboard?.fitWidth) {
+      // A short landscape stage should pan to the touch target instead of
+      // shrinking a previously fitted desktop to a miniature.
+      pixelRatio = Math.min(next.width, keyboard.fitWidth) * window.devicePixelRatio / video.videoWidth;
+    } else if (origin && origin.sourceWidth === video.videoWidth && origin.sourceHeight === video.videoHeight) {
+      ({ u, v, pixelRatio } = origin);
+    } else if (frame) {
       const oldCenter = center(viewport);
       u = (oldCenter.x - frame.left) / frame.width;
       v = (oldCenter.y - frame.top) / frame.height;
@@ -110,15 +101,12 @@ export function createZoom(stage, video) {
     baseHeight = sourceHeight * fit;
     video.style.width = baseWidth + 'px';
     video.style.height = baseHeight + 'px';
-    clearKbPan();
     place(pixelRatio ? pixelRatio / (fit * dpr) : 1, u, v, center(next));
   }
 
   function zoomAt(requested, anchor, target = anchor) {
     if (!frame) return;
-    clearKbPan();
-    autoKbShiftY = 0;
-    kbUserPanned = keyboardInset > 0;
+    manualPan();
     place(
       requested,
       (anchor.x - frame.left) / frame.width,
@@ -127,41 +115,36 @@ export function createZoom(stage, video) {
     );
   }
 
-  function setKeyboardInset(px, anchorClientY) {
-    const next = Math.max(0, Number(px) || 0);
-    const prev = keyboardInset;
-    if (next === prev && anchorClientY == null) return;
-    keyboardInset = next;
-    if (!frame || !viewport) return;
+  function manualPan() {
+    if (!keyboard) return;
+    keyboard.manual = true;
+    keyboard.origin = null;
+    keyboard.fitWidth = 0;
+  }
 
-    const curY = frame.top - viewport.top;
-    let targetTop = frame.top;
-    if (next === 0) {
-      if (prev > 0 && autoKbShiftY !== 0 && !kbUserPanned) {
-        targetTop = frame.top - autoKbShiftY;
+  function layoutKeyboard(open, text, getAnchor, focused = false) {
+    if (open && !keyboard) {
+      keyboard = {
+        text, getAnchor, focused, manual: false, origin: savedZoom,
+        fitWidth: scale === 1 ? frame?.width : 0,
+      };
+    } else if (open && (keyboard.text !== text || keyboard.focused !== focused)) {
+      keyboard.text = text;
+      keyboard.focused = focused;
+      if (focused || !text) keyboard.manual = false;
+    } else if (!open && keyboard) {
+      if (keyboard.origin || keyboard.fitWidth) {
+        savedZoom = keyboard.origin;
+        frame = null;
       }
-      autoKbShiftY = 0;
-      kbUserPanned = false;
+      keyboard = null;
     } else {
-      if (prev === 0) {
-        autoKbShiftY = 0;
-        kbUserPanned = false;
-      }
-      if (!kbUserPanned && Number.isFinite(anchorClientY)) {
-        const safeBottom = viewport.top + viewport.height - next - 36;
-        if (anchorClientY > safeBottom) {
-          targetTop -= anchorClientY - safeBottom;
-        }
-      }
+      // A visualViewport scroll can move the stage without resizing it.
+      const next = stage.getBoundingClientRect();
+      if (viewport && next.top === viewport.top && next.left === viewport.left &&
+          next.width === viewport.width && next.height === viewport.height) return;
     }
-    const nextY = offsetY(targetTop - viewport.top, viewport.height, frame.height);
-    if (Math.abs(nextY - curY) > 0.5) {
-      if (next > 0 && !kbUserPanned) {
-        autoKbShiftY += nextY - curY;
-      }
-      startKbPan();
-      place(scale, 0, 0, { x: frame.left, y: viewport.top + nextY });
-    }
+    measure();
   }
 
   const view = {
@@ -177,16 +160,11 @@ export function createZoom(stage, video) {
     get isZoomed() {
       return scale > 1;
     },
-    get keyboardInset() {
-      return keyboardInset;
-    },
     zoomAt,
-    setKeyboardInset,
+    layoutKeyboard,
     panBy(dx, dy) {
-      if (frame && (scale > 1 || keyboardInset > 0)) {
-        clearKbPan();
-        autoKbShiftY = 0;
-        kbUserPanned = keyboardInset > 0;
+      if (frame && scale > 1) {
+        manualPan();
         place(scale, 0, 0, { x: frame.left + dx, y: frame.top + dy });
       }
     },
@@ -264,6 +242,7 @@ export function createDesktopView(stage, video, extent, getHostScale) {
         height: imageHeight,
       };
     },
+    layoutKeyboard: measure,
     get viewMode() { return viewMode; },
     setViewMode(next) {
       viewMode = next;
