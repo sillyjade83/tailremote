@@ -120,15 +120,20 @@ ComPtr<INetFwRules> openFirewallRules() {
     return rules;
 }
 
-void removeRulesByName(INetFwRules* rules, const wchar_t* name) {
+bool removeRulesByName(INetFwRules* rules, const wchar_t* name) {
     Bstr bName(name);
-    if (!bName) return;
-    for (int i = 0; i < 16; ++i) {
+    long remaining = 0;
+    if (!bName || FAILED(rules->get_Count(&remaining))) return false;
+    // Do not add another rule after a failed removal (e.g. managed policy).
+    while (remaining-- >= 0) {
         ComPtr<INetFwRule> existing;
-        if (FAILED(rules->Item(bName, &existing)) || !existing) break;
+        HRESULT hr = rules->Item(bName, &existing);
+        if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) || (SUCCEEDED(hr) && !existing)) return true;
+        if (FAILED(hr)) return false;
         existing.Reset();
-        if (FAILED(rules->Remove(bName))) break;
+        if (FAILED(rules->Remove(bName))) return false;
     }
+    return false;
 }
 
 bool isUnrestrictedString(Bstr& val, const wchar_t* wildcard = L"*") {
@@ -250,16 +255,16 @@ bool ensureFirewallRules(const std::wstring& programPath) {
         }
     }
 
-    if (hasLegacy) removeRulesByName(rules.Get(), kLegacyRuleName);
+    if (hasLegacy && !removeRulesByName(rules.Get(), kLegacyRuleName)) return false;
     for (auto& blockRule : blockRules) blockRule->put_Enabled(VARIANT_FALSE);
 
     bool ok = true;
     if (udpTotal != 1 || udpMatches != 1) {
-        removeRulesByName(rules.Get(), kUdpRuleName);
+        if (!removeRulesByName(rules.Get(), kUdpRuleName)) return false;
         ok = addAllowRule(rules.Get(), kUdpRuleName, target, NET_FW_IP_PROTOCOL_UDP) && ok;
     }
     if (tcpTotal != 1 || tcpMatches != 1) {
-        removeRulesByName(rules.Get(), kTcpRuleName);
+        if (!removeRulesByName(rules.Get(), kTcpRuleName)) return false;
         ok = addAllowRule(rules.Get(), kTcpRuleName, target, NET_FW_IP_PROTOCOL_TCP) && ok;
     }
     return ok;
@@ -271,10 +276,10 @@ bool removeFirewallRules() {
     if (!com.ok) return false;
     auto rules = openFirewallRules();
     if (!rules) return false;
-    removeRulesByName(rules.Get(), kLegacyRuleName);
-    removeRulesByName(rules.Get(), kUdpRuleName);
-    removeRulesByName(rules.Get(), kTcpRuleName);
-    return true;
+    const bool legacy = removeRulesByName(rules.Get(), kLegacyRuleName);
+    const bool udp = removeRulesByName(rules.Get(), kUdpRuleName);
+    const bool tcp = removeRulesByName(rules.Get(), kTcpRuleName);
+    return legacy && udp && tcp;
 }
 
 } // namespace tv
