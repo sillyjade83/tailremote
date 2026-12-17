@@ -16,7 +16,7 @@ public:
     ~Input() { release(); }
     std::string setBounds(RECT bounds, bool displayChanged = false);
     std::string receive(std::string_view message);
-    void expireTouch(uint64_t now);
+    void expireInput(uint64_t now);
     void receiveBinary(const uint8_t* data, size_t len);
     void release();
 private:
@@ -26,7 +26,8 @@ private:
     bool cancelTouch();
     bool writeText(const std::string& text);
     bool sendInputs(UINT count, INPUT* events);
-    void mouse(DWORD flags, LONG x = 0, LONG y = 0, DWORD data = 0);
+    bool mouse(DWORD flags, LONG x = 0, LONG y = 0, DWORD data = 0);
+    void releaseButtons();
     void mouseButton(uint8_t button, bool down);
     void sendKey(uint8_t encoded, bool up);
     void handleKey(std::string_view code, bool down);
@@ -47,6 +48,8 @@ private:
     bool negotiated_ = false;
     uint64_t keys_[4]{};
     uint8_t buttons_ = 0;
+    uint64_t lastButtonUpdate_ = 0;
+    std::wstring buttonDesktop_;
     uint32_t lastPointerSeq_ = 0;
     bool hasPointerSeq_ = false;
 };

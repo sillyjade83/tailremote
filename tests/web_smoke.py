@@ -647,9 +647,9 @@ def main() -> int:
               };
               RTCPeerConnection.prototype.setRemoteDescription = () => Promise.resolve();
             """}, session_id=session_id)
-            if cdp.evaluate("!!document.getElementById('touchDebug')", session_id):
+            if cdp.evaluate("!!document.querySelector('#touchDebug,#trackpadDebug')", session_id):
                 raise RuntimeError("Touch diagnostics enabled by default")
-            cdp.evaluate("history.replaceState(null, '', location.pathname + '?touchDebug=1')", session_id)
+            cdp.evaluate("history.replaceState(null, '', location.pathname + '?touchDebug=1&debug=1')", session_id)
             cdp.call("Page.reload", session_id=session_id)
 
             def mobile(expr: str) -> Any:
@@ -682,7 +682,24 @@ def main() -> int:
             mobile("panel.close()")
             if version not in about or identity['build'] not in about:
                 raise RuntimeError(f"Viewer build mismatch {about!r}")
-            tap("#mouseButton")
+            # Keep the real keyboard and mode controls in the cleanup path.
+            if not mobile("""getComputedStyle(trackpadDebug).pointerEvents === 'none' &&
+                getComputedStyle(stage).userSelect === 'none' &&
+                !stage.dispatchEvent(new MouseEvent('contextmenu', {cancelable:true}))"""):
+                raise RuntimeError("Trackpad surface allows selection or context menu")
+            for control in ["keyboardSwitch", "mouseButton"]:
+                touch("Start", (170, 390))
+                wait_until(lambda: mobile("trackpadDebug.textContent.includes('dragging') && stage.classList.contains('trackpad-dragging')"),
+                           "Trackpad hold failed")
+                touch("Move", (206, 390))
+                mobile(control + ".click()")
+                touch("End")
+                if not mobile("""trackpadDebug.textContent.includes('idle') && !stage.classList.contains('trackpad-dragging') &&
+                    framesSent.filter(m => m.op === 2 || m.op === 3).map(m => m.op).join() === '2,3'"""):
+                    raise RuntimeError("Trackpad drag survived control change")
+                mobile("framesSent.splice(0,framesSent.length,...framesSent.filter(m => !m.op));true")
+                if control == "keyboardSwitch":
+                    mobile("keyboardSwitch.click()")
             wait_until(lambda: mobile("JSON.parse(localStorage.getItem('tailremote.display.win-seam'))?.touch === 'direct'"),
                        "Touch mode was not saved")
             wait_until(lambda: mobile(f"touchDebug.textContent.includes('{identity['build']}')"), "Missing debug build")

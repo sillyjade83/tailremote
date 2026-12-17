@@ -1,6 +1,14 @@
 name: Build Windows (Unsigned)
 
 on:
+  pull_request:
+    branches: [custom-ui]
+    paths:
+      - 'windows/host/rtc/Input.*'
+      - 'windows/host/rtc/Session.*'
+      - 'windows/host/Host.cpp'
+      - 'windows/tests/test_input.cpp'
+      - '.github/workflows/build-windows.yml'
   push:
     branches:
       - main
