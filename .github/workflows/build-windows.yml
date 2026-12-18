@@ -70,7 +70,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/AppData/Local/vcpkg/archives
-          key: codecs-x64-static-${{ hashFiles('windows/CMakeLists.txt') }}
+          key: codecs-x64-static-v1
+          restore-keys: codecs-x64-static-
 
       - name: Install libvpx and libaom
         shell: pwsh
@@ -120,12 +121,14 @@ jobs:
         id: build
         shell: pwsh
         run: |
-          try {
-            $out = (& ./windows/build.ps1 -Architecture x64 -Version "${{ steps.meta.outputs.version }}" -Cache "${{ steps.meta.outputs.cache }}" -UnitTests -HttpTests 6> build.log | Select-Object -Last 1)
-          } catch {
-            Get-Content build.log | Select-String 'error |CMake Error' | Select-Object -First 10 | ForEach-Object { Write-Host "::error::$_" }
-            throw
+          pwsh -NoProfile -File ./windows/build.ps1 -Architecture x64 -Version "${{ steps.meta.outputs.version }}" -Cache "${{ steps.meta.outputs.cache }}" -UnitTests -HttpTests *> build.log
+          if ($LASTEXITCODE) {
+            Select-String -Path build.log -Pattern 'error |CMake Error|Could NOT find' | Select-Object -First 10 | ForEach-Object { Write-Host "::error::$_" }
+            Get-Content build.log -Tail 8 | ForEach-Object { Write-Host "::error::$_" }
+            exit 1
           }
+          $out = (Get-Content build.log -Tail 1).Trim()
+          if (-not (Test-Path (Join-Path $out 'test_video_codecs.exe'))) { throw 'Missing static encoder test' }
           if (-not (Test-Path -LiteralPath (Join-Path $out 'TailRemote.exe'))) {
             throw "TailRemote.exe not found in $out"
           }
@@ -135,8 +138,12 @@ jobs:
       - name: Run Windows unit and HTTP contract tests
         shell: pwsh
         run: |
-          ctest --test-dir "${{ steps.build.outputs.build_dir }}" -C Release --output-on-failure
-          if ($LASTEXITCODE -ne 0) { throw 'Windows unit tests failed' }
+          ctest --test-dir "${{ steps.build.outputs.build_dir }}" -C Release --output-on-failure *> tests.log
+          if ($LASTEXITCODE) {
+            Select-String -Path tests.log -Pattern 'Test +#.*Failed|\(Failed\)|\(SEGFAULT\)' | ForEach-Object { Write-Host "::error::$_" }
+            throw 'Windows unit tests failed'
+          }
+          Get-Content tests.log -Tail 5
           $httpHost = Join-Path "${{ steps.build.outputs.out_dir }}" 'tailremote-http-test.exe'
           if (-not (Test-Path -LiteralPath $httpHost)) {
             throw "tailremote-http-test.exe not found at $httpHost"

@@ -209,6 +209,7 @@ if(TAILREMOTE_BUILD_TESTS)
 
   if(TAILREMOTE_CODEC_ROOT)
     add_executable(test_video_codecs tests/test_video_codecs.cpp)
+    target_include_directories(test_video_codecs PRIVATE "${TAILREMOTE_CODEC_ROOT}/include")
     target_link_libraries(test_video_codecs PRIVATE media)
     add_test(NAME test_video_codecs COMMAND test_video_codecs)
   endif()

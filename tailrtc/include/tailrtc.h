@@ -95,7 +95,7 @@ tailrtc_t *tailrtc_create(const tailrtc_config_t *config);
 void tailrtc_destroy(tailrtc_t *rtc);
 
 /*
- * Sets the preferred video codec ("H265", "HEVC", "H264", or NULL for default H264)
+ * Sets the preferred video codec ("VP9", "AV1", "H265", "HEVC", "H264", or NULL for default H264)
  * before calling tailrtc_handle_offer().
  */
 void tailrtc_set_preferred_codec(tailrtc_t *rtc, const char *codec);
