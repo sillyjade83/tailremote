@@ -370,6 +370,8 @@ ID3D11ShaderResourceView* Desktop::resolveSourceSrv(ID3D11Texture2D* texture,
 bool Desktop::convertWithShader(ID3D11Texture2D* texture, std::string* err) {
     D3D11_TEXTURE2D_DESC srcDesc{};
     texture->GetDesc(&srcDesc);
+    captureWidth_ = srcDesc.Width;
+    captureHeight_ = srcDesc.Height;
 
     ComPtr<ID3D11ShaderResourceView> directSrv;
     ID3D11ShaderResourceView* srv = resolveSourceSrv(texture, srcDesc, directSrv, err);
@@ -421,6 +423,8 @@ bool Desktop::convert(ID3D11Texture2D* texture, std::string* err) {
     }
     D3D11_TEXTURE2D_DESC srcDesc{};
     texture->GetDesc(&srcDesc);
+    captureWidth_ = srcDesc.Width;
+    captureHeight_ = srcDesc.Height;
     const DXGI_FORMAT viewFormat = resolveSrvFormat(srcDesc.Format);
     if (resolveColorMode(viewFormat, hdr_) != 0 || srcDesc.Format != DXGI_FORMAT_B8G8R8A8_UNORM) {
         ID3D11Texture2D* mapped = tonemapToBgra(texture, srcDesc);

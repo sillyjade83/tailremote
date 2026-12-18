@@ -73,6 +73,7 @@ function createTouchHarness({
   videoHeight = 900,
   dpr = 2,
   initialMode = 'trackpad',
+  prefs = {},
   touchViewer = true,
   initialPos = { x: 0.5, y: 0.5 },
 } = {}) {
@@ -160,7 +161,7 @@ function createTouchHarness({
   function pointer(action, button, mods) {
     if (action === 'down') state.buttons |= 1 << button;
     else if (action === 'up') state.buttons &= ~(1 << button);
-    pointerEvents.push({ action, button, mods, pos: { ...state.pos } });
+    pointerEvents.push({ action, button, mods, buttons: state.buttons, pos: { ...state.pos } });
   }
 
   const touch = installTouchInput({
@@ -169,6 +170,7 @@ function createTouchHarness({
     touchViewer,
     touchCursor,
     mode: () => curMode,
+    getPrefs: () => prefs,
     state,
     modifiers: () => 0,
     pointAt,
@@ -318,13 +320,13 @@ test('trackpad tap, relative movement, and double-tap hold drag', () => {
   try {
     const h = createTouchHarness({ initialMode: 'trackpad', initialPos: { x: 0.5, y: 0.5 } });
 
-    // Short tap -> move on start, down+up button 0 on end
+    // The pending press is silent. A short tap clicks on lift.
     h.dispatchTouch('touchstart', [[200, 400]]);
     clock.advance(100);
     h.dispatchTouch('touchend', []);
     assert.deepEqual(
       h.pointerEvents.map((e) => [e.action, e.button]),
-      [['move', 0], ['down', 0], ['up', 0]],
+      [['down', 0], ['up', 0]],
     );
     assert.equal(h.touchCursor.classList.contains('pressed'), true);
     clock.advance(100);
@@ -358,7 +360,7 @@ test('trackpad tap, relative movement, and double-tap hold drag', () => {
     assert.equal(h.state.buttons, 0);
     assert.deepEqual(
       h.pointerEvents.map((e) => [e.action, e.button]),
-      [['move', 0], ['down', 0], ['move', 0], ['up', 0]],
+      [['down', 0], ['move', 0], ['up', 0]],
     );
   } finally {
     clock.restore();
@@ -719,4 +721,99 @@ test('stationary native contact is refreshed until release', t => {
   h.dispatchTouch('touchend', []);
   t.mock.timers.tick(2500);
   assert.deepEqual(h.sent.map(m => m.action), ['down', 'update', 'update', 'up']);
+});
+
+test('stationary Trackpad hold ignores jitter, then uses normal gain from the last sample', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const h = createTouchHarness({ stageRect: { left: 0, top: 0, width: 1200, height: 800 } });
+  const pulses = [];
+  window.navigator = { vibrate: ms => pulses.push(ms) };
+  h.dispatchTouch('touchstart', [[200, 400]]);
+  h.dispatchTouch('touchmove', [[204, 400]]);
+  h.dispatchTouch('touchmove', [[207, 400]]);
+  t.mock.timers.tick(349);
+  assert.deepEqual(h.pointerEvents, []);
+  t.mock.timers.tick(1);
+  t.mock.timers.tick(500);
+  assert.deepEqual(h.pointerEvents.map(e => e.action), ['down']);
+  assert.deepEqual(h.pointerEvents[0].pos, { x: 0.5, y: 0.5 });
+  assert.deepEqual(pulses, [20]);
+  const width = h.zoom.frame.width;
+  h.dispatchTouch('touchmove', [[208, 400]]);
+  assert.equal(h.state.pos.x, 0.5 + 1 / width);
+  const x = h.state.pos.x;
+  h.dispatchTouch('touchmove', [[222, 400]]);
+  assert.equal(h.state.pos.x, x + 14 * trackpadGain(width, 14) / width);
+  h.dispatchTouch('touchend', []);
+  assert.deepEqual(h.pointerEvents.map(e => [e.action, e.buttons]),
+    [['down', 1], ['move', 1], ['move', 1], ['up', 0]]);
+  assert.deepEqual(h.pointerEvents.at(-1).pos, h.state.pos);
+});
+
+test('Trackpad cumulative motion cancels the timer, tap-drag can be disabled, hold limits apply', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const prefs = { tapDrag: false, dragHoldMs: 800 };
+  const h = createTouchHarness({ prefs });
+  const start = () => h.dispatchTouch('touchstart', [[200, 400]]);
+  const lift = () => h.dispatchTouch('touchend', []);
+  start();
+  lift();
+  start();
+  h.dispatchTouch('touchmove', [[205, 400]]);
+  h.dispatchTouch('touchmove', [[208, 400]]);
+  t.mock.timers.tick(900);
+  lift();
+  assert.deepEqual(h.pointerEvents.map(e => e.action), ['down', 'up', 'move']);
+  for (const [value, delay] of [[800, 600], [100, 200], [430, 430]]) {
+    prefs.dragHoldMs = value;
+    start();
+    t.mock.timers.tick(delay - 1);
+    assert.equal(h.state.buttons, 0);
+    t.mock.timers.tick(1);
+    assert.equal(h.state.buttons, 1);
+    lift();
+  }
+});
+
+test('Trackpad double tap clicks twice, but immediate movement on the second press starts a drag', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const h = createTouchHarness();
+  const start = () => h.dispatchTouch('touchstart', [[200, 400]]);
+  const lift = () => h.dispatchTouch('touchend', []);
+  for (let n = 0; n < 2; ++n) {
+    start();
+    t.mock.timers.tick(70);
+    lift();
+    t.mock.timers.tick(60);
+  }
+  assert.deepEqual(h.pointerEvents.map(e => e.action), ['down', 'up', 'down', 'up']);
+  t.mock.timers.tick(301);
+  start();
+  lift();
+  t.mock.timers.tick(280);
+  start();
+  h.dispatchTouch('touchmove', [[214, 400]]);
+  t.mock.timers.tick(500);
+  h.pointerCancel();
+  lift();
+  assert.deepEqual(h.pointerEvents.slice(4).map(e => e.action), ['down', 'up', 'down', 'move', 'up']);
+  assert.equal(h.state.buttons, 0);
+});
+
+test('second finger supersedes pending Trackpad hold and still allows scroll or right-click', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const scroll of [true, false]) {
+    const h = createTouchHarness();
+    h.dispatchTouch('touchstart', [[200, 400]]);
+    t.mock.timers.tick(349);
+    h.dispatchTouch('touchstart', [[200, 400], [260, 400]]);
+    t.mock.timers.tick(500);
+    assert.deepEqual(h.pointerEvents, []);
+    if (scroll) h.dispatchTouch('touchmove', [[200, 420], [260, 420]]);
+    h.dispatchTouch('touchend', [[200, 420]]);
+    h.dispatchTouch('touchend', []);
+    assert.deepEqual(h.pointerEvents.map(e => [e.action, e.button]),
+      scroll ? [] : [['down', 2], ['up', 2]]);
+    assert.deepEqual(h.sent.map(e => e.type), scroll ? ['wheel'] : []);
+  }
 });

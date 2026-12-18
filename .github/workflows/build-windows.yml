@@ -1,6 +1,23 @@
 name: Build Windows (Unsigned)
 
 on:
+  pull_request:
+    branches: [custom-ui]
+    paths:
+      - "VERSION"
+      - "windows/installer/**"
+      - "windows/host/Firewall.cpp"
+      - "windows/host/Host.cpp"
+      - "windows/host/HostSessionRoutes.cpp"
+      - "windows/host/media/**"
+      - "windows/host/rtc/**"
+      - "windows/tests/**"
+      - "windows/CMakeLists.txt"
+      - "windows/*.ps1"
+      - "tools/release.ps1"
+      - "tools/check-installed.ps1"
+      - "tests/windows/test_upgrade.ps1"
+      - ".github/workflows/build-windows.yml"
   push:
     branches:
       - main
@@ -135,6 +152,9 @@ jobs:
 
       - name: Package unsigned Windows x64 release artifacts
         shell: pwsh
+        env:
+          # Only the combined acceptance build may exceed the 500 KB release gate.
+          TAILREMOTE_ALLOW_OVER_500KB: ${{ github.head_ref == 'release/combined-2.1.8' && '1' || '0' }}
         run: |
           ./windows/release.ps1 -Architecture x64 -Version "${{ steps.meta.outputs.version }}" -Cache "${{ steps.meta.outputs.cache }}" -SkipBuild
 
@@ -159,3 +179,71 @@ jobs:
             dist/TailRemote-${{ steps.meta.outputs.version }}-windows-x64.zip
             dist/TailRemote-${{ steps.meta.outputs.version }}-windows-x64-setup.exe
           if-no-files-found: error
+
+  installer-upgrade:
+    name: Windows installer upgrade and rollback
+    if: github.event_name == 'pull_request'
+    needs: build-windows
+    permissions:
+      contents: read
+      actions: read
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64-unsigned-packages
+          path: candidate
+      # Use the exact combined package previously distributed for this upgrade.
+      - name: Retrieve the published 2.1.7 installer from PR 3
+        if: github.head_ref == 'release/combined-2.1.8'
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50022924757
+          name: windows-x64-unsigned-packages
+          path: previous
+      - name: Cache Mbed TLS (Windows x64)
+        uses: actions/cache@v4
+        with:
+          path: tailrtc/.deps/mbedtls-min
+          key: mbedtls-win-x64-${{ hashFiles('tailrtc/scripts/build_mbedtls_min.ps1', 'tailrtc/third_party/mbedtls_tailrtc_config.h', 'tailrtc/third_party/cng_alt/**') }}
+      - name: Exercise the published installer against the previous package or a lower-version fixture
+        shell: pwsh
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content VERSION -Raw).Trim()
+          $base = (git show "${env:BASE_SHA}:VERSION").Trim()
+          if ([version]$version -le [version]$base) { throw 'Bump VERSION before shipping installer changes.' }
+          $candidate = "candidate/TailRemote-$version-windows-x64-setup.exe"
+          if (!(Test-Path $candidate)) { throw "Missing $candidate" }
+          Get-FileHash -Algorithm SHA256 $candidate | Format-List
+          if ($env:GITHUB_HEAD_REF -eq 'release/combined-2.1.8') {
+            $previous = 'previous/TailRemote-2.1.7-windows-x64-setup.exe'
+            if (!(Test-Path $previous)) { throw "Missing $previous" }
+            ./tests/windows/test_upgrade.ps1 -N $previous -N1 $candidate -SkipConnection -Uninstall
+            return
+          }
+          # Both packages need the downgrade guard. Build the fixture from PR
+          # sources at the base version and never publish it.
+          $log = Join-Path $env:RUNNER_TEMP fixture.log
+          $fixture = Join-Path $env:RUNNER_TEMP fixture
+          $original = [IO.File]::ReadAllBytes("$PWD/VERSION")
+          try {
+            Set-Content -Path VERSION -Value $base -Encoding ascii
+            npm install -g esbuild *> $log
+            if ($LASTEXITCODE) { throw 'Cannot install esbuild' }
+            ./windows/release.ps1 -Architecture x64 -OutputDir $fixture *>> $log
+          } catch {
+            Get-Content $log -Tail 25
+            throw
+          } finally {
+            [IO.File]::WriteAllBytes("$PWD/VERSION", $original)
+          }
+          $previous = Join-Path $fixture "TailRemote-$base-windows-x64-setup.exe"
+          ./tests/windows/test_upgrade.ps1 -N $previous -N1 $candidate -SkipConnection -Uninstall

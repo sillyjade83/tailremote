@@ -1,3 +1,4 @@
+import { installVideoDebug } from './video-quality.js';
 import { api } from './api.js';
 import { getLanguage, t } from './i18n.js';
 import { formatNetworkPath } from './panels.js';
@@ -126,6 +127,9 @@ export let setTouchCursorShape;
 export let resetRemoteCursor;
 
 export function initOverlay({
+  debugVideo,
+  getZoom,
+  streamMode,
   getHost,
   getPrefs,
   getPanels,
@@ -140,6 +144,8 @@ export function initOverlay({
   load,
 }) {
   const stage = $('stage');
+  const videoDebug = debugVideo
+    ? installVideoDebug($('screen'), getZoom, streamMode, getCurrent) : null;
   const touchCursor = $('touchCursor');
   let hudTimer;
   let hudPrev = null;
@@ -215,12 +221,13 @@ export function initOverlay({
       }
       if (session.id) {
         const nowMs = Date.now();
-        if (hudPathSession !== session || nowMs - hudPathFetchedAt >= 5000) {
+        if (hudPathSession !== session || nowMs - hudPathFetchedAt >= (videoDebug ? 950 : 5000)) {
           hudPathSession = session;
           hudPathFetchedAt = nowMs;
           api('/api/sessions/' + encodeURIComponent(session.id) + '/stats')
             .then((rec) => {
               if (getCurrent() !== session) return;
+              videoDebug?.host(session, rec);
               hudPath = rec.networkPath || '';
               setRevealRelayState(hudPath);
             })
@@ -233,9 +240,10 @@ export function initOverlay({
         recordRtcStats?.(report, session.pc);
         let videoIn, codec, pair;
         for (const s of report.values()) {
-          if (s.type === 'inbound-rtp' && s.kind === 'video') videoIn = s;
+          if (s.type === 'inbound-rtp' && (s.kind || s.mediaType) === 'video' && !s.isRemote) videoIn = s;
           if (s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded') pair = s;
         }
+        videoDebug?.sample(session, report, videoIn);
         if (videoIn?.codecId) codec = report.get(videoIn.codecId);
         if (!videoIn) return;
         const now = videoIn.timestamp;

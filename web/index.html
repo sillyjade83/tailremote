@@ -121,9 +121,11 @@
           <button type="button" id="returnToKeys" data-i18n-aria="keyboard.toggle" data-i18n-title="keyboard.toggle"></button>
           <textarea id="localDraft" rows="1" autocomplete="off" autocorrect="off" autocapitalize="off"
                     spellcheck="false" data-i18n-aria="keyboard.compose" data-i18n-placeholder="keyboard.compose"></textarea>
-          <button type="button" id="confirmText" data-i18n="keyboard.send" disabled>Send</button>
           <button type="button" data-code="Backspace"></button>
-          <button type="button" data-code="Enter"></button>
+          <button type="button" id="draftEnter" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v11H4m5-5-5 5 5 5"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 9-18 9 3-9-3-9Zm3 9h15"/></svg>
+          </button>
         </div>
       </section>
       <div id="connection" role="status">
