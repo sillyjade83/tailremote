@@ -384,7 +384,13 @@ export function initSession({
       });
       channel.onclose = () => {
         protocol.close();
-        if (current === session) getInput().setCapabilities(null);
+        if (current !== session) return;
+        // An already closed input channel cannot deliver UP. Retire the
+        // session so the host releases its keys even if video still works.
+        ++version;
+        retire(session);
+        current = null;
+        scheduleAutoReconnect(t('conn.lost'));
       };
       startSlowConnectDiag(session);
       const onDisplayConfigChanged = onDisplayChange(session);

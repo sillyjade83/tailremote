@@ -70,6 +70,8 @@ jobs:
   build-windows:
     name: Build Windows x64
     runs-on: windows-latest
+    env:
+      INPUT_ACCEPTANCE: ${{ github.head_ref == 'fix/218-h264-touch' || github.head_ref == 'feature/keyboard-219' || github.head_ref == 'feature/keyboard-220' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -141,7 +143,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Windows HTTP contract tests failed' }
 
       - name: Check live text delivery on the hosted Windows desktop
-        if: github.event_name == 'workflow_dispatch' || github.head_ref == 'fix/218-h264-touch' || github.head_ref == 'feature/keyboard-219'
+        if: github.event_name == 'workflow_dispatch' || env.INPUT_ACCEPTANCE == 'true'
         shell: pwsh
         run: |
           $result = & (Join-Path "${{ steps.build.outputs.out_dir }}" 'test_input.exe') --live-text
@@ -156,7 +158,7 @@ jobs:
           $result >> $env:GITHUB_STEP_SUMMARY
 
       - name: Trace native Windows and Edge swipes on the hosted desktop
-        if: github.event_name == 'workflow_dispatch' || github.head_ref == 'fix/218-h264-touch' || github.head_ref == 'feature/keyboard-219'
+        if: github.event_name == 'workflow_dispatch' || env.INPUT_ACCEPTANCE == 'true'
         shell: powershell
         run: |
           ./windows/tests/swipe.ps1 -TestInput (Join-Path "${{ steps.build.outputs.out_dir }}" 'test_input.exe')
@@ -165,7 +167,7 @@ jobs:
         shell: pwsh
         env:
           # Keep the size warning for acceptance packages. Published releases retain the hard limit.
-          TAILREMOTE_ALLOW_OVER_500KB: ${{ (github.head_ref == 'release/combined-2.1.8' || github.head_ref == 'fix/218-h264-touch' || github.head_ref == 'feature/keyboard-219') && '1' || '0' }}
+          TAILREMOTE_ALLOW_OVER_500KB: ${{ (github.head_ref == 'release/combined-2.1.8' || env.INPUT_ACCEPTANCE == 'true') && '1' || '0' }}
         run: |
           ./windows/release.ps1 -Architecture x64 -Version "${{ steps.meta.outputs.version }}" -Cache "${{ steps.meta.outputs.cache }}" -SkipBuild
 
@@ -208,6 +210,14 @@ jobs:
         with:
           name: windows-x64-unsigned-packages
           path: candidate
+      - name: Retrieve the published keyboard installer from PR 9
+        if: github.head_ref == 'feature/keyboard-220'
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50275865546
+          name: windows-x64-unsigned-packages
+          path: previous
       - name: Retrieve the published H.264 installer from PR 8
         if: github.head_ref == 'feature/keyboard-219'
         uses: actions/download-artifact@v4
@@ -245,7 +255,7 @@ jobs:
           if ((Get-Item $candidate).VersionInfo.FileVersion -notmatch ('^' + [regex]::Escape($version) + '(\.|$)')) {
             throw 'Setup resource version and filename disagree'
           }
-          if ($env:GITHUB_HEAD_REF -eq 'feature/keyboard-219') {
+          if ($env:GITHUB_HEAD_REF -in 'feature/keyboard-219','feature/keyboard-220') {
             $previous = "previous/TailRemote-$base-windows-x64-setup.exe"
             if (!(Test-Path $previous)) { throw "Missing $previous" }
             ./tests/windows/test_upgrade.ps1 -N $previous -N1 $candidate -SkipConnection -Uninstall

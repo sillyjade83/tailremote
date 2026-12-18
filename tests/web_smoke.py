@@ -637,6 +637,10 @@ def main() -> int:
                 const dc = create.call(this, label, options);
                 if (label !== 'input') return dc;
                 Object.defineProperty(dc, 'readyState', {value: 'open'});
+                window.dropInput = () => {
+                  dc.dispatchEvent(new Event('close'));
+                  return this.signalingState === 'closed';
+                };
                 window.reply = msg => dc.onmessage({ data: JSON.stringify({v: 2, ...msg}) });
                 dc.send = data => {
                   if (typeof data !== 'string') {
@@ -764,32 +768,48 @@ def main() -> int:
                 raise RuntimeError("Opening keyboard did not cancel active touch")
             before_chord = mobile("framesSent.filter(m => m.type === 'TouchInput').length")
             ctrl = '#physicalKeys [data-code="ControlLeft"]'
+            mod = '[data-code="ShiftLeft"]'
+            shift = center(mod)
+            letter = center('[data-code="KeyA"]')
+            count = mobile("framesSent.length")
+            touch("Start", shift)
+            touch("Move", letter)
+            touch("End")
+            touch("Start", shift)
+            touch("Cancel")
+            if mobile("framesSent.length") != count or mobile("physicalKeys.querySelector('.pressed, [aria-pressed=true]') !== null"):
+                raise RuntimeError("Cancelled or off-key modifier activated")
+            tap(ctrl)
+            tap('#physicalKeys [data-code="KeyV"]')
+            if not mobile("""JSON.stringify(framesSent.slice(-4).map(m => [m.op,m.code]))
+                  === JSON.stringify([[5,"ControlLeft"],[5,"KeyV"],[6,"KeyV"],[6,"ControlLeft"]])"""):
+                raise RuntimeError("Unexpected one-shot chord order")
             tap(ctrl)
             tap(ctrl)
             tap('#physicalKeys [data-code="KeyC"]')
-            if not mobile("physicalKeys.querySelector('[data-code=ControlLeft]').classList.contains('latched')"):
+            if not mobile("physicalKeys.querySelector('[data-code=ControlLeft]').dataset.modifier === 'latched'"):
                 raise RuntimeError("Double-tap latch did not survive chord")
             tap(ctrl)
-            if not mobile("""JSON.stringify(framesSent.filter(m => [5,6].includes(m.op)).map(m => [m.op,m.code]))
-                  === JSON.stringify([[5,"ControlLeft"],[6,"ControlLeft"],[5,"ControlLeft"],
-                                      [5,"KeyC"],[6,"KeyC"],[6,"ControlLeft"]])"""):
+            if not mobile("""JSON.stringify(framesSent.slice(-4).map(m => [m.op,m.code]))
+                  === JSON.stringify([[5,"ControlLeft"],[5,"KeyC"],[6,"KeyC"],[6,"ControlLeft"]])"""):
                 raise RuntimeError("Unexpected latch or chord order")
             if before_chord != mobile("framesSent.filter(m => m.type === 'TouchInput').length"):
                 raise RuntimeError("Keyboard touches leaked to desktop")
-            shift = center('[data-code="ShiftLeft"]')
-            letter = center('[data-code="KeyA"]')
             touch("Start", shift)
+            if not mobile("physicalKeys.querySelector('[data-code=KeyA]').textContent === 'a'"):
+                raise RuntimeError("Modifier activated before lift")
+            touch("End")
             if not mobile("""physicalKeys.querySelector('[data-code=KeyA]').textContent === 'A' &&
                 physicalKeys.querySelector('[data-code=Digit1]').textContent === '!' &&
                 physicalKeys.querySelector('[data-code=IntlBackslash]').hidden &&
-                physicalKeys.querySelector('[data-code=ShiftLeft]').matches('.pressed[aria-pressed=true]:not(.latched)')"""):
-                raise RuntimeError("Held layout or state incorrect")
-            touch("Start", shift, letter)
-            touch("Cancel")
-            if mobile("physicalKeys.querySelector('.pressed, [aria-pressed=true]') !== null"):
-                raise RuntimeError("Cancelled keys stayed active")
-            if not mobile("['KeyA','ShiftLeft'].every(c => framesSent.some(m => m.op === 6 && m.code === c))"):
-                raise RuntimeError("Cancellation did not release every finger")
+                physicalKeys.querySelector('[data-code=ShiftLeft]').matches('[data-modifier=one-shot][aria-pressed=true]')"""):
+                raise RuntimeError("One-shot layout or state incorrect")
+            once = mobile("physicalKeys.querySelector('[data-code=ShiftLeft]').getAttribute('aria-label')")
+            tap('[data-code="KeyA"]')
+            if not mobile("""physicalKeys.querySelector('[data-code=KeyA]').textContent === 'a' &&
+                !physicalKeys.querySelector('[data-code=IntlBackslash]').hidden &&
+                physicalKeys.querySelector('[data-code=ShiftLeft]').matches('[data-modifier=off][aria-pressed=false]')"""):
+                raise RuntimeError("Main layout did not revert after release")
 
             # Switching layers during a press must release before discarding the DOM.
             touch("Start", letter)
@@ -798,29 +818,40 @@ def main() -> int:
             if not mobile("framesSent.at(-1).op === 6 && framesSent.at(-1).code === 'KeyA'"):
                 raise RuntimeError("Layer switch left a key held")
             wait_until(lambda: mobile("!!physicalKeys.querySelector('[data-code=NumpadEnter]')"), "Missing Fn")
-            # Change the effective code while the underlying keypad button has capture.
+            # Relabel while a physical keypad key has capture. The new
+            # one-shot must remain armed for a key that starts afterwards.
             number = center('[data-code="Numpad7"]')
             touch("Start", number)
-            touch("Start", number, center('[data-code="ShiftRight"]'))
+            mobile("physicalKeys.querySelector('[data-code=ShiftRight]').click()")
             if not mobile("physicalKeys.querySelectorAll('[data-code=Home]').length === 2"):
                 raise RuntimeError("Right modifier did not activate navigation")
             touch("End")
-            if not mobile("""framesSent.slice(-2).some(m => m.op === 6 && m.code === 'Numpad7') &&
-                !framesSent.some(m => m.op === 6 && m.code === 'Home')"""):
+            if not mobile("""framesSent.at(-1).op === 6 && framesSent.at(-1).code === 'Numpad7' &&
+                physicalKeys.querySelector('[data-code=ShiftRight]').dataset.modifier === 'one-shot'"""):
                 raise RuntimeError("Relabeling changed the release code")
-            mod = '[data-code="ShiftLeft"]'
+            tap('[data-action="fn"]')
+            if not mobile("physicalKeys.querySelector('[data-code=KeyA]').textContent === 'A'"):
+                raise RuntimeError("Fn lost armed layout")
+            tap('[data-action="fn"]')
+            tap('[data-code="Home"]')
+            if not mobile("""physicalKeys.querySelector('[data-code=Numpad7]') &&
+                framesSent.at(-2).op === 6 && framesSent.at(-2).code === 'Home' &&
+                framesSent.at(-1).op === 6 && framesSent.at(-1).code === 'ShiftRight'"""):
+                raise RuntimeError("Keypad did not revert after navigation")
             tap(mod)
             tap(mod)
             tap('[data-action="fn"]')
-            if not mobile("""physicalKeys.querySelector('[data-code=ShiftLeft]').matches('.latched[aria-pressed=true]') &&
+            if not mobile("""physicalKeys.querySelector('[data-code=ShiftLeft]').matches('[data-modifier=latched][aria-pressed=true]') &&
                 physicalKeys.querySelector('[data-code=KeyA]').textContent === 'A'"""):
                 raise RuntimeError("Latch lost when returning to main")
+            if mobile("physicalKeys.querySelector('[data-code=ShiftLeft]').getAttribute('aria-label')") == once:
+                raise RuntimeError("Modifier states have identical accessible names")
             # Either side keeps the shifted legends visible until both are off.
             right = '[data-code="ShiftRight"]'
             tap(right)
             tap(right)
             tap(mod)
-            if not mobile("""physicalKeys.querySelector('[data-code=ShiftRight]').classList.contains('latched') &&
+            if not mobile("""physicalKeys.querySelector('[data-code=ShiftRight]').dataset.modifier === 'latched' &&
                 physicalKeys.querySelector('[data-code=KeyA]').textContent === 'A'"""):
                 raise RuntimeError("Releasing one side reset the other")
             tap('[data-action="fn"]')
@@ -943,7 +974,7 @@ def main() -> int:
             touch("Start", center('[data-code="ArrowUp"]'))
             mobile("keyboardSwitch.click()")
             touch("End")
-            if not mobile("keyboardDeck.hidden && framesSent.slice(-2).every(m => m.op === 6) && !physicalKeys.querySelector('.latched')"):
+            if not mobile("keyboardDeck.hidden && framesSent.slice(-2).every(m => m.op === 6) && !physicalKeys.querySelector('[data-modifier][aria-pressed=true]')"):
                 raise RuntimeError("Keyboard dismissal left a key held")
 
             wait_until(lambda: center("#keyboardSwitch")[1] > 600, "Floating switch did not return")
@@ -964,7 +995,19 @@ def main() -> int:
             if not mobile("""!keyboardStatus.hidden && physicalKeys.querySelector('[data-action=compose]').disabled &&
                 !physicalKeys.querySelector('[data-code=KeyA]').disabled"""):
                 raise RuntimeError("Key-only host controls incorrectly enabled")
-            mobile("reply({type:'InputCapabilities',keys:false,text:true,maxBytes:768})")
+            # A dead channel cannot send UP. Check that the old peer is retired
+            # between the next key's DOWN and UP, and reconnect starts clean.
+            tap(ctrl)
+            touch("Start", center('[data-code="KeyV"]'))
+            if not mobile("physicalKeys.querySelector('[data-modifier=one-shot]') !== null"):
+                raise RuntimeError("One-shot ended before the key release")
+            if not mobile("framesSent.length = 0; dropInput()"):
+                raise RuntimeError("Reliable input loss left a live session")
+            touch("End")
+            wait_until(lambda: mobile("framesSent.some(m => m.type === 'InputHello')"), "No new session after input loss")
+            if mobile("physicalKeys.querySelector('[data-modifier][aria-pressed=true]') !== null"):
+                raise RuntimeError("Modifier survived input channel loss")
+            mobile("connection.style.display='none'; reply({type:'InputCapabilities',keys:false,text:true,maxBytes:768})")
             if not mobile("""!keyboardStatus.hidden && !physicalKeys.querySelector('[data-action=compose]').disabled &&
                 physicalKeys.querySelector('[data-code=KeyA]').disabled"""):
                 raise RuntimeError("Text-only host controls incorrectly enabled")

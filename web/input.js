@@ -13,6 +13,7 @@ const modifierBits = {
   MetaLeft: 8,
   MetaRight: 8,
 };
+export const isTapModifier = code => /^(Control|Alt|Shift)(Left|Right)$/.test(code);
 const buttonBits = [1, 4, 2, 8, 16];
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
@@ -147,7 +148,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
   let lastClick = { button: -1, count: 0 };
   const held = new Set();
   const wireHeld = new Set();
-  const activeModifiers = new Set(); // Includes both held and latched on-screen keys.
+  const activeModifiers = new Map();
   let onModifiersChange, onKeysReleased;
   function wireModMask() {
     let mask = 0;
@@ -185,7 +186,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
       (event?.altKey ? 4 : 0) |
       (event?.metaKey ? 8 : 0) |
       (event?.getModifierState?.('CapsLock') ? 16 : 0);
-    for (const code of activeModifiers) flags |= modifierBits[code];
+    for (const code of activeModifiers.keys()) flags |= modifierBits[code];
     return flags;
   }
   function eventModifiers(event) {
@@ -202,29 +203,41 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
     enqueue(() => emitKey(action, code, flags, repeat));
   }
   const presses = new Map();
-  // One candidate, measured from pointer release to the next pointer down.
-  // Expiry needs no timer and cannot emit a key after teardown.
-  let lastTap;
-  const latchable = code => /^(Control|Alt|Shift)(Left|Right)$/.test(code);
-  function interruptTaps(code) {
-    lastTap = null;
-    for (const [other, press] of presses) {
-      if (latchable(other) || (!modifierBits[code] && modifierBits[other])) press.used = true;
-    }
-  }
-  function toggleModifier(code) {
-    if (!modifierBits[code]) return;
-    if (activeModifiers.delete(code)) {
-      if (!held.has(code)) key('up', code);
-    } else {
-      activeModifiers.add(code);
-      if (!held.has(code)) key('down', code);
-    }
+  function setModifier(code, state) {
+    const active = activeModifiers.has(code);
+    if (state) activeModifiers.set(code, state);
+    else activeModifiers.delete(code);
+    if (active !== Boolean(state) && !held.has(code)) key(state ? 'down' : 'up', code);
     onModifiersChange?.();
   }
-  function clearOneShot() {
-    // Win retains its one-shot behavior.
-    for (const code of activeModifiers) if (!latchable(code) && !presses.has(code)) toggleModifier(code);
+  function tapModifier(code, time) {
+    const state = activeModifiers.get(code);
+    if (!state) setModifier(code, { mode: 'one-shot', time });
+    else if (state.mode === 'one-shot' && time >= state.time && time - state.time <= 300)
+      setModifier(code, { mode: 'latched' });
+    else setModifier(code, null);
+  }
+  // Match a one-shot to the first action that starts after it arms. Overlapping
+  // keys, repeats and a later modifier tap must not consume the wrong chord.
+  function beginChord(target) {
+    for (const state of activeModifiers.values()) {
+      if (state.mode === 'one-shot') state.target ??= target;
+    }
+  }
+  function endChord(target, consume = true) {
+    for (const [code, state] of activeModifiers) {
+      if (state.target !== target) continue;
+      if (consume) setModifier(code, null);
+      else delete state.target;
+    }
+  }
+  // Win keeps its existing momentary and one-key behavior.
+  function useWin() {
+    for (const [code, press] of presses) if (modifierBits[code] === 8) press.used = true;
+  }
+  function clearWin() {
+    for (const code of activeModifiers.keys())
+      if (modifierBits[code] === 8 && !presses.has(code)) setModifier(code, null);
   }
   function pressKey(code, time = performance.now()) {
     if (presses.has(code) || features?.keys === false) return;
@@ -232,14 +245,17 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
       sendSas();
       return;
     }
-    const second = lastTap?.code === code && time >= lastTap.time && time - lastTap.time <= 300;
-    interruptTaps(code);
-    const press = { start: time, second, used: false, wasActive: activeModifiers.has(code) };
+    const press = {};
     presses.set(code, press);
-    if (modifierBits[code]) {
-      if (!activeModifiers.has(code)) toggleModifier(code);
+    if (isTapModifier(code)) return;
+    if (modifierBits[code] === 8) {
+      press.start = time;
+      press.used = activeModifiers.has(code);
+      if (!press.used) setModifier(code, { mode: 'win' });
       return;
     }
+    useWin();
+    beginChord(code);
     key('down', code);
     if (/^(Backspace|Arrow.+|Key[A-Z]|Digit\d|Numpad(?:\d|Add|Subtract|Multiply|Divide|Decimal)|IntlBackslash|Space|Comma|Period|Slash|Backslash|Semicolon|Quote|Minus|Equal|BracketLeft|BracketRight|Backquote)$/.test(code)) {
       const repeat = () => {
@@ -255,35 +271,25 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
     if (!press) return;
     presses.delete(code);
     clearTimeout(press.timer);
-    if (latchable(code)) {
-      const tap = !cancelled && !press.used && time >= press.start && time - press.start <= 250;
-      if (press.wasActive) {
-        if (tap) toggleModifier(code);
-        else onModifiersChange?.();
-      } else if (press.second && tap) {
-        // Keep the second DOWN on the wire until this key is tapped again.
-        onModifiersChange?.();
-      } else {
-        toggleModifier(code);
-        if (tap) lastTap = { code, time };
-      }
-    } else if (modifierBits[code]) {
-      if (activeModifiers.has(code) && (cancelled || press.wasActive || press.used || time - press.start >= 350))
-        toggleModifier(code);
+    if (isTapModifier(code)) {
+      if (!cancelled) tapModifier(code, time);
+    } else if (modifierBits[code] === 8) {
+      if (cancelled || press.used || time - press.start >= 350) setModifier(code, null);
     } else {
-      if (!held.has(code)) key('up', code);
-      clearOneShot();
+      if (!held.has(code)) {
+        key('up', code);
+        endChord(code);
+      }
+      clearWin();
     }
   }
   function releaseLayerKeys() {
-    // The old DOM loses pointer capture on a layer change. Keep only latches.
+    // Discard unfinished taps before replacing the DOM. Armed keys survive Fn.
     for (const code of presses.keys()) releaseKey(code, true);
-    clearOneShot();
-    lastTap = null;
+    clearWin();
     onKeysReleased?.();
   }
   function cancelKeys() {
-    lastTap = null;
     for (const press of presses.values()) clearTimeout(press.timer);
     presses.clear();
     onKeysReleased?.();
@@ -301,6 +307,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
   }
   function pointer(action, button, flags = 0, detail = 0) {
     if (action === 'down') {
+      beginChord(button);
       const now = performance.now();
       const frame = zoom.frame;
       const adjacent =
@@ -327,6 +334,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
       modifiers: flags,
     };
     send(event);
+    if (action === 'up') endChord(button);
     renderCursor();
   }
 
@@ -430,7 +438,10 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
   function hardwareKey(event) {
     if (!event.code || event.code === 'Unidentified') return;
     const down = event.type === 'keydown';
-    if (down) interruptTaps(event.code);
+    if (down && !event.repeat && !modifierBits[event.code]) {
+      useWin();
+      beginChord(event.code);
+    }
     if (down && getHost?.()?.platform === 'windows' &&
         event.ctrlKey && event.altKey && !event.metaKey &&
         (event.code === 'End' || event.code === 'Delete')) {
@@ -472,11 +483,14 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
     } else {
       held.delete(event.code);
       if (presses.has(event.code)) return;
-      if (latchable(event.code) && activeModifiers.has(event.code)) return;
+      if (isTapModifier(event.code) && activeModifiers.has(event.code)) return;
       if (activeModifiers.delete(event.code)) onModifiersChange?.();
     }
     key(down ? 'down' : 'up', event.code, eventModifiers(event), event.repeat);
-    if (!down && !modifierBits[event.code]) clearOneShot();
+    if (!down && !modifierBits[event.code]) {
+      endChord(event.code);
+      clearWin();
+    }
   }
   stage.addEventListener('keydown', hardwareKey);
   stage.addEventListener('keyup', hardwareKey);
@@ -506,7 +520,12 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
     pointAt,
     pointer,
     send,
-    contact: event => getProtocol?.()?.contact(event),
+    contact(event, tap) {
+      const sent = getProtocol?.()?.contact(event);
+      if (event.action === 'down' && sent) beginChord('touch');
+      if (event.action === 'up' || event.action === 'cancel') endChord('touch', Boolean(sent && tap));
+      return sent;
+    },
   });
 
   function releaseAll() {
@@ -519,7 +538,8 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
     queuedMove = null;
     endPinch();
     const hadModifiers = activeModifiers.size > 0;
-    for (const code of [...wireHeld]) emitKey('up', code, 0);
+    for (const code of wireHeld) if (!modifierBits[code]) emitKey('up', code);
+    for (const code of wireHeld) emitKey('up', code);
     held.clear();
     wireHeld.clear();
     activeModifiers.clear();
@@ -580,9 +600,8 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
     isEditingText: () => document.activeElement?.tagName === 'TEXTAREA',
     pressKey,
     releaseKey,
-    toggleModifier,
     releaseLayerKeys,
-    isLatched: code => latchable(code) && activeModifiers.has(code) && !presses.has(code),
+    modifierState: code => activeModifiers.get(code)?.mode ?? 'off',
     hasModifier: (code) => activeModifiers.has(code),
     set onKeysReleased(fn) { onKeysReleased = fn; },
     set onModifiersChange(fn) {

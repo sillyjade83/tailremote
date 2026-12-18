@@ -11,8 +11,9 @@ The [design reference](design/keyboard%20design.pdf) has two physical layouts an
 - The bottom row uses Ctrl and Alt text for the ambiguous modifier icons. The window symbol sends the corresponding Meta key (Win on Windows, Command on macOS, Super on Linux). Main's list icon sends Context Menu. Fn has a short Space and no Menu. The Stream panel retains the Windows secure attention control.
 - The pencil opens Send Text. Use the keyboard icon to return to the previous physical layer. With an empty draft, the return arrow presses and releases Enter on the host. With any text, including spaces, the same control changes to a highlighted paper plane. Tap it to submit just the draft. Finish IME composition first. Tapping during composition shows a reminder and sends nothing.
 - Native Return inserts a local newline. When submitted, newlines and tabs become remote Enter and Tab events. The separate Backspace control acts on the host immediately. The draft clears after successful acknowledgment unless you edited it meanwhile. On error, check what arrived before retrying.
-- Hold Ctrl, Alt or Shift for a chord or a remote click. The key turns gray. To keep it down, double-tap that same side. A blue key stays down across other keystrokes and Fn switches. Tap it once to release it. You can latch several keys independently. Win keeps its previous one-shot behavior.
-- Cancelling a pointer releases its held key. Switching layers releases momentary presses. Closing the keyboard, switching to Send Text, losing focus, hiding the page and disconnecting release all keys. A closed channel cannot carry key-up events. The viewer clears local state and stops repeats, and the host releases injected keys on session teardown.
+- Tap left or right Ctrl, Alt or Shift to arm it for one action. A blue outline means the next key, remote click or native tap will use it. The modifier goes down when you lift your finger and releases after the action's UP. Keeping a finger on the key does nothing until lift. Sliding off or cancelling the touch does nothing.
+- Double-tap the same side within 300 ms between lifts to latch it solid blue. Tap a latched key to release it. A slower second tap cancels a one-shot. Several modifiers can be armed or latched independently. Both states survive Fn switches. For Ctrl+click multi-select, double-tap Ctrl, click the items, then tap Ctrl once. Win and Menu keep their existing behavior.
+- Either armed or latched Shift changes Main and Fn. A one-shot returns to normal after one key unless the other Shift is still active. Closing the keyboard, switching to Send Text, losing focus, hiding the page and disconnecting release all keys. If the input channel closes mid-chord, the client clears keys and stops repeats, then retires the session so Windows releases the keys even if the channel cannot carry UP.
 
 ## Modes and compatibility
 
@@ -111,11 +112,11 @@ The wire code is DOM KeyboardEvent.code. Windows uses Set 1 hexadecimal scan cod
 | Pause | VK_PAUSE special case for the E1 sequence |
 | Clear | VK_CLEAR, separate from physical Numpad5 |
 
-Each tap must finish within 250 ms. Start the second press within 300 ms of the first release, without another key in between. A lone Alt tap can highlight the Windows menu bar. Five rapid Shift taps may open the host Sticky Keys prompt.
+A lone Alt tap can highlight the Windows menu bar. Five rapid Shift taps may open the host Sticky Keys prompt.
 
 Character, arrow and Backspace repeats start after 450 ms at 55 ms intervals. The host injects one down per received down and has no repeat timer. Hardware keyboards use browser repeats. The OS or browser may reserve shortcuts. Dismissal, focus loss, backgrounding and mode changes release held keys. The host also releases keys on session loss.
 
-Unshifted Fn sends physical keypad codes, so the host's Num Lock state matters. With Shift held or latched, the keypad sends dedicated navigation keys regardless of Num Lock. The center key sends Clear. Shift+Home, End and arrows select text. Release Shift and use the right navigation block for plain movement. Ctrl+Alt+Del uses the existing Windows Remote Unlock service and SAS policy.
+Unshifted Fn sends physical keypad codes, so the host's Num Lock state matters. With Shift armed or latched, the keypad sends dedicated navigation keys regardless of Num Lock. The center key sends Clear. Shift+Home, End and arrows select text. Release Shift and use the right navigation block for plain movement. Ctrl+Alt+Del uses the existing Windows Remote Unlock service and SAS policy.
 
 ## Text delivery and verification
 
@@ -134,9 +135,9 @@ The text path tries to synchronize the input desktop and retries a short SendInp
 Repeat on iOS Safari and Android Chrome, in portrait and landscape, on both LAN Direct and Tailscale. Check the Stream build against the host's `/version.json` before each run.
 
 - [ ] Move the switch, open the keyboard, rotate and reload. Confirm visibility and position. Close and reload again. Check both system themes and screen edges.
-- [ ] In Windows Notepad, type letters, digits and both backslash positions. Test held and latched modifiers with Ctrl+C, Ctrl+V and Alt+Tab. Check Win+R still clears Win. Latch Ctrl, Alt and Shift together. Release each separately and verify plain typing resumes.
+- [ ] In Windows Notepad, type letters, digits and both backslash positions. Test one-shot and latched modifiers with Ctrl+C, Ctrl+V and Alt+Tab. Check Win+R still clears Win. Latch Ctrl, Alt and Shift together. Release each separately and verify plain typing resumes.
 - [ ] Use Fn to test Esc, function keys, arrows, navigation, keypad Enter, and digits with host Num Lock on and off. Hold Backspace and confirm repeat stops immediately on release.
 - [ ] Focus a line near the bottom. Open both layers and the device keyboard. Check local two-finger pan in Touch or three-finger pan in Trackpad and check that the remote target stays visible.
 - [ ] Compose Cantonese, Pinyin, Japanese and emoji. Cancel candidates and verify nothing arrives during composition. Check remote Backspace preserves the draft. Submit tabs and multiple lines, check for one copy with no trailing Enter, then try an empty draft.
-- [ ] Change layers while Shift is latched. Test Shift+Home selection and the keypad with both Num Lock states. Hide the keyboard, background the browser, lock the phone and disconnect during held chords. Reopen or reconnect and type a plain letter. Check for stuck modifiers and delayed repeats.
+- [ ] Change layers while Shift is latched. Test Shift+Home selection and the keypad with both Num Lock states. Hide the keyboard, background the browser, lock the phone and disconnect during a chord. Reopen or reconnect and type a plain letter. Check for stuck modifiers and delayed repeats.
 - [ ] On a test machine compare Notepad with an app that ignores Unicode packets and a locked desktop. Record injection failure or acceptance separately from what appears in the field. Check no substitute paste or automatic replay occurs.
