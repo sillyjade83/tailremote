@@ -328,6 +328,7 @@ bool Session::answer(const std::string& offer, const std::string& ip, bool audio
         {
             std::lock_guard statsLock(stats->mutex);
             stats->backend.clear();
+            stats->width = stats->height = stats->encoderFps = 0;
             stats->error.clear();
             stats->videoLine.clear();
         }
@@ -345,13 +346,18 @@ bool Session::answer(const std::string& offer, const std::string& ip, bool audio
             ? resolveHevcLimits(st.negotiated_fmtp, hevcLevel)
             : encCodec == VideoCodec::H264 ? resolveH264Limits(st.negotiated_profile_level_id) : CaptureLimits{};
         fitPolicy_ = CaptureFitPolicy{limits, maxWidth, maxHeight};
+        {
+            std::lock_guard statsLock(stats->mutex);
+            stats->hevcLevel = limits.hevcLevel;
+        }
         const int nativeW = std::max(2, static_cast<int>(std::max<LONG>(0, display_.bounds.right - display_.bounds.left)));
         const int nativeH = std::max(2, static_cast<int>(std::max<LONG>(0, display_.bounds.bottom - display_.bounds.top)));
-        const PixelSize fitted = fittedPixelSize(nativeW, nativeH, fps_, fitPolicy_.limits,
+        const int encodeFps = fittedHevcFps(nativeW, nativeH, fps_, fitPolicy_, stats->quality.load() == VideoQuality::Smooth);
+        const PixelSize fitted = fittedPixelSize(nativeW, nativeH, encodeFps, fitPolicy_.limits,
                                                  fitPolicy_.maxWidth, fitPolicy_.maxHeight);
         // Sharp text normally halves capture FPS. Preserve the 60 Hz start
         // budget per second on direct links, without raising the WAN floor.
-        const int budgetFps = direct && stats->quality.load() == VideoQuality::Sharp ? std::max(60, fps_) : fps_;
+        const int budgetFps = direct && stats->quality.load() == VideoQuality::Sharp ? std::max(60, encodeFps) : encodeFps;
         startBitrate_ = std::clamp(int(double(fitted.width) * double(fitted.height) * budgetFps * 0.06), 1500000, 16000000);
         startVideoLocked(encCodec, h264Profile, fitPolicy_);
     }
@@ -420,9 +426,10 @@ bool Session::switchDisplay(Display display, std::optional<int> fps, std::option
     const int nextCap = cap.value_or(maxBitrate_);
     const int nativeW = std::max(2, static_cast<int>(std::max<LONG>(0, display.bounds.right - display.bounds.left)));
     const int nativeH = std::max(2, static_cast<int>(std::max<LONG>(0, display.bounds.bottom - display.bounds.top)));
-    const PixelSize fitted = fittedPixelSize(nativeW, nativeH, nextFps, fitPolicy_.limits,
+    const int encodeFps = fittedHevcFps(nativeW, nativeH, nextFps, fitPolicy_, stats->quality.load() == VideoQuality::Smooth);
+    const PixelSize fitted = fittedPixelSize(nativeW, nativeH, encodeFps, fitPolicy_.limits,
                                              fitPolicy_.maxWidth, fitPolicy_.maxHeight);
-    startBitrate_ = std::clamp(int(double(fitted.width) * double(fitted.height) * nextFps * 0.06), 1500000, 16000000);
+    startBitrate_ = std::clamp(int(double(fitted.width) * double(fitted.height) * encodeFps * 0.06), 1500000, 16000000);
     const bool rateChanged = (fps_ != nextFps || maxBitrate_ != nextCap || startBitrate_ != prevStartBitrate);
     if (showCursor) stats->showCursor.store(*showCursor, std::memory_order_relaxed);
     if (rateChanged) {

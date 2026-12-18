@@ -352,6 +352,8 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
                   .set("targetBitrate", s.targetBitrate)
                   .set("maxBitrate", s.maxBitrate.load())
                   .set("captureFps", s.captureFps.load())
+                  .set("encoderFps", s.encoderFps)
+                  .set("hevcLevel", s.hevcLevel)
                   .set("totalEncodeTime", s.seconds)
                   .set("error", s.error);
         if (s.videoDebug) doc.root().set("videoDebug", s.videoLine);

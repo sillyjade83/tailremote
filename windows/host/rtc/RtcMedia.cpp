@@ -47,8 +47,10 @@ VideoPipeline::VideoPipeline(Display display,
         auto sampleStart = std::chrono::steady_clock::now();
         uint64_t cpuStart = processTime();
         bool softwareBudget = false;
-        auto captureRate = [&] {
-            return std::clamp(stats->captureFps.load(), 1, softwareBudget ? 30 : 240);
+        auto captureRate = [&](const Display& d) {
+            const int requested = std::clamp(stats->captureFps.load(), 1, softwareBudget ? 30 : 240);
+            return fittedHevcFps(d.bounds.right - d.bounds.left, d.bounds.bottom - d.bounds.top,
+                                 requested, fitPolicy, stats->quality.load() == VideoQuality::Smooth);
         };
         uint64_t sampleBytes = 0;
         auto readPolicy = [&]() {
@@ -167,7 +169,7 @@ VideoPipeline::VideoPipeline(Display display,
                 bool encoderIsSoftware = false;
 
                 if (pendingSwitch) {
-                    const int initFps = captureRate();
+                    const int initFps = captureRate(*pendingSwitch);
                     const int initRate = std::clamp(targetBitrate_.load(), 300000, openedPolicy.ceiling);
                     const auto targetSize = targetSizeFor(*pendingSwitch, initFps);
                     std::string switchErr;
@@ -220,6 +222,7 @@ VideoPipeline::VideoPipeline(Display display,
                     {
                         std::lock_guard lock(stats->mutex);
                         stats->backend = implementation;
+                        stats->encoderFps = openedFps;
                         stats->width = desktop->width();
                         stats->height = desktop->height();
                         stats->targetBitrate = appliedBitrate;
@@ -228,7 +231,7 @@ VideoPipeline::VideoPipeline(Display display,
                     if (onBoundsChanged) onBoundsChanged(currentDisplay.bounds);
                     switchCv_.notify_all();
                 } else {
-                    const int initFps = captureRate();
+                    const int initFps = captureRate(currentDisplay);
                     const auto targetSize = targetSizeFor(currentDisplay, initFps);
                     desktop = Desktop::create(currentDisplay, &iterErr, targetSize.width, targetSize.height);
                     if (!desktop) {
@@ -268,7 +271,7 @@ VideoPipeline::VideoPipeline(Display display,
                             }
                         }
                         if (encoder && isSoftwareBackend(implementation)) softwareBudget = true;
-                        const int fps = captureRate();
+                        const int fps = captureRate(currentDisplay);
                         const auto desiredSize = targetSizeFor(currentDisplay, fps);
                         if (desiredSize.width != desktop->width() || desiredSize.height != desktop->height()) {
                             recreateRequested = true;
@@ -389,6 +392,7 @@ VideoPipeline::VideoPipeline(Display display,
                                     key = true;
                                     std::lock_guard lock(stats->mutex);
                                     stats->backend = implementation;
+                                    stats->encoderFps = openedFps;
                                     stats->width = desktop->width();
                                     stats->height = desktop->height();
                                     stats->targetBitrate = rate;

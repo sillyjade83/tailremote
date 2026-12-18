@@ -14,6 +14,7 @@ struct CaptureLimits {
     int64_t maxBlocksPerFrame = 22080;
     int64_t maxBlocksPerSecond = 589824;
     int maxDimension = 4096;
+    int hevcLevel = 0;
 };
 
 struct PixelSize {
@@ -109,7 +110,7 @@ inline CaptureLimits resolveHevcLimits(std::string_view fmtp, int verifiedClient
         {183, {1, 35651584, 2139095040, 8192}},
         {186, {1, 35651584, 4278190080LL, 8192}},
     };
-    constexpr CaptureLimits kDefaultLevel51{1, 8912896, 534773760, 8192};
+    constexpr CaptureLimits kDefaultLevel51{1, 8912896, 534773760, 8192, 153};
 
     auto trim = [](std::string_view sv) -> std::string_view {
         while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front()))) sv.remove_prefix(1);
@@ -165,13 +166,13 @@ inline CaptureLimits resolveHevcLimits(std::string_view fmtp, int verifiedClient
         return kDefaultLevel51;
     }
 
-    const CaptureLimits* matched = nullptr;
+    const Entry* matched = &kHevcLevels[0];
     for (const auto& entry : kHevcLevels) {
-        if (entry.levelId <= effective) {
-            matched = &entry.limits;
-        }
+        if (entry.levelId <= effective) matched = &entry;
     }
-    return matched ? *matched : kHevcLevels[0].limits;
+    auto limits = matched->limits;
+    limits.hevcLevel = matched->levelId;
+    return limits;
 }
 
 inline PixelSize fittedPixelSize(int width, int height, int fps, const CaptureLimits& limits,
@@ -225,6 +226,17 @@ inline PixelSize fittedPixelSize(int width, int height, int fps, const CaptureLi
         return {unitW * units, unitH * units};
     }
     return {w, h};
+}
+
+// Auto preserves the largest picture permitted at 30 Hz, then chooses the
+// fastest supported cadence for that size. Smooth keeps the requested rate.
+inline int fittedHevcFps(int width, int height, int requested, const CaptureFitPolicy& fit, bool smooth) {
+    if (smooth || requested <= 30 || !fit.limits.hevcLevel) return requested;
+    const auto size = fittedPixelSize(width, height, 30, fit.limits, fit.maxWidth, fit.maxHeight);
+    const int64_t samples = int64_t{size.width} * size.height;
+    int fps = requested;
+    while (fps > 30 && samples * fps > fit.limits.maxBlocksPerSecond) fps -= 30;
+    return (std::max)(30, fps);
 }
 
 } // namespace tv

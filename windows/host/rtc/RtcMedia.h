@@ -28,7 +28,7 @@ struct StreamStats {
     std::atomic<VideoQuality> quality{VideoQuality::Auto};
     bool videoDebug = false; // Set before the capture worker starts.
     std::string videoLine;
-    int width = 0, height = 0;
+    int width = 0, height = 0, encoderFps = 0, hevcLevel = 0;
     double seconds = 0;
 };
 
