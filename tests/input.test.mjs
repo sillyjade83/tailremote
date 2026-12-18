@@ -620,3 +620,49 @@ test('disconnect and display changes terminate native contact and discard late u
     assert.deepEqual(contacts.map(c => c.action), ['down', 'cancel']);
   }
 });
+
+for (const reason of ['disconnect', 'visibilitychange', 'pagehide', 'blur', 'stage blur',
+  'mode switch', 'keyboard toggle', 'pointercancel', 'touchcancel', 'channel close']) {
+  test('Trackpad releases once and cancels pending timers on ' + reason, t => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    for (const held of [false, true]) {
+      const frames = [];
+      const channel = new EventTarget();
+      channel.readyState = 'open';
+      channel.send = frame => frames.push(typeof frame === 'string' ? JSON.parse(frame).type : new Uint8Array(frame)[0]);
+      let mode = 'trackpad';
+      const h = createStageHarness({ touchViewer: true, mode: () => mode, send: inputSender(channel) });
+      const touch = { targetTouches: [{ clientX: 320, clientY: 310 }] };
+      h.dispatchStage('touchstart', touch);
+      t.mock.timers.tick(held ? 350 : 349);
+      assert.deepEqual(frames, held ? [2] : []);
+      if (held) {
+        t.mock.timers.tick(1000);
+        assert.deepEqual(frames, [2, 'PointerHold']);
+      }
+      switch (reason) {
+        case 'disconnect': h.input.setCapabilities(null); break;
+        case 'visibilitychange':
+          document.hidden = true;
+          h.dispatchDocument(reason);
+          break;
+        case 'mode switch': h.input.releaseAll(); mode = 'direct'; break;
+        case 'keyboard toggle': h.input.releaseAll(); break;
+        case 'stage blur': h.dispatchStage('blur'); break;
+        case 'touchcancel':
+        case 'pointercancel': h.dispatchStage(reason, { pointerType: 'touch' }); break;
+        case 'channel close':
+          channel.readyState = 'closed';
+          channel.dispatchEvent(new Event('close'));
+          channel.readyState = 'open';
+          break;
+        default: h.dispatchWindow(reason);
+      }
+      t.mock.timers.tick(7000);
+      h.dispatchStage('touchend', { targetTouches: [] });
+      h.input.releaseAll();
+      // An already closed channel cannot deliver UP. The host releases that session.
+      assert.deepEqual(frames, !held ? [] : reason === 'channel close' ? [2, 'PointerHold'] : [2, 'PointerHold', 3]);
+    }
+  });
+}

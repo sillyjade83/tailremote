@@ -409,6 +409,7 @@ export function installPanels({
     if (current?.id) {
       try {
         await api('/api/sessions/' + encodeURIComponent(current.id) + '/stream', 'POST', payload);
+        if (current === getCurrent() && payload.videoQuality) current.sendRaw?.('request-keyframe');
         return;
       } catch {
       }
@@ -428,6 +429,7 @@ export function installPanels({
     syncDataSaverUi?.(currentPrefs.dataSaver);
     updateLiveStream({
       fps: mode.fps,
+      ...(getHost()?.platform === 'windows' && { videoQuality: mode.videoQuality }),
       updateBitrate: true,
       maxBitrateMbps: mode.maxBitrateMbps,
     });
@@ -452,6 +454,24 @@ export function installPanels({
       if (modeButtons[1]) modeButtons[1].setAttribute('aria-pressed', String(Boolean(isSaver)));
     };
     content.append(el('p', t('panel.streamModeDesc'), 'sub'));
+    if (getHost()?.platform === 'windows') {
+      selectField(content, t('panel.videoQuality'), [
+        ['auto', t('panel.auto')], ['sharp', t('panel.sharp')], ['smooth', t('panel.smooth')],
+      ], prefs.videoQuality, value => {
+        prefs.videoQuality = value;
+        // Selecting a quality target explicitly leaves the 3 Mbps saver cap.
+        setDataSaver(false);
+      });
+    }
+    if (touchViewer) {
+      const pixels = el('button', zoom.pixelPerfect ? t('panel.fit') : t('panel.pixel'), 'panelActionBtn');
+      pixels.type = 'button';
+      pixels.onclick = () => {
+        zoom.setPixelPerfect(!zoom.pixelPerfect);
+        closePanel();
+      };
+      content.append(pixels);
+    }
     segmentedField(
       content,
       t('panel.statsHud'),
@@ -468,6 +488,31 @@ export function installPanels({
         refreshHud();
       },
     );
+    if (touchViewer) {
+      content.append(el('h3', t('toolbar.trackpad')));
+      const row = el('label', null, 'field');
+      const delay = el('input');
+      delay.type = 'range';
+      delay.min = '200';
+      delay.max = '600';
+      delay.step = '10';
+      delay.value = prefs.dragHoldMs;
+      const value = el('span');
+      const showDelay = () => { value.textContent = delay.value + ' ms'; };
+      showDelay();
+      delay.oninput = showDelay;
+      delay.onchange = () => {
+        prefs.dragHoldMs = delay.valueAsNumber;
+        save();
+      };
+      row.append(el('span', t('panel.dragHold')), delay, value);
+      content.append(row);
+      segmentedField(content, t('panel.tapDrag'), [['off', t('panel.off')], ['on', t('panel.on')]],
+        prefs.tapDrag ? 'on' : 'off', v => {
+          prefs.tapDrag = v === 'on';
+          save();
+        });
+    }
     if (getHost()?.platform === 'windows') {
       const cadBtn = el('button', t('panel.sendCad'), 'panelActionBtn');
       cadBtn.type = 'button';

@@ -1,7 +1,14 @@
 #include "InstallerInternal.h"
 #include "Firewall.h"
 #include "I18n.h"
+#include "Json.h"
 #include "SmallContainers.h"
+#include "Service.h"
+#include "updater/Updater.h"
+#include <shellapi.h>
+#include <winver.h>
+#include <restartmanager.h>
+#include <utility>
 #include "WinFs.h"
 #include <windows.h>
 #include <aclapi.h>
@@ -16,7 +23,7 @@
 
 namespace installer {
 using Microsoft::WRL::ComPtr;
-std::wstring gVersion = L"1.0.0";
+std::wstring gVersion;
 std::wstring gSetupExe;
 std::wstring gPayloadDir;
 DWORD gSetupUiPid = 0;
@@ -49,17 +56,26 @@ std::wstring selfPath() {
     return n ? std::wstring(buf, buf + n) : std::wstring();
 }
 
+static constexpr wchar_t kAppKey[] = L"Software\\TailRemote";
+static constexpr wchar_t kUninstKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\TailRemote";
+static constexpr wchar_t kManifest[] = L"install-manifest.txt";
+
+static std::wstring machineValue(const wchar_t* key, const wchar_t* name) {
+    wchar_t value[1024]{};
+    DWORD size = sizeof(value);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, key, name, RRF_RT_REG_SZ, nullptr, value, &size) != ERROR_SUCCESS)
+        return {};
+    return value;
+}
+
+// Only machine-owned keys may authorize replacing files as administrator.
+std::wstring registeredInstallDir() {
+    auto dir = machineValue(kAppKey, L"InstallLocation");
+    return dir.empty() ? machineValue(kUninstKey, L"InstallLocation") : dir;
+}
+
 std::wstring defaultInstallDir() {
-    // Reuse existing install location if already installed
-    for (HKEY root : {HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER}) {
-        wchar_t buf[MAX_PATH]{};
-        DWORD sz = sizeof(buf);
-        if (RegGetValueW(root, L"Software\\TailRemote", L"InstallLocation", RRF_RT_REG_SZ, nullptr, buf, &sz) ==
-                ERROR_SUCCESS &&
-            wcslen(buf) > 0) {
-            return buf;
-        }
-    }
+    if (auto dir = registeredInstallDir(); !dir.empty()) return dir;
     PWSTR pf = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_ProgramFiles, 0, nullptr, &pf)) && pf) {
         auto p = fs::join(pf, L"TailRemote");
@@ -75,30 +91,34 @@ static std::wstring normalizeDirPath(const std::wstring &p) {
     return s;
 }
 
-static bool isRegisteredInstallDir(const std::wstring &candidate) {
-    std::wstring candNorm = normalizeDirPath(candidate);
-    if (candNorm.empty()) return false;
-    for (HKEY root : {HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER}) {
-        wchar_t buf[MAX_PATH]{};
-        DWORD sz = sizeof(buf);
-        if (RegGetValueW(root, L"Software\\TailRemote", L"InstallLocation", RRF_RT_REG_SZ, nullptr, buf, &sz) ==
-                ERROR_SUCCESS &&
-            wcslen(buf) > 0) {
-            if (_wcsicmp(candNorm.c_str(), normalizeDirPath(buf).c_str()) == 0)
-                return true;
-        }
-    }
+static bool samePath(const std::wstring& a, const std::wstring& b) {
+    return _wcsicmp(normalizeDirPath(a).c_str(), normalizeDirPath(b).c_str()) == 0;
+}
+
+static bool hasLink(const std::wstring& path) {
+    for (auto p = path; !p.empty() && !fs::isRootPath(p); p = fs::parentPath(p))
+        if (fs::isReparsePoint(p)) return true;
     return false;
 }
 
 bool isSafeInstallDir(const std::wstring &dir, std::wstring &errOut) {
-    if (dir.empty() || !fs::isAbsolute(dir)) {
-        errOut = L"Please choose a valid absolute install folder.";
+    if (dir.empty() || !fs::isAbsolute(dir) || !fs::isDriveLetter(dir.front()) ||
+        dir.find_first_of(L"\"<>|?*", 2) != std::wstring::npos || dir.find(L':', 2) != std::wstring::npos) {
+        errOut = L"Please choose an absolute install folder on a local drive.";
         return false;
     }
     auto norm = fs::normalize(dir);
-    if (fs::isRootPath(norm)) {
-        errOut = L"Cannot install directly into a drive root.";
+    if (fs::isRootPath(norm) || GetDriveTypeW(fs::rootPath(norm).c_str()) == DRIVE_REMOTE) {
+        errOut = L"Cannot install into a drive root or network share.";
+        return false;
+    }
+    if (hasLink(norm)) {
+        errOut = L"Setup cannot replace files through a junction or symbolic link.";
+        return false;
+    }
+    const auto registered = registeredInstallDir();
+    if (!registered.empty() && !samePath(registered, norm)) {
+        errOut = L"Upgrade the existing installation at " + registered;
         return false;
     }
     if (!fs::exists(norm)) return true;
@@ -107,7 +127,7 @@ bool isSafeInstallDir(const std::wstring &dir, std::wstring &errOut) {
         return false;
     }
     if (fs::isEmptyDir(norm)) return true;
-    if (isRegisteredInstallDir(norm)) return true;
+    if (!registered.empty()) return true;
     errOut = L"Selected folder is not empty. Choose an empty folder or the existing TailRemote folder.";
     return false;
 }
@@ -219,49 +239,114 @@ static void removeShortcuts() {
     removeShortcutAt(FOLDERID_Desktop);
 }
 
-static void stopRunningInstances() {
-    if (HWND h = FindWindowW(L"TailRemote.NativePanel", nullptr)) PostMessageW(h, WM_CLOSE, 0, 0);
-    if (HWND h = FindWindowW(L"TailRemoteHost", nullptr)) PostMessageW(h, WM_CLOSE, 0, 0);
-    SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
-    if (scm) {
-        SC_HANDLE svc = OpenServiceW(scm, L"TailRemote", SERVICE_STOP | SERVICE_QUERY_STATUS);
-        if (svc) {
-            SERVICE_STATUS st{};
-            ControlService(svc, SERVICE_CONTROL_STOP, &st);
-            for (int i = 0; i < 30; ++i) {
-                Sleep(200);
-                SERVICE_STATUS_PROCESS ssp{};
-                DWORD needed = 0;
-                if (QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp),
-                                         &needed) &&
-                    ssp.dwCurrentState == SERVICE_STOPPED)
-                    break;
-            }
-            CloseServiceHandle(svc);
-        }
+static void trace(const std::wstring& message) {
+    OutputDebugStringW((L"TailRemote.Setup " + message + L"\n").c_str());
+}
+
+struct SetupLock {
+    HANDLE handle = CreateMutexW(nullptr, FALSE, L"Global\\TailRemote.Setup.Transaction");
+    bool acquired = false;
+    bool enter(std::wstring& err) {
+        const DWORD wait = handle ? WaitForSingleObject(handle, 0) : WAIT_FAILED;
+        acquired = wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED;
+        if (!acquired) err = L"Another setup is running or the setup lock is unavailable.";
+        return acquired;
+    }
+    ~SetupLock() {
+        if (acquired) ReleaseMutex(handle);
+        if (handle) CloseHandle(handle);
+    }
+};
+
+struct ServiceState {
+    SC_HANDLE handle = nullptr;
+    bool running = false;
+    bool disabled = false;
+    ~ServiceState() { if (handle) CloseServiceHandle(handle); }
+
+    bool inspect(const std::wstring& exe, std::wstring& err) {
+        SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+        if (!scm) { err = L"Cannot open Service Control Manager."; return false; }
+        handle = OpenServiceW(scm, L"TailRemote", SERVICE_STOP | SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG);
+        DWORD code = GetLastError();
         CloseServiceHandle(scm);
-    }
-    const DWORD selfPid = GetCurrentProcessId();
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snap != INVALID_HANDLE_VALUE) {
-        PROCESSENTRY32W pe{};
-        pe.dwSize = sizeof(pe);
-        if (Process32FirstW(snap, &pe)) {
-            do {
-                if (pe.th32ProcessID == selfPid || (gSetupUiPid && pe.th32ProcessID == gSetupUiPid)) continue;
-                if (_wcsicmp(pe.szExeFile, L"TailRemote.Panel.exe") == 0 ||
-                    _wcsicmp(pe.szExeFile, L"TailRemote.exe") == 0) {
-                    if (HANDLE proc = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pe.th32ProcessID)) {
-                        TerminateProcess(proc, 1);
-                        WaitForSingleObject(proc, 3000);
-                        CloseHandle(proc);
-                    }
-                }
-            } while (Process32NextW(snap, &pe));
+        if (!handle) {
+            if (code == ERROR_SERVICE_DOES_NOT_EXIST) return true;
+            err = L"Cannot open TailRemote service. Win32 " + std::to_wstring(code);
+            return false;
         }
-        CloseHandle(snap);
+        alignas(QUERY_SERVICE_CONFIGW) BYTE buffer[8192]{};
+        DWORD needed = 0;
+        auto cfg = reinterpret_cast<QUERY_SERVICE_CONFIGW*>(buffer);
+        SERVICE_STATUS status{};
+        if (!QueryServiceConfigW(handle, cfg, sizeof(buffer), &needed) || !QueryServiceStatus(handle, &status)) {
+            err = L"Cannot inspect TailRemote service.";
+            return false;
+        }
+        int argc = 0;
+        auto args = CommandLineToArgvW(cfg->lpBinaryPathName, &argc);
+        bool match = args && argc >= 2 && samePath(exe, args[0]) && !wcscmp(args[1], L"--service");
+        if (args) LocalFree(args);
+        if (!match) { err = L"TailRemote service points to another installation. Check its ImagePath."; return false; }
+        running = status.dwCurrentState != SERVICE_STOPPED && status.dwCurrentState != SERVICE_STOP_PENDING;
+        disabled = cfg->dwStartType == SERVICE_DISABLED;
+        return true;
     }
-    Sleep(250);
+
+    bool stop(std::wstring& err) const {
+        if (!handle) return true;
+        SERVICE_STATUS status{};
+        bool requested = false;
+        for (int i = 0; i < 150; ++i) {
+            if (!QueryServiceStatus(handle, &status)) break;
+            if (status.dwCurrentState == SERVICE_STOPPED) return true;
+            if (!requested && status.dwCurrentState != SERVICE_STOP_PENDING &&
+                status.dwCurrentState != SERVICE_START_PENDING) {
+                requested = ControlService(handle, SERVICE_CONTROL_STOP, &status) != FALSE;
+                if (!requested && GetLastError() != ERROR_SERVICE_NOT_ACTIVE) break;
+            }
+            Sleep(200);
+        }
+        err = L"TailRemote service did not stop. No files were replaced.";
+        return false;
+    }
+};
+
+// The SCM stop handler signals Global\TailRemote.ServiceStop and joins the
+// interactive helper. Close only leftover processes from this installation.
+static bool closeInstalledProcesses(const std::wstring& dir, std::wstring& err) {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) { err = L"Cannot enumerate installed processes."; return false; }
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    bool ok = true;
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (pe.th32ProcessID == GetCurrentProcessId() || pe.th32ProcessID == gSetupUiPid) continue;
+            if (_wcsicmp(pe.szExeFile, L"TailRemote.Panel.exe") && _wcsicmp(pe.szExeFile, L"TailRemote.exe")) continue;
+            HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE,
+                                      FALSE, pe.th32ProcessID);
+            if (!proc) continue;
+            wchar_t path[32768];
+            DWORD len = ARRAYSIZE(path);
+            if (QueryFullProcessImageNameW(proc, 0, path, &len) && samePath(path, fs::join(dir, pe.szExeFile))) {
+                EnumWindows([](HWND w, LPARAM pid) -> BOOL {
+                    DWORD owner = 0;
+                    GetWindowThreadProcessId(w, &owner);
+                    if (owner == DWORD(pid)) PostMessageW(w, WM_CLOSE, 0, 0);
+                    return TRUE;
+                }, LPARAM(pe.th32ProcessID));
+                if (WaitForSingleObject(proc, 2000) == WAIT_TIMEOUT) {
+                    TerminateProcess(proc, 1);
+                    if (WaitForSingleObject(proc, 3000) != WAIT_OBJECT_0) ok = false;
+                }
+            }
+            CloseHandle(proc);
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    if (!ok) err = L"Could not close the installed TailRemote helper.";
+    return ok;
 }
 
 static void enableProcessPrivilege(const wchar_t *privName) {
@@ -317,11 +402,10 @@ bool hardenInstallDirAcl(const std::wstring &targetDir, std::wstring &errOut) {
     return true;
 }
 
-static std::vector<std::wstring> readManifestLines(const std::wstring &manifestPath) {
-    std::vector<std::wstring> out;
-    HANDLE f = CreateFileW(manifestPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+static std::string readSmallFile(const std::wstring& path) {
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                            FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return out;
+    if (f == INVALID_HANDLE_VALUE) return {};
     LARGE_INTEGER sz{};
     std::string raw;
     if (GetFileSizeEx(f, &sz) && sz.QuadPart > 0 && sz.QuadPart <= 4 * 1024 * 1024) {
@@ -331,13 +415,19 @@ static std::vector<std::wstring> readManifestLines(const std::wstring &manifestP
             DWORD got = 0;
             DWORD want = static_cast<DWORD>(std::min<size_t>(raw.size() - done, 1024u * 1024u));
             if (!ReadFile(f, raw.data() + done, want, &got, nullptr) || got == 0) {
-                raw.resize(done);
+                raw.clear();
                 break;
             }
             done += got;
         }
     }
     CloseHandle(f);
+    return raw;
+}
+
+static std::vector<std::wstring> readManifestLines(const std::wstring& manifestPath) {
+    const auto raw = readSmallFile(manifestPath);
+    std::vector<std::wstring> out;
     size_t pos = 0;
     while (pos < raw.size()) {
         size_t nl = raw.find('\n', pos);
@@ -350,297 +440,451 @@ static std::vector<std::wstring> readManifestLines(const std::wstring &manifestP
     return out;
 }
 
-static bool hasReparsePoint(const std::wstring &p) {
-    return fs::isReparsePoint(p);
+static std::wstring binaryVersion(const std::wstring& file) {
+    DWORD unused = 0;
+    DWORD size = GetFileVersionInfoSizeW(file.c_str(), &unused);
+    if (!size) return {};
+    std::vector<BYTE> data(size);
+    void* value = nullptr;
+    UINT bytes = 0;
+    if (!GetFileVersionInfoW(file.c_str(), 0, size, data.data()) ||
+        !VerQueryValueW(data.data(), L"\\", &value, &bytes) || bytes < sizeof(VS_FIXEDFILEINFO)) return {};
+    const auto* info = static_cast<const VS_FIXEDFILEINFO*>(value);
+    if (info->dwSignature != VS_FFI_SIGNATURE) return {};
+    return std::to_wstring(HIWORD(info->dwFileVersionMS)) + L"." +
+           std::to_wstring(LOWORD(info->dwFileVersionMS)) + L"." +
+           std::to_wstring(HIWORD(info->dwFileVersionLS));
 }
 
-bool performInstall(const std::wstring &targetDirStr, bool installService, bool desktopShortcut, std::wstring &errOut) {
-    std::wstring targetDir = fs::stripTrailingSeparators(fs::normalize(targetDirStr));
-    if (!isSafeInstallDir(targetDir, errOut)) {
-        return false;
-    }
-
-    std::wstring ownedStageDir;
-    std::wstring sourceRoot;
-    if (!gSetupExe.empty()) {
-        if (!extractProtectedPayloadFromSetupExe(gSetupExe, ownedStageDir, errOut)) {
-            return false;
-        }
-        sourceRoot = ownedStageDir;
-    } else {
-        sourceRoot = gPayloadDir.empty() ? fs::parentPath(selfPath()) : gPayloadDir;
-    }
-    auto cleanupOwned = [&] {
-        if (!ownedStageDir.empty()) {
-            fs::removeAll(ownedStageDir);
-        }
-    };
-
-    if (hasReparsePoint(sourceRoot)) {
-        cleanupOwned();
-        errOut = L"Refusing to install from a symlinked staging directory.";
-        return false;
-    }
-    if (fs::exists(fs::join(fs::join(sourceRoot, L"TailRemote"), L"TailRemote.exe")))
-        sourceRoot = fs::join(sourceRoot, L"TailRemote");
-    if (hasReparsePoint(sourceRoot) || !fs::exists(fs::join(sourceRoot, L"TailRemote.exe"))) {
-        cleanupOwned();
-        errOut = L"Installer payload directory does not contain TailRemote.exe.";
-        return false;
-    }
-
-    stopRunningInstances();
-
-    if (!fs::createDirectories(targetDir) || hasReparsePoint(targetDir)) {
-        cleanupOwned();
-        errOut = L"Could not create install directory.";
-        return false;
-    }
-
-    // Apply protected DACL and Administrators ownership to the install directory.
-    if (!hardenInstallDirAcl(targetDir, errOut)) {
-        cleanupOwned();
-        return false;
-    }
-
-    // Read previous install manifest (if upgrading) so retired files can be cleaned up after copy
-    std::vector<std::wstring> previousRelPaths;
-    auto manifestPath = fs::join(targetDir, L"install-manifest.txt");
-    if (fs::isRegularFile(manifestPath)) {
-        previousRelPaths = readManifestLines(manifestPath);
-    }
-
-    std::vector<std::wstring> installedRelPaths;
-    bool copyOk = true;
-    const bool enumOk = fs::forEachRecursive(sourceRoot, [&](const fs::DirEntry &entry) {
-        if (entry.isReparsePoint()) {
-            errOut = L"Refusing to copy symlink/reparse point from payload.";
-            copyOk = false;
-            return false;
-        }
-        auto dst = fs::join(targetDir, entry.relPath);
-        if (entry.isDirectory()) {
-            fs::createDirectories(dst);
-            return true;
-        }
-        fs::createDirectories(fs::parentPath(dst));
-        bool copied = false;
-        for (int attempt = 0; attempt < 12; ++attempt) {
-            if (CopyFileW(entry.path.c_str(), dst.c_str(), FALSE)) { copied = true; break; }
-            Sleep(250);
-        }
-        if (!copied) {
-            errOut = L"Could not copy " + entry.relPath + L" (file in use).";
-            copyOk = false;
-            return false;
-        }
-        installedRelPaths.push_back(entry.relPath);
-        return true;
-    });
-    if (!copyOk || !enumOk) {
-        if (errOut.empty()) errOut = L"Could not enumerate payload directory.";
-        cleanupOwned();
-        return false;
-    }
-    cleanupOwned();
-
-    installedRelPaths.push_back(L"install-manifest.txt");
-
-    // Remove retired files from previous manifest that are no longer in the new package
-    if (!previousRelPaths.empty()) {
-        auto lowerW = [](std::wstring s) {
-            std::transform(s.begin(), s.end(), s.begin(), [](wchar_t c) { return wchar_t(towlower(c)); });
-            return s;
-        };
-        std::vector<std::wstring> currentSet;
-        currentSet.reserve(installedRelPaths.size());
-        for (const auto &rel : installedRelPaths) {
-            tv::insertUnique(currentSet, lowerW(fs::normalize(rel)));
-        }
-        std::vector<std::wstring> candidateDirs;
-        for (const auto &oldRel : previousRelPaths) {
-            if (!fs::isSafeRelative(oldRel)) continue;
-            auto normRel = fs::normalize(oldRel);
-            if (tv::containsValue(currentSet, lowerW(normRel))) continue;
-            auto full = fs::normalize(fs::join(targetDir, normRel));
-            fs::removePath(full);
-            for (auto p = fs::parentPath(full); _wcsicmp(p.c_str(), targetDir.c_str()) != 0 && p != fs::parentPath(p);
-                 p = fs::parentPath(p)) {
-                tv::insertUnique(candidateDirs, p);
-            }
-        }
-        tv::insertionSort(candidateDirs.begin(), candidateDirs.end(),
-                          [](const auto &a, const auto &b) { return a.size() > b.size(); });
-        for (const auto &d : candidateDirs) {
-            fs::removePath(d);
-        }
-    }
-
-    {
-        std::string buf;
-        for (const auto &rel : installedRelPaths) {
-            buf += tv::i18n::toUtf8(rel);
-            buf.push_back('\n');
-        }
-        HANDLE f = CreateFileW(manifestPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
-                               FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (f != INVALID_HANDLE_VALUE) {
-            size_t done = 0;
-            while (done < buf.size()) {
-                DWORD written = 0;
-                DWORD want = static_cast<DWORD>(std::min<size_t>(buf.size() - done, 1024u * 1024u));
-                if (!WriteFile(f, buf.data() + done, want, &written, nullptr) || written == 0) break;
-                done += written;
-            }
-            CloseHandle(f);
-        }
-    }
-
-    auto hostExe = fs::join(targetDir, L"TailRemote.exe");
-    tv::ensureFirewallRules(hostExe);
-
-    // Start Menu shortcut (always) + optional Desktop shortcut & system PATH
-    createStartMenuShortcut(hostExe);
-    if (desktopShortcut) createDesktopShortcut(hostExe);
-    updateSystemPath(targetDir, true);
-
-    // Registry metadata + Add/Remove Programs
-    auto setRegSz = [](HKEY root, const wchar_t *sub, const wchar_t *name, const std::wstring &val) {
-        RegSetKeyValueW(root, sub, name, REG_SZ, val.c_str(), DWORD((val.size() + 1) * sizeof(wchar_t)));
-    };
-    auto setRegDw = [](HKEY root, const wchar_t *sub, const wchar_t *name, DWORD val) {
-        RegSetKeyValueW(root, sub, name, REG_DWORD, &val, sizeof(val));
-    };
-    constexpr auto kAppKey = L"Software\\TailRemote";
-    constexpr auto kUninstKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\TailRemote";
-    setRegSz(HKEY_LOCAL_MACHINE, kAppKey, L"InstallLocation", targetDir);
-    setRegSz(HKEY_LOCAL_MACHINE, kAppKey, L"Version", gVersion);
-    setRegSz(HKEY_LOCAL_MACHINE, kUninstKey, L"DisplayName", L"TailRemote");
-    setRegSz(HKEY_LOCAL_MACHINE, kUninstKey, L"DisplayVersion", gVersion);
-    setRegSz(HKEY_LOCAL_MACHINE, kUninstKey, L"Publisher", L"TailRemote");
-    setRegSz(HKEY_LOCAL_MACHINE, kUninstKey, L"DisplayIcon", hostExe);
-    setRegSz(HKEY_LOCAL_MACHINE, kUninstKey, L"InstallLocation", targetDir);
-    setRegSz(HKEY_LOCAL_MACHINE, kUninstKey, L"UninstallString",
-             L"\"" + hostExe + L"\" --setup --uninstall");
-    setRegSz(HKEY_LOCAL_MACHINE, kUninstKey, L"QuietUninstallString",
-             L"\"" + hostExe + L"\" --setup --uninstall /VERYSILENT");
-    setRegDw(HKEY_LOCAL_MACHINE, kUninstKey, L"NoModify", 1);
-    setRegDw(HKEY_LOCAL_MACHINE, kUninstKey, L"NoRepair", 1);
-
-    if (installService) {
-        DWORD svcCode = 1;
-        if (!runHidden(hostExe, L"\"" + hostExe + L"\" --install-service", 20000, &svcCode) ||
-            svcCode != 0) {
-            errOut = L"Could not install or start the Remote Unlock service (code " + std::to_wstring(svcCode) + L").";
-            return false;
-        }
-    } else if (isServiceInstalled()) {
-        DWORD svcCode = 1;
-        if (!runHidden(hostExe, L"\"" + hostExe + L"\" --uninstall-service", 15000, &svcCode) ||
-            svcCode != 0) {
-            errOut = L"Could not remove the existing Remote Unlock service (code " + std::to_wstring(svcCode) + L").";
+bool checkInstallVersion(std::wstring& err) {
+    const auto dir = registeredInstallDir();
+    const auto exeVersion = dir.empty() ? std::wstring{} : binaryVersion(fs::join(dir, L"TailRemote.exe"));
+    for (const auto& version : {machineValue(kAppKey, L"Version"),
+                                machineValue(kUninstKey, L"DisplayVersion"), exeVersion}) {
+        if (tv::updater::isNewerVersion(tv::i18n::toUtf8(version), tv::i18n::toUtf8(gVersion))) {
+            err = L"Downgrade blocked. TailRemote " + version + L" is installed. Use that version or newer.";
             return false;
         }
     }
     return true;
 }
 
-bool performUninstall(std::wstring &errOut) {
-    std::wstring targetDir = fs::stripTrailingSeparators(fs::normalize(defaultInstallDir()));
-    auto hostExe = fs::join(targetDir, L"TailRemote.exe");
-    if (fs::exists(hostExe)) {
-        runHidden(hostExe, L"\"" + hostExe + L"\" --uninstall-service", 15000);
+static std::wstring lockOwners(const std::wstring& path) {
+    DWORD session = 0;
+    wchar_t key[CCH_RM_SESSION_KEY + 1]{};
+    if (RmStartSession(&session, 0, key) != ERROR_SUCCESS) return {};
+    LPCWSTR resource = path.c_str();
+    std::wstring owners;
+    if (RmRegisterResources(session, 1, &resource, 0, nullptr, 0, nullptr) == ERROR_SUCCESS) {
+        UINT needed = 0, count = 0;
+        DWORD reason = 0;
+        if (RmGetList(session, &needed, &count, nullptr, &reason) == ERROR_MORE_DATA) {
+            std::vector<RM_PROCESS_INFO> items(needed);
+            count = needed;
+            if (RmGetList(session, &needed, &count, items.data(), &reason) == ERROR_SUCCESS) {
+                for (UINT i = 0; i < count; ++i)
+                    owners += L" PID " + std::to_wstring(items[i].Process.dwProcessId);
+            }
+        }
     }
-    stopRunningInstances();
-    tv::removeFirewallRules();
+    RmEndSession(session);
+    return owners;
+}
 
-    removeShortcuts();
-    updateSystemPath(targetDir, false);
-    RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", L"TailRemote");
-    RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\TailRemote");
-    RegDeleteTreeW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\TailRemote");
-    RegDeleteTreeW(HKEY_LOCAL_MACHINE, L"Software\\TailRemote");
+static bool moveFile(const std::wstring& from, const std::wstring& to, std::wstring& err) {
+    if (!fs::createDirectories(fs::parentPath(to))) {
+        err = L"Cannot create destination for " + to;
+        return false;
+    }
+    DWORD code = 0;
+    for (int i = 0; i < 16; ++i) {
+        if (MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH)) return true;
+        code = GetLastError();
+        if (code != ERROR_ACCESS_DENIED && code != ERROR_SHARING_VIOLATION && code != ERROR_LOCK_VIOLATION) break;
+        Sleep(250);
+    }
+    err = L"Cannot move " + from + L". Win32 " + std::to_wstring(code) + lockOwners(from) +
+          L". Close any application using this file and retry.";
+    return false;
+}
 
-    // Remove only TailRemote-installed files (manifest-driven, never recursive delete of user files)
-    if (!targetDir.empty() && fs::isAbsolute(targetDir) && !fs::isRootPath(targetDir) &&
-        fs::isDirectory(targetDir)) {
-        std::vector<std::wstring> relFiles;
-        auto manifestPath = fs::join(targetDir, L"install-manifest.txt");
-        if (fs::isRegularFile(manifestPath)) {
-            relFiles = readManifestLines(manifestPath);
-        } else {
-            // Fallback for legacy installs predating install-manifest.txt
-            relFiles = {
-                L"TailRemote.exe", L"tailremote.com", L"LICENSE", L"THIRD_PARTY_LICENSES.md",
-                L"Uninstall.exe", L"install-manifest.txt",
-            };
-            auto webDir = fs::join(targetDir, L"Web");
-            if (fs::isDirectory(webDir)) {
-                fs::forEachRecursive(webDir, [&](const fs::DirEntry &entry) {
-                    if (entry.isRegularFile()) {
-                        relFiles.push_back(fs::join(L"Web", entry.relPath));
-                    }
-                });
-            }
+struct TemporaryTree {
+    std::wstring path;
+    ~TemporaryTree() {
+        if (!path.empty() && !fs::removeAll(path)) trace(L"Cleanup pending " + path);
+    }
+};
+
+static bool stagePackage(const std::wstring& source, const std::wstring& stage,
+                         std::vector<std::wstring>& paths, std::wstring& err) {
+    bool copied = true;
+    std::string manifest;
+    const bool enumerated = fs::forEachRecursive(source, [&](const fs::DirEntry& e) {
+        if (e.isReparsePoint() || !fs::isSafeRelative(e.relPath)) return copied = false;
+        if (e.isDirectory()) return true;
+        const auto dst = fs::join(stage, e.relPath);
+        if (!fs::createDirectories(fs::parentPath(dst)) || !CopyFileW(e.path.c_str(), dst.c_str(), TRUE)) {
+            err = L"Cannot stage " + e.relPath + L". Win32 " + std::to_wstring(GetLastError());
+            return copied = false;
         }
+        paths.push_back(e.relPath);
+        manifest += tv::i18n::toUtf8(e.relPath) + "\n";
+        return true;
+    });
+    const auto viewer = tv::JsonDoc::parse(readSmallFile(fs::join(stage, L"Web\\version.json")));
+    if (!enumerated || !copied || binaryVersion(fs::join(stage, L"TailRemote.exe")) != gVersion ||
+        binaryVersion(fs::join(stage, L"tailremote.com")) != gVersion ||
+        !fs::isRegularFile(fs::join(stage, L"Web\\index.html")) ||
+        !viewer.isObject() || viewer.root().str("version") != TAILREMOTE_VERSION ||
+        viewer.root().str("build") != TAILREMOTE_BUILD || viewer.root().str("channel") != "custom-ui") {
+        if (err.empty()) err = L"Incomplete, unsafe or mismatched TailRemote package.";
+        return false;
+    }
+    manifest += "install-manifest.txt\n";
+    HANDLE file = CreateFileW(fs::join(stage, kManifest).c_str(), GENERIC_WRITE, 0, nullptr,
+                              CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    DWORD written = 0;
+    bool ok = file != INVALID_HANDLE_VALUE && manifest.size() <= 4 * 1024 * 1024 &&
+              WriteFile(file, manifest.data(), DWORD(manifest.size()), &written, nullptr) &&
+              written == manifest.size() && FlushFileBuffers(file);
+    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    if (!ok) err = L"Cannot write the staged installation manifest.";
+    return ok;
+}
 
-        std::vector<std::wstring> candidateDirs;
-        auto selfNorm = fs::normalize(selfPath());
-        for (const auto &rel : relFiles) {
-            if (!fs::isSafeRelative(rel)) continue;
-            auto full = fs::normalize(fs::join(targetDir, rel));
-            if (_wcsicmp(full.c_str(), selfNorm.c_str()) == 0) continue;
-            fs::removePath(full);
-            for (auto p = fs::parentPath(full); _wcsicmp(p.c_str(), targetDir.c_str()) != 0 && p != fs::parentPath(p);
-                 p = fs::parentPath(p)) {
-                tv::insertUnique(candidateDirs, p);
+// Web is a dedicated package directory, including for pre-manifest installs.
+// Other files are owned only if listed by the old or new package.
+static bool packagePaths(const std::wstring& dir, const std::vector<std::wstring>& incoming,
+                         std::vector<std::wstring>& paths, std::wstring& err) {
+    const auto manifest = fs::join(dir, kManifest);
+    if (hasLink(manifest)) { err = L"Unsafe install manifest path."; return false; }
+    const auto old = readManifestLines(manifest);
+    if (old.empty() && fs::exists(manifest)) {
+        err = L"Cannot read the previous install manifest.";
+        return false;
+    }
+    paths = {L"TailRemote.exe", L"tailremote.com", L"Web", L"LICENSE", L"THIRD_PARTY_LICENSES.md", L"Uninstall.exe"};
+    for (const auto* list : {&old, &incoming}) {
+        for (const auto& rel : *list) {
+            if (!fs::isSafeRelative(rel) || rel.find_first_of(L":\r\n") != std::wstring::npos ||
+                rel.find(L'\0') != std::wstring::npos) {
+                err = L"Unsafe installation manifest entry.";
+                return false;
             }
-        }
-        fs::removePath(manifestPath);
-
-        // Remove empty subdirectories bottom-up (deepest first; removePath refuses non-empty dirs)
-        tv::insertionSort(candidateDirs.begin(), candidateDirs.end(),
-                          [](const auto &a, const auto &b) { return a.size() > b.size(); });
-        for (const auto &d : candidateDirs) {
-            fs::removePath(d);
-        }
-
-        // Elevated deferred cleanup: wait for the setup UI (or self) to exit, then delete
-        // TailRemote.exe / legacy Uninstall.exe and remove targetDir only if empty.
-        auto psSingleQuote = [](const std::wstring &s) {
-            std::wstring out = L"'";
-            for (wchar_t c : s) {
-                if (c == L'\'') out += L"''";
-                else out.push_back(c);
+            auto name = fs::normalize(rel);
+            if (name.empty() || name.back() == L'.' || name.back() == L' ' ||
+                name.find(L".\\") != std::wstring::npos || name.find(L" \\") != std::wstring::npos) {
+                err = L"Ambiguous installation manifest path.";
+                return false;
             }
-            out.push_back(L'\'');
-            return out;
+            if (!_wcsnicmp(name.c_str(), L"Web\\", 4) || !_wcsicmp(name.c_str(), kManifest)) continue;
+            if (std::none_of(paths.begin(), paths.end(), [&](const auto& p) {
+                    return !_wcsicmp(p.c_str(), name.c_str());
+                })) paths.push_back(name);
+        }
+    }
+    paths.push_back(kManifest);
+    for (const auto& rel : paths) {
+        auto file = fs::join(dir, rel);
+        if (hasLink(file) || (fs::isDirectory(file) && rel != L"Web")) {
+            err = L"Unsafe installed file path " + file;
+            return false;
+        }
+    }
+    return true;
+}
+
+// Journal only the values owned by setup. Leave sibling settings and diagnostics alone.
+struct Registration {
+    struct Value {
+        const wchar_t* key;
+        const wchar_t* name;
+        DWORD type = REG_NONE;
+        std::vector<BYTE> bytes;
+        bool present = false;
+    };
+    std::vector<Value> undo;
+    bool createdEntry = false;
+    bool set(const wchar_t* key, const wchar_t* name, DWORD type, const void* data, DWORD size) {
+        Value old{key, name};
+        DWORD length = 0;
+        LONG status = RegGetValueW(HKEY_LOCAL_MACHINE, key, name, RRF_RT_ANY | RRF_NOEXPAND,
+                                   &old.type, nullptr, &length);
+        if (status == ERROR_SUCCESS) {
+            old.present = true;
+            old.bytes.resize(length);
+            if (RegGetValueW(HKEY_LOCAL_MACHINE, key, name, RRF_RT_ANY | RRF_NOEXPAND,
+                             &old.type, old.bytes.data(), &length) != ERROR_SUCCESS) return false;
+        } else if (status != ERROR_FILE_NOT_FOUND && status != ERROR_PATH_NOT_FOUND) return false;
+        if (RegSetKeyValueW(HKEY_LOCAL_MACHINE, key, name, type, data, size) != ERROR_SUCCESS) return false;
+        undo.push_back(std::move(old));
+        return true;
+    }
+    bool save(const std::wstring& dir) {
+        const auto exe = fs::join(dir, L"TailRemote.exe");
+        const auto cmd = L"\"" + exe + L"\" --setup --uninstall";
+        auto text = [&](const wchar_t* key, const wchar_t* name, const std::wstring& value) {
+            return set(key, name, REG_SZ, value.c_str(), DWORD((value.size() + 1) * sizeof(wchar_t)));
         };
-        auto legacyUninstall = fs::join(targetDir, L"Uninstall.exe");
-        MoveFileExW(hostExe.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
-        MoveFileExW(legacyUninstall.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+        HKEY entry = nullptr;
+        DWORD disposition = 0;
+        if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, kUninstKey, 0, nullptr, 0, KEY_SET_VALUE,
+                            nullptr, &entry, &disposition) != ERROR_SUCCESS) return false;
+        RegCloseKey(entry);
+        createdEntry = disposition == REG_CREATED_NEW_KEY;
+        const DWORD one = 1;
+        return text(kAppKey, L"InstallLocation", dir) && text(kAppKey, L"Version", gVersion) &&
+               text(kUninstKey, L"DisplayName", L"TailRemote") && text(kUninstKey, L"Publisher", L"TailRemote") &&
+               text(kUninstKey, L"DisplayVersion", gVersion) && text(kUninstKey, L"DisplayIcon", exe) &&
+               text(kUninstKey, L"InstallLocation", dir) && text(kUninstKey, L"UninstallString", cmd) &&
+               text(kUninstKey, L"QuietUninstallString", cmd + L" /VERYSILENT") &&
+               set(kUninstKey, L"NoModify", REG_DWORD, &one, sizeof(one)) &&
+               set(kUninstKey, L"NoRepair", REG_DWORD, &one, sizeof(one));
+    }
+    bool restore() {
+        bool ok = true;
+        for (const auto& v : undo) {
+            LONG status = v.present ? RegSetKeyValueW(HKEY_LOCAL_MACHINE, v.key, v.name, v.type,
+                                                       v.bytes.data(), DWORD(v.bytes.size()))
+                                    : RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, v.key, v.name);
+            if (status != ERROR_SUCCESS) ok = false;
+        }
+        if (createdEntry && RegDeleteKeyW(HKEY_LOCAL_MACHINE, kUninstKey) != ERROR_SUCCESS) ok = false;
+        return ok;
+    }
+};
 
-        DWORD waitPid = gSetupUiPid ? gSetupUiPid : GetCurrentProcessId();
-        wchar_t sysDir[MAX_PATH]{};
-        GetSystemDirectoryW(sysDir, ARRAYSIZE(sysDir));
-        auto psExe = fs::join(fs::join(fs::join(sysDir, L"WindowsPowerShell"), L"v1.0"), L"powershell.exe");
-        std::wstring script =
-            L"Wait-Process -Id " + std::to_wstring(waitPid) + L" -ErrorAction SilentlyContinue; "
-            L"Start-Sleep -Milliseconds 300; "
-            L"Remove-Item -LiteralPath " + psSingleQuote(hostExe) + L"," + psSingleQuote(legacyUninstall) +
-            L" -Force -ErrorAction SilentlyContinue; "
-            L"try { [System.IO.Directory]::Delete(" + psSingleQuote(targetDir) + L", $false) } catch {}";
-        std::wstring cleanup = L"\"" + psExe + L"\" -NoProfile -NonInteractive -WindowStyle Hidden -Command \"" + script + L"\"";
-        STARTUPINFOW si{};
-        si.cb = sizeof(si);
-        PROCESS_INFORMATION pi{};
-        if (CreateProcessW(psExe.c_str(), cleanup.data(), nullptr, nullptr, FALSE,
-                           DETACHED_PROCESS | CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-            CloseHandle(pi.hThread);
-            CloseHandle(pi.hProcess);
+// All moves stay on the installation volume. Never overwrite a backup or
+// remove it on rollback failure. The manifest is published last.
+struct FileChanges {
+    TemporaryTree scratch;
+    std::wstring incoming, backup;
+    std::vector<std::pair<std::wstring, std::wstring>> moves;
+
+    bool prepare(const std::wstring& dir, std::wstring& err) {
+        auto root = fs::join(dir, L".setup-" + std::to_wstring(GetCurrentProcessId()) +
+                                  L"-" + std::to_wstring(GetTickCount64()));
+        if (!CreateDirectoryW(root.c_str(), nullptr)) {
+            err = L"Cannot create installation staging folder.";
+            return false;
+        }
+        scratch.path = root;
+        incoming = fs::join(root, L"new");
+        backup = fs::join(root, L"old");
+        return true;
+    }
+    bool move(const std::wstring& from, const std::wstring& to, std::wstring& err) {
+        if (!moveFile(from, to, err)) return false;
+        moves.emplace_back(from, to);
+        return true;
+    }
+    bool replace(const std::wstring& dir, const std::vector<std::wstring>& paths, std::wstring& err) {
+        for (const auto& name : paths) {
+            auto live = fs::join(dir, name);
+            auto next = fs::join(incoming, name);
+            if (fs::exists(live) && !move(live, fs::join(backup, name), err)) return false;
+            if (fs::exists(next) && !move(next, live, err)) return false;
+        }
+        return true;
+    }
+    bool rollback(std::wstring& err) {
+        bool ok = true;
+        for (auto i = moves.rbegin(); i != moves.rend(); ++i) {
+            std::wstring reason;
+            if (!moveFile(i->second, i->first, reason)) { trace(reason); ok = false; }
+        }
+        if (!ok) {
+            err += L" Restore incomplete. Backup retained at " + scratch.path;
+            scratch.path.clear();
+        }
+        return ok;
+    }
+};
+
+bool performInstall(const std::wstring& targetDirStr, bool installService, bool desktopShortcut, std::wstring& err) {
+    SetupLock lock;
+    if (!isElevated()) { err = L"Administrator approval required."; return false; }
+    if (!lock.enter(err)) return false;
+    const auto dir = fs::stripTrailingSeparators(fs::normalize(targetDirStr));
+    if (!isSafeInstallDir(dir, err) || !checkInstallVersion(err)) return false;
+    const auto exe = fs::join(dir, L"TailRemote.exe");
+    const bool upgrade = !registeredInstallDir().empty();
+    ServiceState service;
+    if (!service.inspect(exe, err)) return false;
+    if (service.running && service.disabled) {
+        err = L"The running TailRemote service is disabled. Stop it before upgrading.";
+        return false;
+    }
+    TemporaryTree extracted;
+    std::wstring source = gPayloadDir.empty() ? fs::parentPath(selfPath()) : gPayloadDir;
+    if (!gSetupExe.empty()) {
+        if (!extractProtectedPayloadFromSetupExe(gSetupExe, extracted.path, err)) return false;
+        source = extracted.path;
+    }
+    if (fs::exists(fs::join(source, L"TailRemote\\TailRemote.exe"))) source = fs::join(source, L"TailRemote");
+    if (fs::isReparsePoint(source) || samePath(source, dir) ||
+        fs::isPathWithinRoot(normalizeDirPath(dir), normalizeDirPath(source))) {
+        err = L"Run setup from a separate package outside the installation directory.";
+        return false;
+    }
+    if (!fs::createDirectories(dir) || hasLink(dir)) { err = L"Cannot create installation folder."; return false; }
+    if (!hardenInstallDirAcl(dir, err)) return false;
+    FileChanges files;
+    std::vector<std::wstring> incoming, paths;
+    if (!files.prepare(dir, err) || !stagePackage(source, files.incoming, incoming, err) ||
+        !packagePaths(dir, incoming, paths, err)) return false;
+
+    trace((upgrade ? L"Upgrade/repair " : L"Install ") + gVersion + L" at " + dir);
+    if (!service.stop(err)) return false;
+    Registration registry;
+    bool creatingService = false;
+    bool startingService = false;
+    bool firewallTouched = false;
+    auto rollback = [&] {
+        trace(L"Rolling back. " + err);
+        bool restored = true;
+        if (startingService) {
+            std::wstring stopError;
+            if (creatingService) restored = tv::uninstallService() == 0;
+            else restored = service.stop(stopError);
+            if (!closeInstalledProcesses(dir, stopError)) restored = false;
+        }
+        if (!registry.restore()) restored = false;
+        bool filesOk = files.rollback(err);
+        if (firewallTouched && !(upgrade ? tv::ensureFirewallRules(exe) : tv::removeFirewallRules())) restored = false;
+        if (filesOk && service.running && tv::startService() != 0) restored = false;
+        if (!restored) err += L" Check service, firewall and installation registration.";
+        trace(filesOk && restored ? L"Rollback complete" : L"Rollback incomplete");
+        return false;
+    };
+
+    if (!closeInstalledProcesses(dir, err) || !files.replace(dir, paths, err)) return rollback();
+    if (!registry.save(dir)) { err = L"Cannot register TailRemote in Installed apps."; return rollback(); }
+    firewallTouched = true;
+    if (!tv::ensureFirewallRules(exe)) { err = L"Cannot configure TailRemote firewall rules."; return rollback(); }
+
+    // Never call --install-service on an existing registration. That code
+    // reconfigures the start type. Preserve disabled services as disabled.
+    if (service.handle && !service.disabled) {
+        startingService = true;
+        const int code = tv::startService();
+        if (code != 0) {
+            err = L"Cannot restart TailRemote service. Code " + std::to_wstring(code);
+            return rollback();
+        }
+    } else if (!service.handle && installService) {
+        creatingService = startingService = true;
+        DWORD code = 1;
+        if (!runHidden(exe, L"\"" + exe + L"\" --install-service", INFINITE, &code) || code != 0) {
+            err = L"Cannot install TailRemote service. Code " + std::to_wstring(code);
+            return rollback();
         }
     }
-    (void)errOut;
+    // Shell conveniences are best effort and only run after successful activation.
+    createStartMenuShortcut(exe);
+    if (desktopShortcut) createDesktopShortcut(exe);
+    updateSystemPath(dir, true);
+    trace(L"Committed " + gVersion);
+    return true;
+}
+
+// The installed host is also the uninstall UI and elevated worker. Rename
+// its image first so deferred cleanup can never delete a subsequent install.
+static bool deferImageRemoval(const std::wstring& image, DWORD waitPid) {
+    wchar_t system[MAX_PATH]{};
+    if (!GetSystemDirectoryW(system, ARRAYSIZE(system))) return false;
+    auto ps = fs::join(system, L"WindowsPowerShell\\v1.0\\powershell.exe");
+    std::wstring literal;
+    for (wchar_t c : image) {
+        literal += c;
+        if (c == L'\'') literal += c;
+    }
+    auto command = L"\"" + ps + L"\" -NoProfile -NonInteractive -WindowStyle Hidden -Command \""
+        L"Wait-Process -Id " + std::to_wstring(waitPid) + L" -ErrorAction SilentlyContinue; "
+        L"$p='" + literal + L"'; for($i=0;$i -lt 30;$i++){try{[IO.File]::Delete($p);break}catch{Start-Sleep -Milliseconds 200}}; "
+        L"try{[IO.Directory]::Delete([IO.Path]::GetDirectoryName($p),$false)}catch{}\"";
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(ps.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                        nullptr, system, &si, &pi)) return false;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+
+static bool removeSettingsFile(REFKNOWNFOLDERID folder) {
+    PWSTR base = nullptr;
+    if (FAILED(SHGetKnownFolderPath(folder, 0, nullptr, &base))) return false;
+    auto dir = fs::join(base, L"TailRemote");
+    CoTaskMemFree(base);
+    auto path = fs::join(dir, L"settings.json");
+    if (hasLink(path)) return false;
+    if (!DeleteFileW(path.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND)
+        return false;
+    RemoveDirectoryW(dir.c_str()); // Empty directories only. Retain unrelated data.
+    return true;
+}
+
+bool performUninstall(std::wstring& err, bool removeSettings) {
+    SetupLock lock;
+    if (!isElevated()) { err = L"Administrator approval required."; return false; }
+    if (!lock.enter(err)) return false;
+    auto dir = fs::stripTrailingSeparators(fs::normalize(registeredInstallDir()));
+    if (!isSafeInstallDir(dir, err)) return false;
+    const auto exe = fs::join(dir, L"TailRemote.exe");
+    ServiceState service;
+    std::vector<std::wstring> paths;
+    if (!packagePaths(dir, {}, paths, err) || !service.inspect(exe, err) || !service.stop(err) ||
+        !closeInstalledProcesses(dir, err)) return false;
+    if (service.handle && tv::uninstallService() != 0) {
+        err = L"Could not remove TailRemote service.";
+        return false;
+    }
+    if (!tv::removeFirewallRules()) { err = L"Could not remove firewall rules."; return false; }
+    std::vector<std::wstring> dirs;
+    for (const auto& rel : paths) {
+        auto file = fs::join(dir, rel);
+        if (!fs::exists(file) || !_wcsicmp(rel.c_str(), L"TailRemote.exe")) continue;
+        if (!fs::removeAll(file)) {
+            err = L"Could not remove " + file + lockOwners(file);
+            return false;
+        }
+        for (auto parent = fs::parentPath(file); parent.size() > dir.size(); parent = fs::parentPath(parent))
+            tv::insertUnique(dirs, parent);
+    }
+    tv::insertionSort(dirs.begin(), dirs.end(), [](const auto& a, const auto& b) { return a.size() > b.size(); });
+    for (const auto& d : dirs) RemoveDirectoryW(d.c_str());
+    if (fs::exists(exe)) {
+        if (samePath(selfPath(), exe)) {
+            auto retired = fs::join(dir, L".uninstall-" + std::to_wstring(GetCurrentProcessId()) +
+                                         L"-" + std::to_wstring(GetTickCount64()) + L".exe");
+            if (!moveFile(exe, retired, err)) return false;
+            if (!deferImageRemoval(retired, gSetupUiPid ? gSetupUiPid : GetCurrentProcessId())) {
+                MoveFileW(retired.c_str(), exe.c_str());
+                err = L"Could not schedule removal of the running uninstaller.";
+                return false;
+            }
+        } else if (!fs::removePath(exe)) {
+            err = L"Could not remove " + exe + lockOwners(exe);
+            return false;
+        }
+    }
+    removeShortcuts();
+    updateSystemPath(dir, false);
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", L"TailRemote");
+    RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, kAppKey, L"InstallLocation");
+    RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, kAppKey, L"Version");
+    const auto status = RegDeleteTreeW(HKEY_LOCAL_MACHINE, kUninstKey);
+    if (status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND) {
+        err = L"Could not remove the Installed apps entry.";
+        return false;
+    }
+    RemoveDirectoryW(dir.c_str());
+    if (removeSettings && (!removeSettingsFile(FOLDERID_ProgramData) || !removeSettingsFile(FOLDERID_LocalAppData))) {
+        err = L"Uninstalled. Some settings could not be removed.";
+        return false;
+    }
     return true;
 }
 
