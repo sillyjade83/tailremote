@@ -173,3 +173,63 @@ test('later edits and drafts awaiting an ack at disconnect survive late receipts
     if (disconnect) assert.ok(action.state(both).delivery);
   }
 });
+
+test('main faces follow US labels and preserve every physical code and position except the ISO gap', () => {
+  const normal = keyboardLayout(false);
+  const shifted = keyboardLayout(false, true);
+  const bottom = 'Fn Ctrl MetaLeft Alt Space Alt MetaRight ContextMenu Ctrl Compose';
+  assert.deepEqual(rows(normal), [
+    '\x60 1 2 3 4 5 6 7 8 9 0 - = Backspace',
+    'Tab q w e r t y u i o p [ ] \\',
+    "a s d f g h j k l ; ' Enter",
+    'ShiftLeft \\ z x c v b n m , . / ShiftRight',
+    bottom,
+  ]);
+  assert.deepEqual(rows(shifted), [
+    '~ ! @ # $ % ^ & * ( ) _ + Backspace',
+    'Tab Q W E R T Y U I O P { } |',
+    'A S D F G H J K L : " Enter',
+    'ShiftLeft Z X C V B N M < > ? ShiftRight',
+    bottom,
+  ]);
+  shifted.forEach(({ legend, ...face }, i) => {
+    const { legend: original, ...slot } = normal[i];
+    assert.equal(slot.name, slot.code);
+    if (slot.name === 'ShiftLeft') slot.width = 2;
+    if (slot.name === 'IntlBackslash') slot.width = 0;
+    assert.deepEqual(face, slot);
+  });
+});
+
+function rows(keys) {
+  return Array.from({ length: 5 }, (_, y) => keys.filter(k => k.y === y && k.width)
+    .sort((a, b) => a.x - b.x).map(k => k.legend.replace('\n', '')).join(' '));
+}
+
+test('Fn faces switch exactly eleven keypad codes to dedicated navigation', () => {
+  const normal = keyboardLayout(true);
+  const shifted = keyboardLayout(true, true);
+  const top = 'Esc F1 F2 F3 F4 / * - Ins Home Pg↑ Backspace';
+  assert.deepEqual(rows(normal), [
+    top,
+    'Tab F5 F6 F7 F8 7 8 9 + Del End Pg↓',
+    'F9 F10 F11 F12 4 5 6 ArrowUp',
+    'ShiftLeft PrtSc ScrLk 1 2 3 NumpadEnter ArrowLeft ArrowDown ArrowRight ShiftRight',
+    'Fn Ctrl MetaLeft Alt Space 0 . Alt MetaRight Ctrl Compose',
+  ]);
+  assert.deepEqual(rows(shifted), [
+    top,
+    'Tab F5 F6 F7 F8 Home ArrowUp Pg↑ + Del End Pg↓',
+    'F9 F10 F11 F12 ArrowLeft Clear ArrowRight ArrowUp',
+    'ShiftLeft PrtSc ScrLk End ArrowDown Pg↓ NumpadEnter ArrowLeft ArrowDown ArrowRight ShiftRight',
+    'Fn Ctrl MetaLeft Alt Space Ins Del Alt MetaRight Ctrl Compose',
+  ]);
+  const map = ['Insert','End','ArrowDown','PageDown','ArrowLeft','Clear','ArrowRight','Home','ArrowUp','PageUp'];
+  shifted.forEach(({ legend, code, ...face }, i) => {
+    const { legend: original, code: before, ...slot } = normal[i];
+    assert.deepEqual(face, slot);
+    assert.equal(before, slot.name);
+    assert.equal(code, before === 'NumpadDecimal' ? 'Delete' : /^Numpad\d$/.test(before)
+      ? map[Number(before.slice(6))] : before);
+  });
+});

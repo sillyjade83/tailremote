@@ -313,6 +313,18 @@ void testScanCodeMapping() {
     assertScanKey(input, sink, "MetaRight", 0x5C, true);
     assertScanKey(input, sink, "ContextMenu", 0x5D, true);
 
+    // Clear must not share the physical keypad slot or depend on Num Lock.
+    sink.clear();
+    auto clear = makeBinaryKey(true, "Clear");
+    input.receiveBinary(clear.data(), clear.size());
+    input.receive(makeJsonKey(true, "Numpad5"));
+    input.receive(makeJsonKey(false, "Numpad5"));
+    input.release();
+    CHECK(sink.events.size() == 4);
+    CHECK(sink.events[0].ki.wVk == VK_CLEAR && sink.events[0].ki.dwFlags == 0);
+    CHECK(sink.events[1].ki.wScan == 0x4C && sink.events[1].ki.dwFlags == KEYEVENTF_SCANCODE);
+    CHECK(sink.events[3].ki.wVk == VK_CLEAR && sink.events[3].ki.dwFlags == KEYEVENTF_KEYUP);
+
     // Pause uses VK_PAUSE without KEYEVENTF_SCANCODE
     sink.clear();
     input.receive(makeJsonKey(true, "Pause"));
