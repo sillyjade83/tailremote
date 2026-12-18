@@ -1,4 +1,4 @@
-import { installVideoDebug } from './video-quality.js';
+import { installVideoDebug, inboundVideo, videoInterval } from './video-quality.js';
 import { api } from './api.js';
 import { getLanguage, t } from './i18n.js';
 import { formatNetworkPath } from './panels.js';
@@ -243,32 +243,29 @@ export function initOverlay({
         const report = await session.pc.getStats();
         if (session !== getCurrent()) return;
         recordRtcStats?.(report, session.pc);
-        let videoIn, codec, pair;
+        const videoIn = inboundVideo(report, session.activeCodec);
+        let codec, pair;
         for (const s of report.values()) {
-          if (s.type === 'inbound-rtp' && (s.kind || s.mediaType) === 'video' && !s.isRemote) videoIn = s;
           if (s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded') pair = s;
         }
         videoDebug?.sample(session, report, videoIn);
         if (videoIn?.codecId) codec = report.get(videoIn.codecId);
         if (!videoIn) return;
-        const now = videoIn.timestamp;
-        const bytes = videoIn.bytesReceived ?? 0;
         const recv = videoIn.packetsReceived ?? 0;
         const lost = videoIn.packetsLost ?? 0;
-        const dropped = videoIn.framesDropped ?? 0;
         let mbps = null, lossPct = 0, pktsDelta = 0, framesDroppedDelta = 0, hasDelta = false;
-        if (hudPrev && hudPrev.session === session && now > hudPrev.now) {
+        const sample = videoInterval(videoIn, hudPrev?.session === session ? hudPrev.inbound : null);
+        if (Number.isFinite(sample.mbps)) {
           hasDelta = true;
-          const dt = (now - hudPrev.now) / 1000;
-          mbps = ((bytes - hudPrev.bytes) * 8) / (dt * 1e6);
+          mbps = sample.mbps;
           const dRecv = Math.max(0, recv - hudPrev.recv);
           const dLost = Math.max(0, lost - hudPrev.lost);
           pktsDelta = dRecv + dLost;
           lossPct = pktsDelta > 0 ? (dLost * 100) / pktsDelta : 0;
-          framesDroppedDelta = Math.max(0, dropped - hudPrev.dropped);
+          framesDroppedDelta = sample.drops || 0;
         }
-        hudPrev = { session, now, bytes, recv, lost, dropped };
-        const fps = Number.isFinite(videoIn.framesPerSecond) ? Math.round(videoIn.framesPerSecond) : null;
+        hudPrev = { session, inbound: videoIn, recv, lost };
+        const fps = Number.isFinite(sample.fps) ? Math.round(sample.fps) : null;
         const rtt = Number.isFinite(pair?.currentRoundTripTime) ? Math.round(pair.currentRoundTripTime * 1000) : null;
         const barState =
           (rtt !== null && rtt >= 260) || lossPct >= 4

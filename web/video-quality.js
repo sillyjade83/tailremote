@@ -19,27 +19,46 @@ export function videoPolicy(prefs, availableFps = 60) {
 const number = (n, digits = 0) => Number.isFinite(n) ? n.toFixed(digits) : '—';
 const rate = bps => Number.isFinite(bps) ? number(bps / 1e6, 2) : '—';
 
-export function videoReadout(report, previous, layout, policy, host) {
-  const inbound = [...report.values()].find(s => s.type === 'inbound-rtp' &&
+// Some receivers keep reports for the previous payload after a live switch.
+export function inboundVideo(report, activeCodec) {
+  const streams = [...report.values()].filter(s => s.type === 'inbound-rtp' &&
     (s.kind || s.mediaType) === 'video' && !s.isRemote);
+  const current = streams.filter(s => report.get(s.codecId)?.mimeType?.toUpperCase() === 'VIDEO/' + activeCodec);
+  return (current.length ? current : streams).sort((a, b) =>
+    (b.lastPacketReceivedTimestamp ?? 0) - (a.lastPacketReceivedTimestamp ?? 0))[0];
+}
+
+export function videoInterval(inbound, previous) {
+  const same = previous && previous.id === inbound.id && previous.codecId === inbound.codecId &&
+    previous.ssrc === inbound.ssrc && inbound.timestamp > previous.timestamp;
+  const dt = same ? (inbound.timestamp - previous.timestamp) / 1000 : NaN;
+  const delta = field => same && inbound[field] >= previous[field] ? inbound[field] - previous[field] : NaN;
+  return { dt, delta, fps: inbound.framesPerSecond ?? delta('framesDecoded') / dt,
+    mbps: delta('bytesReceived') * 8 / dt / 1e6, drops: delta('framesDropped') };
+}
+
+export function encoderLimits(host) {
+  if (!host?.encoderFps) return '';
+  return 'Requested ' + host.captureFps + ' fps · encoder cap ' + host.encoderFps + ' fps' +
+    (host.hevcLevel ? ' · HEVC level-id ' + host.hevcLevel : '');
+}
+
+export function videoReadout(report, previous, layout, policy, host, inbound = inboundVideo(report)) {
   if (!inbound) return 'Waiting for inbound video…';
   const codec = report.get(inbound.codecId);
   const level = /(?:^|;)\s*(?:profile-level-id|level-id)=([0-9a-f]+)/i.exec(codec?.sdpFmtpLine || '')?.[1];
   const pair = [...report.values()].find(s => s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded');
-  const dt = previous?.id === inbound.id ? (inbound.timestamp - previous?.timestamp) / 1000 : 0;
-  function delta(key) {
-    if (!(dt > 0)) return NaN;
-    const diff = inbound[key] - previous[key];
-    return diff >= 0 ? diff : NaN;
-  }
+  const { delta, fps, mbps, drops } = videoInterval(inbound, previous);
   const decoded = inbound.framesDecoded;
   const qp = decoded > 0 ? inbound.qpSum / decoded : NaN;
   const lost = delta('packetsLost');
   const power = typeof inbound.powerEfficientDecoder === 'boolean' ? String(inbound.powerEfficientDecoder) : '—';
   return [
     (codec?.mimeType || '—') + ' ' + number(inbound.frameWidth) + '×' + number(inbound.frameHeight)
-      + ' · ' + number(inbound.framesPerSecond ?? delta('framesDecoded') / dt, 1) + ' fps · '
-      + rate(8 * delta('bytesReceived') / dt) + ' Mbps',
+      + ' · ' + number(fps, 1) + ' fps · '
+      + number(mbps, 2) + ' Mbps',
+    'Video element ' + number(layout.videoWidth) + '×' + number(layout.videoHeight) +
+      ' · drops since sample ' + number(drops) + ' · total ' + number(inbound.framesDropped),
     'Decoded ' + number(decoded) + ' · avg QP ' + number(qp, 1) + ' · freezes ' + number(inbound.freezeCount)
       + ' · keyframes ' + number(inbound.keyFramesDecoded),
     'Jitter ' + number(inbound.jitter * 1000, 1) + ' ms · RTT ' + number(pair?.currentRoundTripTime * 1000)
@@ -51,7 +70,9 @@ export function videoReadout(report, previous, layout, policy, host) {
     'Policy ' + policy.videoQuality + ' · ' + policy.degradationPreference + ' · ' + policy.contentHint,
     'Request ' + policy.fps + ' fps / ' + (policy.maxBitrateMbps ?? 'auto') + ' Mbps · host target/max '
       + rate(host?.targetBitrate) + '/' + rate(host?.maxBitrate) + ' Mbps',
+    encoderLimits(host),
     host?.encoderKind && 'Encoder ' + host.encoderKind + ' · ' + (host.encoderImplementation || '—'),
+    host?.frameWidth && 'Encoder input ' + host.frameWidth + '×' + host.frameHeight,
     host?.videoDebug || '',
   ].filter(Boolean).join('\n');
 }
@@ -107,8 +128,8 @@ export function installVideoDebug(video, getZoom, getPolicy, getCurrent) {
       const rect = video.getBoundingClientRect();
       text.textContent = videoReadout(report, owner === session ? previous : null, {
         width: rect.width, height: rect.height, dpr: window.devicePixelRatio,
-        scale: getZoom()?.scale ?? 1, fit: getComputedStyle(video).objectFit, videoWidth: video.videoWidth,
-      }, getPolicy(), host?.session === session ? host.record : null);
+        scale: getZoom()?.scale ?? 1, fit: getComputedStyle(video).objectFit, videoWidth: video.videoWidth, videoHeight: video.videoHeight,
+      }, getPolicy(), host?.session === session ? host.record : null, inbound);
       text.textContent += '\n' + [session.codecNotice, capabilityText(session.videoCapabilities)].filter(Boolean).join('\n');
       previous = inbound;
       owner = session;

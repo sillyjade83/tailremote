@@ -1,5 +1,5 @@
 import { codecChoices, detectVideo, preferCodec, liveVideo, negotiationQueue } from './video-codecs.js';
-import { videoPolicy } from './video-quality.js';
+import { videoPolicy, inboundVideo } from './video-quality.js';
 import { inputProtocol } from './input-protocol.js';
 import { createJitterBufferController, setViewerOffer, supportsEfficientHEVC } from './codec.js';
 import { api } from './api.js';
@@ -143,21 +143,19 @@ export function createHevcFallbackTracker() {
   };
 }
 
-export async function readInboundVideoDiag(pc) {
+export async function readInboundVideoDiag(pc, activeCodec) {
   try {
     const stats = await pc.getStats();
     recordRtcStats(stats, pc);
-    for (const report of stats.values()) {
-      if (report.type === 'inbound-rtp' && (report.kind === 'video' || report.mediaType === 'video')) {
-        const codec = report.codecId ? stats.get?.(report.codecId)?.mimeType || '' : '';
-        return {
-          framesDecoded: Number(report.framesDecoded || 0),
-          framesReceived: Number(report.framesReceived || 0),
-          packetsReceived: Number(report.packetsReceived || 0),
-          packetsLost: Number(report.packetsLost || 0),
-          codec,
-        };
-      }
+    const report = inboundVideo(stats, activeCodec);
+    if (report) {
+      return {
+        framesDecoded: Number(report.framesDecoded || 0),
+        framesReceived: Number(report.framesReceived || 0),
+        packetsReceived: Number(report.packetsReceived || 0),
+        packetsLost: Number(report.packetsLost || 0),
+        codec: report.codecId ? stats.get?.(report.codecId)?.mimeType || '' : '',
+      };
     }
   } catch {}
   return null;
@@ -653,7 +651,8 @@ export function initSession({
       if (!effectiveCodec) throw new Error('No compatible video codec detected');
       preferCodec(transceiver, localCodecs, effectiveCodec);
       if (prefs.audio) pc.addTransceiver('audio', { direction: 'recvonly' });
-      const offerMeta = await setViewerOffer(pc, streamGeometry, prefs.fps, effectiveCodec);
+      const offerMeta = await setViewerOffer(pc, streamGeometry, prefs.fps, effectiveCodec,
+        modern && prefs.videoQuality !== 'smooth');
       // The browser connects to the private UDP candidate in the host answer.
       if (generation !== version) return;
       const request = {
@@ -713,11 +712,11 @@ export function initSession({
           },
           offer(codec) {
             preferCodec(transceiver, localCodecs, codec);
-            return setViewerOffer(pc, getDisplay(), getPrefs().fps, codec);
+            return setViewerOffer(pc, getDisplay(), getPrefs().fps, codec, getPrefs().videoQuality !== 'smooth');
           },
           post: body => api('/api/sessions/' + encodeURIComponent(session.id) + '/codec', 'POST', body),
           async check(codec, active) {
-            const before = await readInboundVideoDiag(pc);
+            const before = await readInboundVideoDiag(pc, codec);
             if (!active()) return;
             const verify = async () => {
               if (!active()) return;
@@ -725,7 +724,7 @@ export function initSession({
                 session.codecTimer = setTimeout(verify, 3000);
                 return;
               }
-              const after = await readInboundVideoDiag(pc);
+              const after = await readInboundVideoDiag(pc, codec);
               if (!active() || !after) return;
               if ((after.codec && codecName(after.codec) !== codec) || !after.framesDecoded ||
                   (after.codec === before?.codec && after.framesDecoded === before.framesDecoded))

@@ -6,6 +6,12 @@ The capability list combines receiver RTP profiles, WebRTC MediaCapabilities at 
 
 The Windows host enumerates registered NV12 Media Foundation transforms, including NVIDIA, Intel and AMD implementations when the driver exposes them. A listed transform is unverified until opened on the selected adapter. There is no direct vendor SDK path. HEVC still requires the existing hardware check. H.264 retains its Windows software fallback. VP9 and AV1 use libvpx and libaom respectively when the optional static libraries are enabled and hardware is unavailable. Software encoding consumes host CPU. Its budget is up to 1280 × 720 (rotated for portrait), 30 fps and 4 Mbps, or 6 Mbps with Sharp text. Data Saver and bandwidth estimates can reduce this further.
 
+## Reading the diagnostics
+
+After motion settles, the Windows host can send a frame every 250 ms. Compare fps and Mbps while continuously scrolling the same page. On H.265, Auto uses the fastest supported cadence that preserves the picture available at 30 fps under the effective HEVC level. Sharp text requests 30 fps. Smooth keeps the requested cadence and may scale down. The panel shows both the requested rate and encoder cap. For example, level-id 93 at 60 fps can reduce a 1080p desktop to 960 × 540. Level-id 120 can fit 1080p at 30 fps and 123 can fit it at 60 fps.
+
+A receiver may retain cumulative counters across switches. Check the dropped-frame increment between samples and compare the RTP dimensions, video element and encoder input in `?debug=1`. Save decoded frame uses the video element dimensions. A mismatch alone cannot establish the amount of detail in the picture.
+
 ## Build
 
 Windows CI provisions the libraries with vcpkg and runs a synthetic encode/decode test. To reproduce the full build with classic vcpkg on Windows x64, run these commands in PowerShell from the repository root.

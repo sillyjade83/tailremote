@@ -1,3 +1,4 @@
+import { encoderLimits, inboundVideo, videoInterval } from './video-quality.js';
 import { codecLabel, codecOptions, capabilityText } from './video-codecs.js';
 import { api } from './api.js';
 import { displayModeControls, getDisplayModeVersion, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
@@ -638,22 +639,21 @@ export function installPanels({
         record[efficient] === true && 'power efficient',
         record.frameWidth && record.frameHeight && record.frameWidth + ' × ' + record.frameHeight,
         Number.isFinite(record.framesPerSecond) && Math.round(record.framesPerSecond) + ' fps',
-        count > 0 && seconds >= 0 && `${((seconds * 1000) / count).toFixed(1)} ms/f`,
+        previous && count > 0 && seconds >= 0 && `${((seconds * 1000) / count).toFixed(1)} ms/f`,
       );
     }
     async function readSender(session) {
       const record = await api('/api/sessions/' + encodeURIComponent(session.id) + '/stats');
       if (!isVisible(session)) return;
       notice.textContent = session.codecNotice || '';
-      sender.textContent = (record.encoderKind ? record.encoderKind + ' · ' : '') +
-        mediaReadout(
-          record,
-          'encoderImplementation',
-          'powerEfficientEncoder',
-          'totalEncodeTime',
-          'framesEncoded',
-          previousSender,
-        ) || 'Waiting for encoder…';
+      if (record.encoderImplementation !== previousSender?.encoderImplementation) previousSender = null;
+      sender.textContent = join(
+        record.encoderKind,
+        mediaReadout(record, 'encoderImplementation', 'powerEfficientEncoder',
+          'totalEncodeTime', 'framesEncoded', previousSender),
+        encoderLimits(record),
+        record.encoderFps && getPrefs()?.videoQuality,
+      ) || 'Waiting for encoder…';
       lastNetworkPath = record.networkPath || '';
       renderNetwork();
       previousSender = record;
@@ -661,17 +661,17 @@ export function installPanels({
     async function readReceiver(session) {
       const report = await session.pc.getStats();
       if (session !== getCurrent() || !panel.open || !details.isConnected) return;
-      const inbound = [...report.values()].find(
-        (r) => r.type === 'inbound-rtp' && r.kind === 'video',
-      );
+      const inbound = inboundVideo(report, session.activeCodec);
       if (!inbound) return;
       const codec = report.get(inbound.codecId)?.mimeType?.split('/')[1];
       if (codec && getPrefs()?.codec === 'auto')
         codecSelect.options[0].text = t('panel.automaticCodec', { codec });
       if (!details.open) return;
       const pair = report.get(report.get(inbound.transportId)?.selectedCandidatePairId);
-      const dt = previousReceiver ? (inbound.timestamp - previousReceiver.timestamp) / 1000 : 0;
-      const bits = (inbound.bytesReceived - previousReceiver?.bytesReceived) * 8;
+      const sample = videoInterval(inbound, previousReceiver);
+      const video = $('screen');
+      const sizeDiffers = video.videoWidth && inbound.frameWidth &&
+        (video.videoWidth !== inbound.frameWidth || video.videoHeight !== inbound.frameHeight);
       receiver.textContent = join(
         codec,
         mediaReadout(
@@ -680,14 +680,17 @@ export function installPanels({
           'powerEfficientDecoder',
           'totalDecodeTime',
           'framesDecoded',
-          previousReceiver,
+          sample.dt > 0 ? previousReceiver : null,
         ),
-        Number.isFinite(inbound.framesDropped) && `dropped ${inbound.framesDropped}`,
+        sizeDiffers && `video element ${video.videoWidth} × ${video.videoHeight}`,
+        !Number.isFinite(inbound.framesPerSecond) && Number.isFinite(sample.fps) && Math.round(sample.fps) + ' fps',
+        Number.isFinite(sample.drops) && `dropped +${sample.drops} since last sample`,
+        Number.isFinite(inbound.framesDropped) && `${inbound.framesDropped} total dropped`,
       );
       lastRttText = Number.isFinite(pair?.currentRoundTripTime)
         ? `${Math.round(pair.currentRoundTripTime * 1000)} ms RTT`
         : '';
-      lastMbpsText = dt > 0 && bits >= 0 ? (bits / 1e6 / dt).toFixed(1) + ' Mbps' : '';
+      lastMbpsText = Number.isFinite(sample.mbps) ? sample.mbps.toFixed(1) + ' Mbps' : '';
       renderNetwork();
       previousReceiver = inbound;
     }
