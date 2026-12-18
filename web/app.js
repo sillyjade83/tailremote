@@ -23,7 +23,6 @@ import {
 import {
   claimTab,
   clearConnectOverlay,
-  codecName,
   connect,
   current,
   initSession,
@@ -602,7 +601,6 @@ function startViewer() {
     getCurrent,
     save,
     streamMode,
-    codecName,
     selectDisplay,
     beginSelection,
     getSelectionGeneration,

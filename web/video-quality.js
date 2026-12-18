@@ -66,7 +66,7 @@ export function installVideoDebug(video, getZoom, getPolicy, getCurrent) {
   save.textContent = 'Save decoded frame';
   keyframe.textContent = 'Request keyframe';
   text.textContent = 'Waiting for video…';
-  box.append(text, save, keyframe, status);
+  box.append(save, keyframe, status, text);
   document.getElementById('viewer').append(box);
   keyframe.onclick = () => {
     status.textContent = getCurrent()?.sendRaw?.('request-keyframe') ? 'Requested' : 'Disconnected';

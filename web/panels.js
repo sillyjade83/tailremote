@@ -71,7 +71,6 @@ export function installPanels({
   getCurrent,
   save,
   streamMode,
-  codecName,
   selectDisplay,
   beginSelection,
   getSelectionGeneration,

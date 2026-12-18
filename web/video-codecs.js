@@ -146,7 +146,8 @@ export function liveVideo(session, { active, release, offer, post, notify, check
   return {
     start(wanted, next, answer) {
       remaining = codecChoices(rows, wanted).filter(c => c !== next);
-      accepted(answerCodec(answer.sdp) || next, wanted, '');
+      const actual = answerCodec(answer.sdp) || next;
+      accepted(actual, wanted, actual !== next ? codecLabel(next) + ' unavailable' : '');
     },
     change,
     failed() {

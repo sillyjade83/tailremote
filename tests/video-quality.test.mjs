@@ -77,7 +77,7 @@ test('PNG capture uses the decoded image size even when CSS scales the video', t
     },
   };
   installVideoDebug(video, () => null, videoPolicy, () => null);
-  children[1].onclick();
+  children.find(item => item.textContent === 'Save decoded frame').onclick();
   assert.deepEqual([canvas.width, canvas.height, mime], [1920, 1080, 'image/png']);
   assert.deepEqual(draw, [video, 0, 0, 1920, 1080]);
   assert.match(clicked, /1920x1080.*\.png$/);
