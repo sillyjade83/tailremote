@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { inputSender, installInput } from '../web/input.js';
+import { bindKeys } from '../web/keyboard.js';
 import { inputProtocol } from '../web/input-protocol.js';
 import { trackpadGain } from '../web/input-touch.js';
 
@@ -366,7 +367,7 @@ test('only the active reliable channel releases latched modifiers and repeats on
   const { input } = createStageHarness({ send: inputSender(current) });
 
   latch(input, 'ShiftLeft');
-  latch(input, 'AltLeft', 250);
+  tap(input, 'AltLeft', 250);
   input.pressKey('KeyZ');
   previous.dispatchEvent(new Event('close'));
   assert.equal(input.hasModifier('ShiftLeft'), true);
@@ -518,53 +519,137 @@ function latch(input, code, start = 0) {
   tap(input, code, start + 100);
 }
 
-test('the six momentary modifiers latch independently only on consecutive quick taps', t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
+test('every modifier waits for a valid lift, including after two seconds', t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   for (const code of ['ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'ShiftLeft', 'ShiftRight']) {
     const { input, sent } = createStageHarness();
-    input.pressKey(code, 0);
-    assert.equal(sent.length, 1);
-    assert.equal(input.hasModifier(code), true);
-    assert.equal(input.isLatched(code), false);
-    input.releaseKey(code, false, 251);
-    tap(input, code, 260);
+    const deck = new EventTarget();
+    deck.dataset = { code };
+    deck.closest = () => deck;
+    deck.classList = { contains: () => false, remove() {}, add() { assert.fail('unexpected press style'); } };
+    deck.setPointerCapture = () => {};
+    document.elementFromPoint = x => x < 20 ? deck : null;
+    bindKeys(deck, input);
+    const fire = (type, x = 10) => {
+      const event = Object.assign(new Event(type), { button: 0, pointerId: 1, clientX: x, clientY: 2 });
+      Object.defineProperty(event, 'timeStamp', { value: Date.now() });
+      deck.dispatchEvent(event);
+    };
+    for (const type of ['pointercancel', 'lostpointercapture', 'pointerup']) {
+      fire('pointerdown');
+      fire(type, 40);
+      fire('pointerup');
+      assert.equal(input.modifierState(code), 'off');
+    }
+    fire('pointerdown');
+    t.mock.timers.tick(2000);
+    assert.equal(sent.length, 0);
     assert.equal(input.hasModifier(code), false);
-    tap(input, code, 611); // 301 ms from release
-    assert.equal(input.hasModifier(code), false);
-    tap(input, code, 961, 250);
-    assert.equal(input.isLatched(code), true);
-    t.mock.timers.tick(5000);
-    assert.deepEqual(sent.map(e => e.action), ['down', 'up', 'down', 'up', 'down', 'up', 'down']);
-    tap(input, code, 6500);
-    assert.equal(input.hasModifier(code), false);
-    assert.equal(sent.at(-1).action, 'up');
-    input.pressKey(code, 6800);
-    input.releaseKey(code, true, 6810);
-    tap(input, code, 6900);
-    assert.equal(input.hasModifier(code), false);
+    fire('pointerup');
+    assert.equal(input.modifierState(code), 'one-shot');
+    assert.deepEqual(sent.map(e => e.action), ['down']);
+    fire('pointerdown');
+    fire('pointercancel');
+    assert.equal(input.modifierState(code), 'one-shot');
+    t.mock.timers.tick(301);
+    fire('pointerdown');
+    fire('pointerup');
+    assert.equal(input.modifierState(code), 'off');
+    assert.deepEqual(sent.map(e => e.action), ['down', 'up']);
   }
 });
 
-test('a different key, chord, long second press or cleanup interrupts the tap sequence', () => {
-  const { input } = createStageHarness();
+test('one-shot paste preserves the entire chord on the wire', () => {
+  const { input, sent } = createStageHarness();
   tap(input, 'ControlLeft', 0);
-  tap(input, 'ControlRight', 90);
-  tap(input, 'ControlLeft', 180);
+  tap(input, 'KeyV', 100);
+  assert.deepEqual(sent.map(e => [e.code, e.action]), [
+    ['ControlLeft', 'down'], ['KeyV', 'down'], ['KeyV', 'up'], ['ControlLeft', 'up'],
+  ]);
+});
+
+test('double tap at the boundary upgrades the first down without another wire event', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { input, sent } = createStageHarness();
+  tap(input, 'ControlRight', 0);
+  assert.equal(sent.length, 1);
+  tap(input, 'ControlRight', 300);
+  assert.equal(sent.length, 1);
+  t.mock.timers.tick(5000);
+  for (const time of [6000, 6500, 7000]) tap(input, 'KeyC', time);
+  assert.equal(input.modifierState('ControlRight'), 'latched');
+  tap(input, 'ControlRight', 7500);
+  assert.deepEqual(sent.map(e => e.modifiers), [2, 2, 2, 2, 2, 2, 2, 0]);
+});
+
+test('one-shots survive Fn and clear together after the first matching non-modifier up', () => {
+  for (const code of ['Backspace', 'Enter', 'ArrowUp', 'F1', 'Space', 'KeyA', 'Numpad5', 'ContextMenu']) {
+    const { input, sent } = createStageHarness();
+    tap(input, 'ControlLeft', 0);
+    tap(input, 'ShiftRight', 100);
+    input.releaseLayerKeys();
+    input.pressKey(code, 200);
+    assert.ok(input.hasModifier('ControlLeft') && input.hasModifier('ShiftRight'));
+    input.releaseKey(code, false, 250);
+    assert.deepEqual(sent.map(e => e.modifiers), [2, 3, 3, 3, 1, 0]);
+    assert.deepEqual(sent.map(e => e.action), ['down', 'down', 'down', 'up', 'up', 'up']);
+  }
+});
+
+test('a later release cannot consume a modifier armed after the press began', () => {
+  const { input, sent } = createStageHarness();
+  tap(input, 'ControlLeft', 0);
+  input.pressKey('Numpad7', 75);
+  tap(input, 'ShiftLeft', 100);
+  input.releaseKey('Numpad7', false, 160);
+  assert.equal(sent.at(-2).code, 'Numpad7');
+  assert.equal(input.modifierState('ShiftLeft'), 'one-shot');
   assert.equal(input.hasModifier('ControlLeft'), false);
-  tap(input, 'KeyC', 240);
-  tap(input, 'ControlLeft', 300);
-  assert.equal(input.hasModifier('ControlLeft'), false);
-  input.pressKey('ControlLeft', 410);
-  tap(input, 'KeyC', 450);
-  input.releaseKey('ControlLeft', false, 520);
-  assert.equal(input.hasModifier('ControlLeft'), false);
-  tap(input, 'ControlLeft', 550);
-  tap(input, 'ControlLeft', 650, 251);
-  assert.equal(input.hasModifier('ControlLeft'), false);
-  tap(input, 'ControlLeft', 950);
-  input.releaseAll();
-  tap(input, 'ControlLeft', 1050);
-  assert.equal(input.hasModifier('ControlLeft'), false);
+  tap(input, 'Home', 250);
+  assert.equal(input.hasModifier('ShiftLeft'), false);
+});
+
+test('remote mouse, trackpad and native taps consume one-shots after up and retain latches', t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  for (const mode of ['mouse', 'trackpad', 'direct']) {
+    const { input, sent, dispatchStage, dispatchWindow } = createStageHarness({
+      touchViewer: true, mode: () => mode, getProtocol: () => ({ contact: e => sent.push(e) }),
+    });
+    latch(input, 'ControlLeft');
+    tap(input, 'ShiftRight', 200);
+    if (mode === 'mouse') {
+      dispatchStage('mousedown');
+      assert.equal(sent.at(-1).modifiers, 3);
+      dispatchWindow('mouseup');
+    } else {
+      dispatchStage('touchstart', { targetTouches: [{ identifier: 4, clientX: 40, clientY: 40 }] });
+      dispatchStage('touchend', { targetTouches: [] });
+    }
+    assert.deepEqual(sent.map(e => e.action), ['down', 'down', 'down', 'up', 'up']);
+    assert.equal(sent.at(-1).code, 'ShiftRight');
+    assert.equal(input.modifierState('ControlLeft'), 'latched');
+    tap(input, 'AltRight', 400);
+    tap(input, 'Tab', 500);
+    assert.equal(sent.at(-1).modifiers, 2);
+    input.releaseAll();
+  }
+});
+
+test('cancelled or scrolling native touches leave the next tap armed', t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const { input, dispatchStage } = createStageHarness({
+    touchViewer: true, getProtocol: () => ({ contact: () => true }),
+  });
+  const event = { targetTouches: [{ identifier: 1, clientX: 35, clientY: 45 }] };
+  tap(input, 'AltLeft', 0);
+  dispatchStage('touchstart', event);
+  dispatchStage('touchcancel');
+  dispatchStage('touchstart', event);
+  dispatchStage('touchend', { targetTouches: [], changedTouches: [{ identifier: 1, clientX: 35, clientY: 105 }] });
+  assert.equal(input.modifierState('AltLeft'), 'one-shot');
+  dispatchStage('touchstart', event);
+  dispatchStage('touchend', { targetTouches: [] });
+  assert.equal(input.hasModifier('AltLeft'), false);
 });
 
 test('multiple latches survive keys and Fn, releasing each leaves the others down', () => {
@@ -574,21 +659,17 @@ test('multiple latches survive keys and Fn, releasing each leaves the others dow
   input.releaseLayerKeys();
   tap(input, 'Home', 1100);
   assert.equal(sent.at(-1).modifiers, 7);
-  assert.ok(codes.every(input.isLatched));
+  assert.ok(codes.every(code => input.modifierState(code) === 'latched'));
   for (const [i, code] of codes.entries()) {
     tap(input, code, 1200 + i * 100);
     assert.equal(sent.at(-1).action, 'up');
     assert.equal(sent.at(-1).modifiers, [5, 1, 1, 0][i]);
-    assert.ok(codes.slice(i + 1).every(input.isLatched));
+    assert.ok(codes.slice(i + 1).every(code => input.modifierState(code) === 'latched'));
   }
 });
 
-test('holding a modifier applies to clicks and Win still clears after one chord', () => {
-  const { input, sent, dispatchStage } = createStageHarness();
-  input.pressKey('ControlRight', 0);
-  dispatchStage('mousedown');
-  assert.equal(sent.at(-1).modifiers, 2);
-  input.releaseKey('ControlRight', false, 500);
+test('Win still clears after one chord', () => {
+  const { input, sent } = createStageHarness();
   tap(input, 'MetaLeft', 600);
   tap(input, 'KeyR', 700);
   assert.equal(input.hasModifier('MetaLeft'), false);
@@ -625,7 +706,7 @@ test('window blur releases native touch and all held virtual keys once', () => {
     touchViewer: true, getProtocol: () => ({ contact: event => contacts.push(event) }),
   });
   dispatchStage('touchstart', { targetTouches: [{ identifier: 4, clientX: 40, clientY: 40 }] });
-  input.pressKey('ShiftLeft');
+  tap(input, 'ShiftLeft', 0);
   input.pressKey('KeyR');
   dispatchWindow('blur');
   input.releaseAll();
@@ -633,7 +714,7 @@ test('window blur releases native touch and all held virtual keys once', () => {
   assert.deepEqual(sent.filter(e => e.action === 'up').map(e => e.code).sort(), ['KeyR','ShiftLeft']);
 });
 
-for (const reason of ['disconnect', 'keys disabled', 'visibilitychange', 'pagehide', 'blur']) {
+for (const reason of ['disconnect', 'keys disabled', 'visibilitychange', 'pagehide', 'blur', 'keyboard hide']) {
   test(reason + ' releases all held and latched keys and stops repeats', t => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const { input, sent, dispatchWindow, dispatchDocument } = createStageHarness();
@@ -641,9 +722,11 @@ for (const reason of ['disconnect', 'keys disabled', 'visibilitychange', 'pagehi
     latch(input, 'ControlRight');
     latch(input, 'AltLeft', 250);
     sent.length = 0;
-    input.pressKey('ShiftLeft');
+    tap(input, 'ShiftLeft', 500);
     input.pressKey('Backspace');
+    input.pressKey('AltRight');
     if (reason === 'disconnect') input.setCapabilities(null);
+    else if (reason === 'keyboard hide') input.releaseAll();
     else if (reason === 'keys disabled') input.setCapabilities({ keys: false });
     else if (reason === 'visibilitychange') {
       dispatchDocument(reason);
@@ -656,14 +739,15 @@ for (const reason of ['disconnect', 'keys disabled', 'visibilitychange', 'pagehi
     assert.deepEqual(sent.filter(e => e.action === 'up').map(e => e.code).sort(),
       ['AltLeft', 'Backspace', 'ControlRight', 'ShiftLeft']);
     input.releaseKey('Backspace');
-    input.releaseKey('ShiftLeft');
+    input.releaseKey('AltRight');
+    assert.equal(input.hasModifier('AltRight'), false);
     input.releaseAll();
     t.mock.timers.tick(1000);
     assert.equal(sent.length, 6);
   });
 }
 
-test('long modifier hold releases without latching even without a chord', t => {
+test('Win keeps its original duration behavior', t => {
   const { input, sent } = createStageHarness();
   let now = 0;
   t.mock.method(performance, 'now', () => now);
