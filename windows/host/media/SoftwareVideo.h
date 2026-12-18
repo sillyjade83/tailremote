@@ -1,6 +1,8 @@
 #pragma once
 #include "Encoder.h"
+#include <vpx/vpx_encoder.h>
 #include <vpx/vp8cx.h>
+#include <aom/aom_encoder.h>
 #include <aom/aomcx.h>
 
 namespace tv {

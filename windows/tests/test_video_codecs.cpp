@@ -1,5 +1,7 @@
 #include "media/Encoder.h"
+#include <vpx/vpx_decoder.h>
 #include <vpx/vp8dx.h>
+#include <aom/aom_decoder.h>
 #include <aom/aomdx.h>
 #include <vector>
 
