@@ -1,3 +1,4 @@
+import { validCodec } from './video-codecs.js';
 import { videoPolicy } from './video-quality.js';
 import { running } from './build.js';
 import { verifyViewer, watchViewer } from './version.js';
@@ -193,14 +194,16 @@ function startViewer() {
     try {
       if (!session.audio) {
         sound.disabled = true;
-        session.pc.addTransceiver('audio', { direction: 'recvonly' });
-        await session.pc.setLocalDescription(await session.pc.createOffer());
-        const answer = await api('/api/sessions/' + encodeURIComponent(session.id) + '/audio', 'POST', {
-          sdp: session.pc.localDescription.sdp,
+        await session.negotiate(async () => {
+          session.pc.addTransceiver('audio', { direction: 'recvonly' });
+          await session.pc.setLocalDescription(await session.pc.createOffer());
+          const answer = await api('/api/sessions/' + encodeURIComponent(session.id) + '/audio', 'POST', {
+            sdp: session.pc.localDescription.sdp,
+          });
+          if (current !== session) return;
+          await session.pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
+          session.audio = true;
         });
-        if (current !== session) return;
-        await session.pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
-        session.audio = true;
       }
       const playbackError = await playing;
       if (playbackError) throw playbackError;
@@ -382,8 +385,7 @@ function startViewer() {
     }
     prefs.videoQuality = streamMode(prefs).videoQuality;
     prefs.fps = streamMode(prefs).fps;
-    const hostCodecs = Array.isArray(host.codecs) ? host.codecs : [];
-    if (prefs.codec !== 'auto' && !hostCodecs.includes(prefs.codec)) prefs.codec = 'auto';
+    prefs.codec = validCodec(prefs.codec);
     localStorage.setItem('tailremote.lastDisplay', display.id);
     const path = '/display/' + encodeURIComponent(display.id);
     if (push) history.pushState(null, '', path);

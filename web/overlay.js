@@ -227,6 +227,11 @@ export function initOverlay({
           api('/api/sessions/' + encodeURIComponent(session.id) + '/stats')
             .then((rec) => {
               if (getCurrent() !== session) return;
+              if (rec.encoderKind === 'software' && session.encoderKind !== 'software') {
+                session.codecNotice = (session.codecNotice || '') + ' · Software encoder active, higher CPU use';
+                getTransfer?.()?.showToast(session.codecNotice, 6000);
+              }
+              session.encoderKind = rec.encoderKind;
               videoDebug?.host(session, rec);
               hudPath = rec.networkPath || '';
               setRevealRelayState(hudPath);

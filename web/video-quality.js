@@ -1,3 +1,5 @@
+import { capabilityText } from './video-codecs.js';
+
 // The sender is a native encoder. These are policy names, not browser
 // RTCRtpSender properties. The existing bandwidth estimator owns the target.
 export function videoPolicy(prefs, availableFps = 60) {
@@ -49,6 +51,7 @@ export function videoReadout(report, previous, layout, policy, host) {
     'Policy ' + policy.videoQuality + ' · ' + policy.degradationPreference + ' · ' + policy.contentHint,
     'Request ' + policy.fps + ' fps / ' + (policy.maxBitrateMbps ?? 'auto') + ' Mbps · host target/max '
       + rate(host?.targetBitrate) + '/' + rate(host?.maxBitrate) + ' Mbps',
+    host?.encoderKind && 'Encoder ' + host.encoderKind + ' · ' + (host.encoderImplementation || '—'),
     host?.videoDebug || '',
   ].filter(Boolean).join('\n');
 }
@@ -106,6 +109,7 @@ export function installVideoDebug(video, getZoom, getPolicy, getCurrent) {
         width: rect.width, height: rect.height, dpr: window.devicePixelRatio,
         scale: getZoom()?.scale ?? 1, fit: getComputedStyle(video).objectFit, videoWidth: video.videoWidth,
       }, getPolicy(), host?.session === session ? host.record : null);
+      text.textContent += '\n' + [session.codecNotice, capabilityText(session.videoCapabilities)].filter(Boolean).join('\n');
       previous = inbound;
       owner = session;
     },

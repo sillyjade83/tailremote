@@ -1,3 +1,4 @@
+import { codecLabel, codecOptions, capabilityText } from './video-codecs.js';
 import { api } from './api.js';
 import { displayModeControls, getDisplayModeVersion, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
 import { t } from './i18n.js';
@@ -393,6 +394,10 @@ export function installPanels({
     if (key === 'codec') onCodecChange?.();
     save();
     refreshBadges();
+    if (key === 'codec' && getCurrent()?.liveVideo) {
+      getCurrent().liveVideo.change(value);
+      return;
+    }
     connect();
   }
 
@@ -500,18 +505,29 @@ export function installPanels({
     const details = el('details');
     const summary = el('summary', t('panel.advanced'));
     details.append(summary);
-    const browserCodecs = window.RTCRtpReceiver?.getCapabilities?.('video')?.codecs;
-    const supported = (getHost().codecs || []).filter(
-      (c) => !browserCodecs || browserCodecs.some((b) => codecName(b.mimeType) === codecName(c)),
-    );
+    const rows = getCurrent()?.videoCapabilities || [];
+    const options = codecOptions.map(codec => {
+      const row = rows.find(r => r.codec === codec);
+      const hint = !row?.server ? 'host unavailable' : !row.available ? 'decoder unavailable' :
+        row.software ? 'software · higher CPU' : '';
+      return [codec, codecLabel(codec) + (hint ? ' · ' + hint : '')];
+    });
     const codecRow = selectField(
       details,
       t('panel.codec'),
-      [['auto', t('panel.automatic')], ...supported.map((c) => [c, c])],
+      [['auto', t('panel.automatic')], ...options],
       prefs.codec,
       (v) => preference('codec', v),
     );
     const codecSelect = codecRow.querySelector('select');
+    for (const option of codecSelect.options) {
+      if (option.value !== 'auto') option.disabled = !rows.some(r => r.codec === option.value && r.available);
+    }
+    const notice = el('div', getCurrent()?.codecNotice || '');
+    notice.setAttribute('role', 'status');
+    const capabilities = el('div', capabilityText(rows));
+    capabilities.style.cssText = 'white-space:pre-line;font-size:12px;overflow-wrap:anywhere';
+    details.append(notice, capabilities);
     const readings = el('dl', null, 'readings');
     function reading(label) {
       const value = el('dd', 'Waiting for media…');
@@ -620,7 +636,7 @@ export function installPanels({
       const seconds = record[timeKey] - (previous?.[timeKey] ?? 0);
       return join(
         record[implementation],
-        record[efficient] === true && 'HW',
+        record[efficient] === true && 'power efficient',
         record.frameWidth && record.frameHeight && record.frameWidth + ' × ' + record.frameHeight,
         Number.isFinite(record.framesPerSecond) && Math.round(record.framesPerSecond) + ' fps',
         count > 0 && seconds >= 0 && `${((seconds * 1000) / count).toFixed(1)} ms/f`,
@@ -629,7 +645,8 @@ export function installPanels({
     async function readSender(session) {
       const record = await api('/api/sessions/' + encodeURIComponent(session.id) + '/stats');
       if (!isVisible(session)) return;
-      sender.textContent =
+      notice.textContent = session.codecNotice || '';
+      sender.textContent = (record.encoderKind ? record.encoderKind + ' · ' : '') +
         mediaReadout(
           record,
           'encoderImplementation',
