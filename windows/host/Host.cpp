@@ -402,7 +402,6 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
             directBindPending.store(true, std::memory_order_release);
         }
     }
-    rtc.startHevcProbe();
     if (test) refresh();
     std::jthread maintenance([&](std::stop_token stop){
         if (!test && !stop.stop_requested() && !quitting) refresh();
@@ -416,7 +415,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                 {
                     std::lock_guard lock(mutex);
                     for (const auto& [k, active] : sessions) {
-                        active.session->expireTouch();
+                        active.session->expireInput();
                         auto d = active.session->diagnostics();
                         if (!d.error.empty()) {
                             lastSessionError = d.error;
@@ -472,11 +471,6 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                 } else {
                     directBindPending.store(false, std::memory_order_release);
                 }
-            }
-            if (!test && ticks == 75 && !rtc.hevcSupported()) {
-                HRESULT hrCom = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-                rtc.ensureHevcSupported();
-                if (SUCCEEDED(hrCom)) CoUninitialize();
             }
             if (!test && (ticks == 50 || ticks % 108000 == 0)) {
                 updaterMgr.checkAsync(resolvedLanguage(), skippedUpdateVersion());

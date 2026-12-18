@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { inputSender, installInput } from '../web/input.js';
+import { inputProtocol } from '../web/input-protocol.js';
 import { trackpadGain } from '../web/input-touch.js';
 
 function createStageHarness(extraOpts = {}) {
@@ -619,4 +620,81 @@ test('disconnect and display changes terminate native contact and discard late u
     dispatchStage('touchend', { targetTouches: [] });
     assert.deepEqual(contacts.map(c => c.action), ['down', 'cancel']);
   }
+});
+
+for (const reason of ['disconnect', 'visibilitychange', 'pagehide', 'blur', 'stage blur',
+  'mode switch', 'keyboard toggle', 'pointercancel', 'touchcancel', 'channel close']) {
+  test('Trackpad releases once and cancels pending timers on ' + reason, t => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    for (const held of [false, true]) {
+      const frames = [];
+      const channel = new EventTarget();
+      channel.readyState = 'open';
+      channel.send = frame => frames.push(typeof frame === 'string' ? JSON.parse(frame).type : new Uint8Array(frame)[0]);
+      let mode = 'trackpad';
+      const h = createStageHarness({ touchViewer: true, mode: () => mode, send: inputSender(channel) });
+      const touch = { targetTouches: [{ clientX: 320, clientY: 310 }] };
+      h.dispatchStage('touchstart', touch);
+      t.mock.timers.tick(held ? 350 : 349);
+      assert.deepEqual(frames, held ? [2] : []);
+      if (held) {
+        t.mock.timers.tick(1000);
+        assert.deepEqual(frames, [2, 'PointerHold']);
+      }
+      switch (reason) {
+        case 'disconnect': h.input.setCapabilities(null); break;
+        case 'visibilitychange':
+          document.hidden = true;
+          h.dispatchDocument(reason);
+          break;
+        case 'mode switch': h.input.releaseAll(); mode = 'direct'; break;
+        case 'keyboard toggle': h.input.releaseAll(); break;
+        case 'stage blur': h.dispatchStage('blur'); break;
+        case 'touchcancel':
+        case 'pointercancel': h.dispatchStage(reason, { pointerType: 'touch' }); break;
+        case 'channel close':
+          channel.readyState = 'closed';
+          channel.dispatchEvent(new Event('close'));
+          channel.readyState = 'open';
+          break;
+        default: h.dispatchWindow(reason);
+      }
+      t.mock.timers.tick(7000);
+      h.dispatchStage('touchend', { targetTouches: [] });
+      h.input.releaseAll();
+      // An already closed channel cannot deliver UP. The host releases that session.
+      assert.deepEqual(frames, !held ? [] : reason === 'channel close' ? [2, 'PointerHold'] : [2, 'PointerHold', 3]);
+    }
+  });
+}
+
+test('a rejected swipe cancels motion and heartbeat, resets in order and accepts a fresh tap', t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const sent = [], errors = [];
+  const { input, dispatchStage } = createStageHarness({ touchViewer: true, getProtocol: () => protocol });
+  const protocol = inputProtocol({ readyState: 'open', send: s => sent.push(JSON.parse(s)) },
+    (next, error) => { input.setCapabilities(next); if (error) errors.push(error); });
+  const hello = { type: 'InputCapabilities', v: 2, nativeTouch: true, maxContacts: 1, keys: true, epoch: 1 };
+  protocol.open();
+  protocol.receive(hello);
+  const event = { targetTouches: [{ identifier: 4, clientX: 40, clientY: 40 }] };
+  dispatchStage('touchstart', event);
+  dispatchStage('touchmove', event);
+  const rejection = { type: 'TouchError', v: 2, error: 'update', win32: 87, epoch: 1 };
+  protocol.receive(rejection);
+  protocol.receive(rejection);
+  t.mock.timers.tick(1);
+  assert.equal(sent.at(-1).recoverTouch, true);
+  protocol.receive({ type: 'TouchGeometry', v: 2, epoch: 2 });
+  protocol.receive({ ...hello, epoch: 3 });
+  t.mock.timers.tick(3000);
+  dispatchStage('touchend', { targetTouches: [] });
+  dispatchStage('touchstart', event);
+  protocol.receive(rejection);
+  protocol.receive({ type: 'TouchGeometry', v: 2, epoch: 2 });
+  dispatchStage('touchend', { targetTouches: [] });
+  assert.deepEqual(sent.map(m => m.action || m.type), ['InputHello', 'down', 'cancel', 'InputHello', 'down', 'up']);
+  assert.deepEqual(sent.filter(m => m.action).map(m => m.epoch), [1, 1, 3, 3]);
+  assert.deepEqual(errors, []);
+  protocol.close();
 });

@@ -62,6 +62,58 @@ int testSwipe(HWND target) {
         std::printf("UNAVAILABLE %s\n", caps.c_str());
         return 2;
     }
+    if (local) {
+        // Same session and slot before, inside and after a borderless viewer.
+        auto tap = [&](HWND expected) {
+            const int y = area.top + (area.bottom - area.top) / 2;
+            if (GetForegroundWindow() != expected || GetAncestor(WindowFromPoint({x, y}), GA_ROOT) != expected ||
+                x < 0 || x >= w || y < 0 || y >= h) {
+                std::puts("SKIP viewer target not in foreground or covered");
+                return 2;
+            }
+            const auto before = ups;
+            for (const char* action : {"down", "up"}) {
+                char frame[192];
+                std::snprintf(frame, sizeof frame,
+                    R"({"type":"TouchInput","v":2,"id":7,"action":"%s","x":%.9f,"y":%.9f})",
+                    action, double(x) / (w - 1), double(y) / (h - 1));
+                auto result = input.receive(frame);
+                if (result.find("TouchResult") == std::string::npos) {
+                    std::printf("FAILED viewer %s %s\n", action, result.c_str());
+                    return 1;
+                }
+                pump(50);
+            }
+            pump(100);
+            if (ups != before + 1 || downs != ups || cancels) {
+                std::printf("FAILED viewer down=%u up=%u cancel=%u\n", downs, ups, cancels);
+                return 1;
+            }
+            return 0;
+        };
+        if (int rc = tap(target)) return rc;
+        HWND viewer = CreateWindowExW(WS_EX_TOPMOST, L"TailRemoteSwipe", L"TailRemote viewer",
+            WS_POPUP | WS_VISIBLE, 0, 0, w, h, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (!viewer) return 1;
+        SetForegroundWindow(viewer);
+        pump(200);
+        if (int rc = tap(viewer)) return rc;
+        // Exercise actual reinitialization after a deliberately orphaned UP.
+        const auto orphan = input.receive(R"({"type":"TouchInput","v":2,"action":"up","id":7,"epoch":1,"x":0.5,"y":0.5})");
+        if (orphan.find("TouchError") == std::string::npos) return 1;
+        auto reset = input.receive(R"({"type":"InputHello","v":2,"recoverTouch":true,"touchDebug":true})");
+        if (reset.find("\"nativeTouch\":true") == std::string::npos) {
+            std::printf("FAILED viewer reset %s\n", reset.c_str());
+            return 1;
+        }
+        if (int rc = tap(viewer)) return rc;
+        DestroyWindow(viewer);
+        SetForegroundWindow(target);
+        pump(200);
+        if (int rc = tap(target)) return rc;
+        std::puts("PASS borderless viewer taps and reset");
+        downs = moves = ups = cancels = 0;
+    }
     for (int i = 0; i <= 25; ++i) {
         const int y = start - distance * (i == 25 ? 24 : i) / 24;
         if (GetForegroundWindow() != target || GetAncestor(WindowFromPoint({x, y}), GA_ROOT) != target ||

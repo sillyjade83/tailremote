@@ -232,8 +232,8 @@ void Session::syncAudioLocked(bool wantAudio) {
 
 bool Session::answer(const std::string& offer, const std::string& ip, bool audio,
                      std::string& sdpOut, std::string& errOut,
-                     const std::string& codec, const std::string& preferredCodec, bool direct,
-                     int hevcLevel, int maxWidth, int maxHeight) {
+                     const std::string& codec, const std::string& /*preferredCodec*/, bool direct,
+                     int /*hevcLevel*/, int maxWidth, int maxHeight) {
     std::lock_guard lock(negotiation_);
     if (!transport_) {
         errOut = "Session is closed";
@@ -267,12 +267,7 @@ bool Session::answer(const std::string& offer, const std::string& ip, bool audio
     if (!offered_.load(std::memory_order_acquire)) {
         const std::string requested = toUpperAscii(codec);
         const bool autoSelect = requested.empty() || requested == "AUTO";
-        const std::string prefUpper = toUpperAscii(preferredCodec);
-        const bool asksH265 = (!autoSelect && (requested == "H265" || requested == "HEVC")) ||
-                              (autoSelect && (prefUpper == "H265" || prefUpper == "HEVC"));
-        const bool hasHevc = asksH265 ? rtc_.ensureHevcSupported() : rtc_.hevcSupported();
-        const bool wantH265 = asksH265 && hasHevc;
-        if (!autoSelect && (requested == "H265" || requested == "HEVC") && !hasHevc) {
+        if (!autoSelect && requested != "H264") {
             errOut = "Unsupported host codec: " + requested;
             return false;
         }
@@ -281,7 +276,7 @@ bool Session::answer(const std::string& offer, const std::string& ip, bool audio
             return false;
         }
 
-        tailrtc_set_preferred_codec(transport_, wantH265 ? "H265" : "H264");
+        tailrtc_set_preferred_codec(transport_, "H264");
         const bool tailscaleOnly = !direct && ip != "127.0.0.1" && ip != "::1";
         tailrtc_set_tailscale_only(transport_, tailscaleOnly ? 1 : 0);
         tailrtc_set_bitrate_limits(transport_, 300000u, static_cast<uint32_t>(std::max(300000, maxBitrate_)));
@@ -300,17 +295,18 @@ bool Session::answer(const std::string& offer, const std::string& ip, bool audio
         tailrtc_stats_t st{};
         tailrtc_get_stats(transport_, &st);
         negotiatedCodec_ = st.negotiated_codec;
-        const VideoCodec encCodec = (negotiatedCodec_ == TAILRTC_CODEC_H265) ? VideoCodec::H265 : VideoCodec::H264;
+        const VideoCodec encCodec = VideoCodec::H264;
         const H264Profile h264Profile = h264ProfileFromLevelId(st.negotiated_profile_level_id);
-        const CaptureLimits limits = (encCodec == VideoCodec::H265)
-            ? resolveHevcLimits(st.negotiated_fmtp, hevcLevel)
-            : resolveH264Limits(st.negotiated_profile_level_id);
+        const CaptureLimits limits = resolveH264Limits(st.negotiated_profile_level_id);
         fitPolicy_ = CaptureFitPolicy{limits, maxWidth, maxHeight};
         const int nativeW = std::max(2, static_cast<int>(std::max<LONG>(0, display_.bounds.right - display_.bounds.left)));
         const int nativeH = std::max(2, static_cast<int>(std::max<LONG>(0, display_.bounds.bottom - display_.bounds.top)));
         const PixelSize fitted = fittedPixelSize(nativeW, nativeH, fps_, fitPolicy_.limits,
                                                  fitPolicy_.maxWidth, fitPolicy_.maxHeight);
-        startBitrate_ = std::clamp(int(double(fitted.width) * double(fitted.height) * fps_ * 0.06), 1500000, 16000000);
+        // Sharp text normally halves capture FPS. Preserve the 60 Hz start
+        // budget per second on direct links, without raising the WAN floor.
+        const int budgetFps = direct && stats->quality.load() == VideoQuality::Sharp ? std::max(60, fps_) : fps_;
+        startBitrate_ = std::clamp(int(double(fitted.width) * double(fitted.height) * budgetFps * 0.06), 1500000, 16000000);
         startVideoLocked(encCodec, h264Profile, fitPolicy_);
         syncAudioLocked(audio && st.audio_enabled != 0);
     } else {
@@ -338,6 +334,7 @@ bool Session::answer(const std::string& offer, const std::string& ip, bool audio
 }
 
 void Session::configureStream(int fps, int cap) {
+    const int previousCap = maxBitrate_;
     fps_ = fps;
     maxBitrate_ = cap;
     maxBitrateAtomic_.store(cap, std::memory_order_relaxed);
@@ -349,11 +346,11 @@ void Session::configureStream(int fps, int cap) {
     if (transport_) {
         tailrtc_set_bitrate_limits(transport_, 300000u, static_cast<uint32_t>(clampedCap));
     }
-    {
+    // A live FPS change must not reset a healthy LAN estimate or overshoot
+    // a congested path. TailRTC only notifies when its target changes.
+    if (cap < previousCap) {
         std::lock_guard lock(videoMutex_);
-        if (video_) {
-            video_->setTargetBitrate(std::min(startBitrate_, cap));
-        }
+        if (video_) video_->setTargetBitrate(std::min(lastTargetBitrate_.load(), clampedCap));
     }
     std::lock_guard lock(stats->mutex);
     stats->captureFps.store(fps, std::memory_order_relaxed);

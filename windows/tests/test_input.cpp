@@ -27,9 +27,19 @@ struct RecordedSink {
     std::vector<INPUT> events;
     std::vector<POINTER_INFO> contacts;
     bool failUp = false;
+    UINT32 failFlag = 0;
+    unsigned resets = 0;
+    static DWORD reset(void* ctx) {
+        ++static_cast<RecordedSink*>(ctx)->resets;
+        return ERROR_SUCCESS;
+    }
     static bool touch(void* ctx, const POINTER_TOUCH_INFO& info) {
         auto* sink = static_cast<RecordedSink*>(ctx);
         sink->contacts.push_back(info.pointerInfo);
+        if (info.pointerInfo.pointerFlags & sink->failFlag) {
+            sink->failFlag = 0;
+            return false;
+        }
         return !(sink->failUp && info.pointerInfo.pointerFlags == POINTER_FLAG_UP);
     }
     static void callback(void* ctx, UINT count, const INPUT* ev) {
@@ -109,7 +119,7 @@ void testNegotiatedInput() {
     CHECK(sink.contacts.back().pointerFlags == POINTER_FLAG_UP);
     for (const auto& pi : sink.contacts) CHECK(pi.pointerId == 0 && pi.pointerType == PT_TOUCH);
     CHECK(input.receive(down).empty());
-    input.expireTouch(GetTickCount64() + 2100);
+    input.expireInput(GetTickCount64() + 2100);
     CHECK(sink.contacts.back().pointerFlags == (POINTER_FLAG_CANCELED | POINTER_FLAG_UP));
     CHECK(input.receive(down).empty());
     input.release();
@@ -171,6 +181,69 @@ void testTouchEpochAndTrace() {
     auto late = input.receive(R"({"type":"TouchInput","v":2,"action":"update","id":0,"epoch":2,"x":0.5,"y":0.5})");
     CHECK(late.find("TouchError") != std::string::npos);
     CHECK(sink.contacts.size() == 5);
+}
+
+void testTouchRecovery() {
+    constexpr auto hello = R"({"type":"InputHello","v":2})";
+    constexpr auto reset = R"({"type":"InputHello","v":2,"recoverTouch":true})";
+    auto frame = [](const char* action, unsigned epoch) {
+        return std::string(R"({"type":"TouchInput","v":2,"id":7,"x":0.25,"y":0.4,"action":")")
+            + action + R"(","epoch":)" + std::to_string(epoch) + "}";
+    };
+    for (UINT32 flag : {POINTER_FLAG_DOWN, POINTER_FLAG_UPDATE, POINTER_FLAG_UP}) {
+        RecordedSink sink;
+        Input input({0, 0, 640, 480}, RecordedSink::callback, &sink, RecordedSink::touch, RecordedSink::reset);
+        input.receive(hello);
+        sink.failFlag = flag;
+        if (flag != POINTER_FLAG_DOWN) CHECK(input.receive(frame("down", 1)).empty());
+        const auto error = input.receive(frame(flag == POINTER_FLAG_DOWN ? "down" :
+            flag == POINTER_FLAG_UP ? "up" : "update", 1));
+        CHECK(error.find("TouchError") != std::string::npos);
+        CHECK(error.find("\"active\":-1") != std::string::npos);
+        if (flag != POINTER_FLAG_DOWN) CHECK(sink.contacts.back().pointerFlags & POINTER_FLAG_CANCELED);
+        CHECK(input.receive(frame("up", 1)).find("TouchGeometry") != std::string::npos);
+        CHECK(input.receive(reset).find("\"epoch\":3") != std::string::npos);
+        CHECK(sink.resets == 1);
+        CHECK(input.receive(frame("down", 3)).empty());
+        CHECK(input.receive(frame("cancel", 1)).find("TouchGeometry") != std::string::npos);
+        CHECK(input.receive(frame("up", 3)).empty());
+        CHECK(sink.contacts.back().pointerFlags == POINTER_FLAG_UP);
+        input.receive(reset);
+        input.receive(reset);
+        CHECK(input.receive(reset).find("\"nativeTouch\":false") != std::string::npos);
+        CHECK(sink.resets == 3);
+    }
+    {
+        RecordedSink sink;
+        Input input({0, 0, 640, 480}, RecordedSink::callback, &sink, RecordedSink::touch, RecordedSink::reset);
+        Input peer({0, 0, 640, 480}, RecordedSink::callback, &sink, RecordedSink::touch, RecordedSink::reset);
+        input.receive(hello);
+        peer.receive(hello);
+        CHECK(input.receive(frame("down", 1)).empty());
+        CHECK(peer.receive(reset).find("\"nativeTouch\":false") != std::string::npos);
+        CHECK(sink.resets == 0);
+        CHECK(input.receive(frame("down", 1)).find("\"error\":\"contact\"") != std::string::npos);
+        CHECK(sink.contacts.back().pointerFlags & POINTER_FLAG_CANCELED);
+        CHECK(input.receive(reset).find("\"nativeTouch\":true") != std::string::npos);
+        CHECK(input.receive(frame("down", 3)).empty());
+        CHECK(input.receive(frame("up", 3)).empty());
+    }
+    for (bool swipe : {false, true}) {
+        RecordedSink sink;
+        Input input({0, 0, 640, 480}, RecordedSink::callback, &sink, RecordedSink::touch, RecordedSink::reset);
+        input.receive(hello);
+        CHECK(input.receive(frame("down", 1)).empty());
+        if (swipe) CHECK(input.receive(frame("update", 1)).empty());
+        sink.failFlag = POINTER_FLAG_CANCELED;
+        CHECK(input.setBounds({-1920, 0, 0, 1080}, true).find("\"epoch\":2") != std::string::npos);
+        CHECK(sink.contacts.back().pointerFlags & POINTER_FLAG_CANCELED);
+        CHECK(sink.failFlag == 0);
+        CHECK(input.receive(frame("up", 1)).find("TouchGeometry") != std::string::npos);
+        CHECK(input.receive(frame("down", 2)).empty());
+        CHECK(sink.contacts.back().ptPixelLocation.x == -1440);
+        CHECK(input.receive(frame("up", 2)).empty());
+        CHECK(sink.resets == 0); // A geometry notification alone needs no API reset.
+    }
 }
 
 void testScanCodeMapping() {
@@ -406,6 +479,41 @@ void testMouseButtonsAndXButtons() {
     CHECK(sink.events.size() == 2);
     CHECK(sink.events[0].mi.dwFlags == MOUSEEVENTF_XUP && sink.events[0].mi.mouseData == XBUTTON1);
     CHECK(sink.events[1].mi.dwFlags == MOUSEEVENTF_XUP && sink.events[1].mi.mouseData == XBUTTON2);
+}
+
+void testDragLifetime() {
+    RecordedSink sink;
+    const RECT bounds{0, 0, 1920, 1080};
+    const auto down = makeBinaryMouseButton(true, 0);
+    {
+        Input input(bounds, &RecordedSink::callback, &sink);
+        input.receiveBinary(down.data(), down.size());
+        CHECK(sink.events.back().mi.dwFlags == MOUSEEVENTF_LEFTDOWN);
+        sink.clear();
+        input.receive(R"({"type":"PointerHold","v":2})");
+        input.expireInput(GetTickCount64() + 3000);
+        CHECK(sink.events.empty());
+        input.expireInput(GetTickCount64() + 5100);
+        CHECK(sink.events.size() == 1 && sink.events[0].mi.dwFlags == MOUSEEVENTF_LEFTUP);
+        sink.clear();
+        input.receive(R"({"type":"PointerHold","v":2})");
+        input.expireInput(GetTickCount64() + 10000);
+        input.release();
+        CHECK(sink.events.empty());
+
+        input.receive(makeJsonMouseButton(true, 0));
+        sink.clear();
+        input.setBounds(bounds, true);
+        CHECK(sink.events.size() == 1 && sink.events[0].mi.dwFlags == MOUSEEVENTF_LEFTUP);
+        input.receiveBinary(down.data(), down.size());
+        sink.clear();
+        input.release(); // Session::onDisconnectedCb and Session::stop
+        input.release();
+        CHECK(sink.events.size() == 1 && sink.events[0].mi.dwFlags == MOUSEEVENTF_LEFTUP);
+        input.receiveBinary(down.data(), down.size());
+        sink.clear();
+    }
+    CHECK(sink.events.size() == 1 && sink.events[0].mi.dwFlags == MOUSEEVENTF_LEFTUP);
 }
 
 struct ScopedKeyboardLayout {
@@ -732,9 +840,11 @@ int main(int argc, char** argv) {
     }
     testNegotiatedInput();
     testTouchEpochAndTrace();
+    testTouchRecovery();
     testScanCodeMapping();
     testHeldKeysRepeatReleaseAndMalformed();
     testMouseButtonsAndXButtons();
+    testDragLifetime();
     testLayoutTranslationMatrix();
     if (argc > 1 && std::strcmp(argv[1], "--live") == 0) {
         testLiveSendInput();

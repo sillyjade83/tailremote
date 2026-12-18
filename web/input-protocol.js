@@ -24,7 +24,8 @@ export function inputProtocol(channel, onChange, debug) {
   let seq = 0;
   let pending;
   let closed = false;
-  let helloTimer;
+  let helloTimer, recoveryTimer;
+  let recovery, attempts = [];
 
   function publish(next, error) {
     features = next;
@@ -51,11 +52,36 @@ export function inputProtocol(channel, onChange, debug) {
     else resolve();
   }
 
+  // A new hello is an ordered barrier after CANCEL, never a replay of the tap.
+  // Bound both a burst of rejected gestures and retries of a single reset.
+  function retryTouch(failure) {
+    clearTimeout(recoveryTimer);
+    const now = Date.now();
+    attempts = attempts.filter(time => now - time < 5000);
+    if (attempts.length >= 3 || recovery.count >= 3) {
+      recovery.paused = true;
+      publish(features, 'Native touch rejected (' + recovery.reason + ', ' + failure + '). Retry in 5 seconds.');
+      return;
+    }
+    recoveryTimer = setTimeout(requestReset, 250 * recovery.count);
+  }
+
+  function requestReset() {
+    attempts.push(Date.now());
+    recovery.count++;
+    if (!send({ type: 'InputHello', recoverTouch: true, touchDebug: debug ? true : undefined })) {
+      retryTouch('channel unavailable');
+      return;
+    }
+    recoveryTimer = setTimeout(() => retryTouch('reset timeout'), 1500);
+  }
+
   function close() {
     if (closed) return;
     closed = true;
     debug?.close();
     clearTimeout(helloTimer);
+    clearTimeout(recoveryTimer);
     finish('Disconnected. Delivery uncertain.');
   }
 
@@ -70,7 +96,22 @@ export function inputProtocol(channel, onChange, debug) {
     receive(msg) {
       if (closed || msg?.v !== 2) return false;
       if (msg.type === 'InputCapabilities') {
+        if (Number.isSafeInteger(msg.epoch) && msg.epoch < epoch) return true;
         clearTimeout(helloTimer);
+        if (recovery) {
+          clearTimeout(recoveryTimer);
+          debug?.receive(msg);
+          if (msg.nativeTouch !== true || !(msg.maxContacts >= 1) ||
+              !Number.isSafeInteger(msg.epoch) || msg.epoch <= recovery.epoch) {
+            if (!recovery.paused) retryTouch('reset Win32 ' + (Number(msg.touchError) || 0));
+            return true;
+          }
+          recovery = null;
+          epoch = msg.epoch;
+          // A touch reset must never re-enable an uncertain text channel.
+          publish({ ...features, nativeTouch: true, epoch });
+          return true;
+        }
         debug?.receive(msg);
         if (Number.isSafeInteger(msg.epoch)) epoch = msg.epoch;
         const maxBytes = Math.min(768, msg.maxBytes);
@@ -91,18 +132,28 @@ export function inputProtocol(channel, onChange, debug) {
       } else if (msg.type === 'TouchResult') {
         debug?.receive(msg);
       } else if (msg.type === 'TouchError') {
-        // Keep the first injection failure visible. Later in-flight updates
-        // can only report that the rejected contact no longer exists.
-        if (!features.nativeTouch) return true;
+        if (!features.nativeTouch || (msg.epoch != null && msg.epoch !== epoch)) return true;
         debug?.receive(msg);
-        publish({ ...features, nativeTouch: false }, 'Native touch rejected. Reconnect to retry.');
+        const reason = ['down', 'update', 'up', 'cancel', 'protocol', 'contact', 'coordinates', 'unavailable']
+          .includes(msg.error) ? msg.error : 'unknown';
+        recovery = { epoch: epoch ?? 0, count: 0, reason: reason + ' Win32 ' + (Number(msg.win32) || 0) };
+        // setCapabilities synchronously clears the heartbeat, queued motion
+        // and active gesture, sending CANCEL under the original epoch.
+        publish({ ...features, nativeTouch: false });
+        retryTouch('retry limit');
       } else if (msg.type === 'TextResult') {
         if (pending && msg.seq === seq) finish(msg.ok === true ? null : 'Send failed. Check for partial text.');
       } else return false;
       return true;
     },
     contact(event) {
-      if (closed || (!features.nativeTouch && event.action !== 'cancel')) return false;
+      if (closed) return false;
+      if (recovery?.paused && event.action === 'down' && Date.now() - attempts.at(-1) >= 5000) {
+        recovery.paused = false;
+        recovery.count = 0;
+        retryTouch('retry limit');
+      }
+      if (!features.nativeTouch && event.action !== 'cancel') return false;
       if (send({ ...event, type: 'TouchInput', epoch, seq: debug ? ++touchSeq : undefined })) {
         debug?.sent(event);
         return true;

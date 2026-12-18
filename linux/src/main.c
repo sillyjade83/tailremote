@@ -268,10 +268,7 @@ static void print_local_diagnostics(void) {
 
     tr_encoder_probe_t enc;
     tr_encoder_probe(&enc);
-    const char *codecs = "none";
-    if (enc.hevc && enc.h264) codecs = "H265,H264";
-    else if (enc.hevc) codecs = "H265";
-    else if (enc.h264) codecs = "H264";
+    const char *codecs = enc.h264 ? "H264" : "none";
 
     const char *gbm_state = probe_gbm_available() ? "yes" : "no";
     if (enc.vendor[0]) {

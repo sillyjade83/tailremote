@@ -647,9 +647,9 @@ def main() -> int:
               };
               RTCPeerConnection.prototype.setRemoteDescription = () => Promise.resolve();
             """}, session_id=session_id)
-            if cdp.evaluate("!!document.getElementById('touchDebug')", session_id):
-                raise RuntimeError("Touch diagnostics enabled by default")
-            cdp.evaluate("history.replaceState(null, '', location.pathname + '?touchDebug=1')", session_id)
+            if cdp.evaluate("!!document.querySelector('#touchDebug,#viewportDebug,#trackpadDebug,#videoDebug')", session_id):
+                raise RuntimeError("Viewer diagnostics enabled by default")
+            cdp.evaluate("history.replaceState(null, '', location.pathname + '?touchDebug=1&debug=1')", session_id)
             cdp.call("Page.reload", session_id=session_id)
 
             def mobile(expr: str) -> Any:
@@ -678,11 +678,38 @@ def main() -> int:
               video.dispatchEvent(new Event('resize'));
               reply({type:'InputCapabilities', keys:true, nativeTouch:true, maxContacts:1, text:true, maxBytes:768, epoch:3, touchDebug:true});
             """)
+            wait_until(lambda: offer_requests[-1].get("videoDebug") is True, "Missing Windows debug flag")
+            if not mobile("!!document.querySelector('#videoDebug button')"):
+                raise RuntimeError("Missing decoded frame control")
             about = mobile("qualityButton.click(); viewerVersion.hidden ? '' : viewerVersion.textContent")
+            initial_offers = len(offer_requests)
+            mobile("""const selector = document.querySelector('option[value="sharp"]').parentElement;
+              selector.value = 'sharp'; selector.dispatchEvent(new Event('change'))""")
+            wait_until(lambda: race_hooks.get("stream_update", {}).get("videoQuality") == "sharp", "No live quality update")
+            if (len(offer_requests) != initial_offers or race_hooks["stream_update"]["fps"] != 30 or
+                    race_hooks["stream_update"]["maxBitrateMbps"] != 50):
+                raise RuntimeError("Wrong live Sharp text settings")
             mobile("panel.close()")
             if version not in about or identity['build'] not in about:
                 raise RuntimeError(f"Viewer build mismatch {about!r}")
-            tap("#mouseButton")
+            # Keep the real keyboard and mode controls in the cleanup path.
+            if not mobile("""getComputedStyle(trackpadDebug).pointerEvents === 'none' &&
+                getComputedStyle(stage).userSelect === 'none' &&
+                !stage.dispatchEvent(new MouseEvent('contextmenu', {cancelable:true}))"""):
+                raise RuntimeError("Trackpad surface allows selection or context menu")
+            for control in ["keyboardSwitch", "mouseButton"]:
+                touch("Start", (170, 390))
+                wait_until(lambda: mobile("trackpadDebug.textContent.includes('dragging') && stage.classList.contains('trackpad-dragging')"),
+                           "Trackpad hold failed")
+                touch("Move", (206, 390))
+                mobile(control + ".click()")
+                touch("End")
+                if not mobile("""trackpadDebug.textContent.includes('idle') && !stage.classList.contains('trackpad-dragging') &&
+                    framesSent.filter(m => m.op === 2 || m.op === 3).map(m => m.op).join() === '2,3'"""):
+                    raise RuntimeError("Trackpad drag survived control change")
+                mobile("framesSent.splice(0,framesSent.length,...framesSent.filter(m => !m.op));true")
+                if control == "keyboardSwitch":
+                    mobile("keyboardSwitch.click()")
             wait_until(lambda: mobile("JSON.parse(localStorage.getItem('tailremote.display.win-seam'))?.touch === 'direct'"),
                        "Touch mode was not saved")
             wait_until(lambda: mobile(f"touchDebug.textContent.includes('{identity['build']}')"), "Missing debug build")
@@ -778,22 +805,79 @@ def main() -> int:
                 raise RuntimeError("Numpad Enter was not a physical key")
             tap('[data-action="compose"]')
             wait_until(lambda: mobile("document.activeElement === localDraft"), "Missing local draft focus")
+            # Model keyboard resize and focus scroll separately, as WebKit can
+            # deliver the offset change after the size change. No real OS IME here.
+            def check_text_bounds():
+                wait_until(lambda: mobile("""(() => {
+                  const root = viewer.getBoundingClientRect();
+                  const bar = keyboardDeck.getBoundingClientRect();
+                  const surface = stage.getBoundingClientRect();
+                  const video = document.getElementById('screen').getBoundingClientRect();
+                  return viewportDebug.textContent.includes('offsetTop') &&
+                    getComputedStyle(viewportDebug).pointerEvents === 'none' &&
+                    Math.abs(root.top - visualViewport.offsetTop) < 1 &&
+                    Math.abs(root.height - visualViewport.height) < 1 &&
+                    Math.abs(bar.bottom - root.bottom) < 1 &&
+                    Math.abs(surface.bottom - bar.top) < 1 && video.bottom >= surface.bottom - 1;
+                })()"""), "Viewport, video, stage and text bar do not meet")
+
+            check_text_bounds()
+            mobile("""Object.defineProperties(visualViewport, {
+                height:{configurable:true,value:356.5}, offsetTop:{configurable:true,value:0}
+              });
+              visualViewport.dispatchEvent(new Event('resize'))""")
+            check_text_bounds()
+            mobile("""Object.defineProperties(visualViewport, {
+                offsetTop:{configurable:true,value:91.5}, pageTop:{configurable:true,value:123}
+              });
+              visualViewport.dispatchEvent(new Event('scroll'))""")
+            check_text_bounds()
+            if not mobile("getComputedStyle(keyboardDeck).paddingBottom === '0px'"):
+                raise RuntimeError("Extra bottom padding above the native keyboard")
+            mobile("""viewer.dispatchEvent(new PointerEvent('pointerdown'));
+              delete visualViewport.height; delete visualViewport.offsetTop; delete visualViewport.pageTop;
+              visualViewport.dispatchEvent(new Event('resize'))""")
+            check_text_bounds()
+            if mobile("document.activeElement === localDraft"):
+                raise RuntimeError("Outside press kept draft focus")
+            tap("#localDraft")
+            wait_until(lambda: mobile("document.activeElement === localDraft"), "Draft did not refocus")
+            tap("#draftEnter")
+            if not mobile("""framesSent.length >= 2 && framesSent.slice(-2).every((m,i) => m.op === 5+i && m.code === 'Enter')
+                && document.activeElement === localDraft"""):
+                raise RuntimeError("Empty draft must send one complete remote return")
             cdp.call("Input.imeSetComposition", {"text": "中文", "selectionStart": 2, "selectionEnd": 2}, session_id=session_id)
-            if not mobile("confirmText.disabled && !framesSent.some(m => m.type === 'TextInput')"):
+            mobile("draftEnter.click()")
+            if not mobile("!keyboardStatus.hidden && !framesSent.some(m => m.type === 'TextInput')"):
                 raise RuntimeError("IME composition must stay local")
             cdp.call("Input.insertText", {"text": "中文😀"}, session_id=session_id)
-            if not mobile("!confirmText.disabled && !framesSent.some(m => m.type === 'TextInput')"):
-                raise RuntimeError("IME commit must wait for Send")
-            for code in ("Backspace", "Enter"):
-                tap(f'#composer [data-code="{code}"]')
-                if not mobile(f"framesSent.at(-1).op === 6 && framesSent.at(-1).code === '{code}' && localDraft.value === '中文😀'"):
-                    raise RuntimeError("Remote action changed the draft or missed a key release")
-            tap("#confirmText")
+            if not mobile("""draftEnter.classList.contains('has-draft') &&
+                !draftEnter.disabled && !framesSent.some(m => m.type === 'TextInput')"""):
+                raise RuntimeError("IME commit must wait for explicit submission")
+            tap('#composer [data-code="Backspace"]')
+            if not mobile("""framesSent.at(-1).op === 6 && framesSent.at(-1).code === 'Backspace'
+                && localDraft.value === '中文😀'"""):
+                raise RuntimeError("Remote deletion changed the draft or missed a release")
+            tap("#draftEnter")
             wait_until(lambda: mobile("framesSent.some(m => m.type === 'TextInput')"), "Missing TextInput")
-            if not mobile("framesSent.at(-1).text === '中文😀' && confirmText.disabled && localDraft.value"):
-                raise RuntimeError("Draft must remain until acknowledged")
+            tap("#draftEnter")
+            if not mobile("""framesSent.at(-1).text === '中文😀' && draftEnter.disabled && localDraft.value &&
+                framesSent.filter(m => m.type === 'TextInput').length === 1 &&
+                framesSent.filter(m => m.code === 'Enter').length === 2"""):
+                raise RuntimeError("Expected one pending delivery without a remote return")
             mobile("reply({type:'TextResult',seq:1,ok:true})")
-            wait_until(lambda: mobile("!localDraft.value"), "Draft did not clear after acknowledgment")
+            wait_until(lambda: mobile("!localDraft.value && !draftEnter.classList.contains('has-draft')"),
+                       "Draft did not clear after acknowledgment")
+            if not mobile("document.activeElement === localDraft"):
+                raise RuntimeError("Pending submission or second tap removed draft focus")
+            cdp.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Enter", "code": "Enter",
+                     "text": "\r", "windowsVirtualKeyCode": 13}, session_id=session_id)
+            cdp.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter", "code": "Enter",
+                     "windowsVirtualKeyCode": 13}, session_id=session_id)
+            if not mobile(r"""localDraft.value === '\n' && framesSent.filter(m => m.type === 'TextInput').length === 1 &&
+                              framesSent.filter(m => m.code === 'Enter').length === 2"""):
+                raise RuntimeError("Native return must only edit the local draft")
+            mobile("localDraft.select()")
             # Some keyboards cancel composition without a final compositionend.
             cdp.call("Input.insertText", {"text": "saved"}, session_id=session_id)
             mobile("""localDraft.dispatchEvent(new CompositionEvent('compositionstart'));
@@ -833,7 +917,7 @@ def main() -> int:
                 physicalKeys.querySelector('[data-code=KeyA]').disabled"""):
                 raise RuntimeError("Text-only host controls incorrectly enabled")
             tap('[data-action="compose"]')
-            wait_until(lambda: mobile("!composer.hidden && !localDraft.disabled && composer.querySelector('[data-code=Enter]').disabled"),
+            wait_until(lambda: mobile("!composer.hidden && !localDraft.disabled && draftEnter.disabled"),
                        "Text-only host offered remote physical actions")
             tap("#keyboardSwitch")
             wait_until(lambda: mobile("keyboardDeck.hidden"), "Keyboard did not dismiss")

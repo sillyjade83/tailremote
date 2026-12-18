@@ -302,6 +302,7 @@ int main(void)
         "a=rtpmap:112 H265/90000\r\n"
         "a=fmtp:112 level-id=180;profile-id=2;tier-flag=0;tx-mode=SRST\r\n";
 
+    CHECK(tailrtc_sdp_parse_offer_ex(multi_hevc_offer, "H264", &offer) == -2);
     CHECK(tailrtc_sdp_parse_offer_ex(multi_hevc_offer, "H265", &offer) == 0);
     CHECK(offer.video_codec == TAILRTC_CODEC_H265);
     CHECK(offer.video_pt == 110);

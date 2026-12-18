@@ -34,13 +34,13 @@ std::string wideToUtf8(const wchar_t* w) {
     return out;
 }
 
-void setU32(ICodecAPI* api, const GUID& prop, UINT32 val) {
-    if (!api) return;
+bool setU32(ICodecAPI* api, const GUID& prop, UINT32 val) {
+    if (!api) return false;
     VARIANT v;
     VariantInit(&v);
     v.vt = VT_UI4;
     v.ulVal = val;
-    api->SetValue(&prop, &v);
+    return SUCCEEDED(api->SetValue(&prop, &v));
 }
 
 void setBool(ICodecAPI* api, const GUID& prop, bool val) {
@@ -92,7 +92,7 @@ Encoder::~Encoder() {
 }
 
 bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int h, int fps, int bitrate,
-                   ID3D11Device* encodeDevice, std::string* err, H264Profile h264Profile) {
+                   ID3D11Device* encodeDevice, std::string* err, H264Profile h264Profile, EncoderPolicy policy) {
     if (!requireHr(MFStartup(MF_VERSION, MFSTARTUP_LITE), "MFStartup", err)) return false;
     mfStarted_ = true;
 
@@ -106,7 +106,10 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
     width_ = w;
     height_ = h;
     fps_ = std::max(1, fps);
-    targetBitrate_ = std::max(1, bitrate);
+    policy_ = policy;
+    qualityVsSpeed_ = policy.quality == VideoQuality::Sharp ? 75 : policy.quality == VideoQuality::Smooth ? 25 : 50;
+    bitrate = std::clamp(bitrate, 1, policy.ceiling);
+    targetBitrate_ = bitrate;
     appliedBitrate_ = targetBitrate_;
     lastPts_ = 0;
     lastMfTime_ = 0;
@@ -244,11 +247,12 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
     const UINT32 rcMode = (vbrRateControl_ || nvencVbr_)
         ? eAVEncCommonRateControlMode_PeakConstrainedVBR
         : eAVEncCommonRateControlMode_CBR;
-    setU32(codecApi_.Get(), CODECAPI_AVEncCommonRateControlMode, rcMode);
+    rcAccepted_ = setU32(codecApi_.Get(), CODECAPI_AVEncCommonRateControlMode, rcMode) || rcAccepted_;
     if (vbrRateControl_) {
-        setU32(codecApi_.Get(), CODECAPI_AVEncCommonMaxBitRate, 100000000u);
+        peakAccepted_ = setU32(codecApi_.Get(), CODECAPI_AVEncCommonMaxBitRate, static_cast<UINT32>(policy.ceiling));
     } else if (nvencVbr_) {
-        setU32(codecApi_.Get(), CODECAPI_AVEncVideoMinQP, 20u);
+        // Sharp text allows the driver to spend spare bits below QP 20.
+        if (policy.quality != VideoQuality::Sharp) setU32(codecApi_.Get(), CODECAPI_AVEncVideoMinQP, 20u);
         setU32(codecApi_.Get(), CODECAPI_AVEncCommonBufferSize, static_cast<UINT32>(std::max(1, bitrate / 2)));
     } else {
         setU32(codecApi_.Get(), CODECAPI_AVEncCommonBufferSize, static_cast<UINT32>(std::max(1, bitrate / 2)));
@@ -256,8 +260,9 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
     applyBitrate(targetBitrate_);
     setBool(codecApi_.Get(), CODECAPI_AVLowLatencyMode, true);
     setU32(codecApi_.Get(), CODECAPI_AVEncMPVDefaultBPictureCount, 0);
-    setU32(codecApi_.Get(), CODECAPI_AVEncMPVGOPSize, static_cast<UINT32>(hevc ? std::min(7200, fps_ * 240) : fps_ * 4));
-    setU32(codecApi_.Get(), CODECAPI_AVEncCommonQualityVsSpeed, 50);
+    // Use the H.264 recovery interval for HEVC as well. GOP units are frames.
+    gopAccepted_ = setU32(codecApi_.Get(), CODECAPI_AVEncMPVGOPSize, static_cast<UINT32>(fps_ * 4));
+    qualityAccepted_ = setU32(codecApi_.Get(), CODECAPI_AVEncCommonQualityVsSpeed, qualityVsSpeed_);
 
     ComPtr<IMFMediaType> outType;
     if (!requireHr(MFCreateMediaType(&outType), "Create output media type", err) ||
@@ -313,16 +318,19 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
     inType->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
     if (!requireHr(mft_->SetInputType(inStreamId_, inType.Get(), 0), "SetInputType", err)) return false;
 
-    setU32(codecApi_.Get(), CODECAPI_AVEncCommonRateControlMode, rcMode);
+    rcAccepted_ = setU32(codecApi_.Get(), CODECAPI_AVEncCommonRateControlMode, rcMode) || rcAccepted_;
     if (vbrRateControl_) {
-        setU32(codecApi_.Get(), CODECAPI_AVEncCommonMaxBitRate, 100000000u);
+        peakAccepted_ = setU32(codecApi_.Get(), CODECAPI_AVEncCommonMaxBitRate, static_cast<UINT32>(policy.ceiling));
     } else if (nvencVbr_) {
-        setU32(codecApi_.Get(), CODECAPI_AVEncVideoMinQP, 20u);
+        // Sharp text allows the driver to spend spare bits below QP 20.
+        if (policy.quality != VideoQuality::Sharp) setU32(codecApi_.Get(), CODECAPI_AVEncVideoMinQP, 20u);
         setU32(codecApi_.Get(), CODECAPI_AVEncCommonBufferSize, static_cast<UINT32>(std::max(1, bitrate / 2)));
     }
     setBool(codecApi_.Get(), CODECAPI_AVLowLatencyMode, true);
     applyBitrate(targetBitrate_);
 
+    if (!qualityAccepted_) qualityAccepted_ = setU32(codecApi_.Get(), CODECAPI_AVEncCommonQualityVsSpeed, qualityVsSpeed_);
+    if (!gopAccepted_) gopAccepted_ = setU32(codecApi_.Get(), CODECAPI_AVEncMPVGOPSize, static_cast<UINT32>(fps_ * 4));
     MFT_OUTPUT_STREAM_INFO streamInfo{};
     if (!requireHr(mft_->GetOutputStreamInfo(outStreamId_, &streamInfo), "GetOutputStreamInfo", err)) return false;
     providesSamples_ = (streamInfo.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES)) != 0;
@@ -332,19 +340,32 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
     return requireHr(mft_->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0), "Start of stream", err);
 }
 
+std::string Encoder::settings() const {
+    const auto value = [](int v, bool accepted) {
+        return std::to_string(v) + (accepted ? "" : "?");
+    };
+    const char* preset = policy_.quality == VideoQuality::Sharp ? "sharp" :
+        policy_.quality == VideoQuality::Smooth ? "smooth" : "auto";
+    return std::string("rc=") + ((vbrRateControl_ || nvencVbr_) ? "peakVBR" : "CBR") +
+        (rcAccepted_ ? "" : "?") + " mean=" + value(appliedBitrate_, meanAccepted_) +
+        " peak=" + value(vbrRateControl_ ? policy_.ceiling : appliedBitrate_, peakAccepted_) +
+        " preset=" + preset + " qualityVsSpeed=" + value(qualityVsSpeed_, qualityAccepted_) +
+        " gopFrames=" + value(fps_ * 4, gopAccepted_);
+}
+
 void Encoder::applyBitrate(int bitrate) {
     if (!codecApi_ || bitrate <= 0) return;
     appliedBitrate_ = bitrate;
-    setU32(codecApi_.Get(), CODECAPI_AVEncCommonMeanBitRate, static_cast<UINT32>(bitrate));
+    meanAccepted_ = setU32(codecApi_.Get(), CODECAPI_AVEncCommonMeanBitRate, static_cast<UINT32>(bitrate));
     if (!vbrRateControl_) {
-        setU32(codecApi_.Get(), CODECAPI_AVEncCommonMaxBitRate, static_cast<UINT32>(bitrate));
+        peakAccepted_ = setU32(codecApi_.Get(), CODECAPI_AVEncCommonMaxBitRate, static_cast<UINT32>(bitrate));
     }
 }
 
 void Encoder::setBitrate(int bitrate) {
     if (bitrate <= 0) return;
-    targetBitrate_ = bitrate;
-    applyBitrate(bitrate);
+    targetBitrate_ = std::min(bitrate, policy_.ceiling);
+    applyBitrate(targetBitrate_);
 }
 
 bool Encoder::drainOutput(const Packet& callback, std::string* err) {
@@ -509,7 +530,7 @@ bool Encoder::submitSample(IMFSample* sample, int64_t pts, bool key, const Packe
         int effectiveBitrate = targetBitrate_;
         if (!vbrRateControl_ && isStaticSettle && sampleDur > frameDur) {
             const int64_t scaled = (static_cast<int64_t>(targetBitrate_) * sampleDur) / frameDur;
-            const int64_t cap = std::min<int64_t>(static_cast<int64_t>(targetBitrate_) * 8LL, 100000000LL);
+            const int64_t cap = std::min<int64_t>(static_cast<int64_t>(targetBitrate_) * 8LL, policy_.ceiling);
             effectiveBitrate = static_cast<int>(std::clamp<int64_t>(scaled, targetBitrate_, cap));
         }
         if (effectiveBitrate != appliedBitrate_) applyBitrate(effectiveBitrate);

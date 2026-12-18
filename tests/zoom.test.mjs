@@ -166,113 +166,102 @@ test('switching to a different display resolution clears savedZoom', () => {
   assert.ok(Math.abs(after.v - 0.5) < 1e-9);
 });
 
-test('keyboardInset adds upward pan slack at scale 1 and restores on dismiss', () => {
-  const h = createHarness({ stageRect: { left: 0, top: 0, width: 390, height: 844 }, videoWidth: 1920, videoHeight: 1080 });
-  const centeredTop = h.view.frame.top;
-
-  // Without keyboardInset, panBy at scale 1 is a no-op.
-  h.view.panBy(0, -100);
-  assert.equal(h.view.frame.top, centeredTop);
-
-  // With keyboardInset = 320, user can pan upward by up to 320px at scale 1.
-  h.view.setKeyboardInset(320);
-  assert.equal(h.view.keyboardInset, 320);
-  assert.equal(h.view.frame.top, centeredTop);
-
-  h.view.panBy(0, -180);
-  assert.ok(Math.abs(h.view.frame.top - (centeredTop - 180)) < 1e-9);
-  assert.equal(h.video.classList.contains('kb-pan'), false);
-
-  // Panning further clamps at centeredTop - 320.
-  h.view.panBy(0, -500);
-  assert.ok(Math.abs(h.view.frame.top - (centeredTop - 320)) < 1e-9);
-
-  // Panning downward cannot go past centeredTop.
-  h.view.panBy(0, 500);
-  assert.ok(Math.abs(h.view.frame.top - centeredTop) < 1e-9);
-
-  // Pan up again, then dismiss keyboard -> smoothly restores to centeredTop.
-  h.view.panBy(0, -200);
-  assert.ok(Math.abs(h.view.frame.top - (centeredTop - 200)) < 1e-9);
-  h.view.setKeyboardInset(0);
-  assert.equal(h.view.keyboardInset, 0);
-  assert.ok(Math.abs(h.view.frame.top - centeredTop) < 1e-9);
-  assert.equal(h.video.classList.contains('kb-pan'), true);
+test('Send Text bottom-aligns a fitted desktop and restores centering on return to keys', () => {
+  const h = createHarness();
+  const anchor = () => ({ x: 0.5, y: 0.9 });
+  h.view.layoutKeyboard(true, true, anchor);
+  h.setStageRect({ left: 0, top: 112, width: 390, height: 362 });
+  const { frame } = h.view;
+  assert.equal(frame.top + frame.height, 474);
+  h.view.layoutKeyboard(true, false, anchor);
+  assert.equal(h.view.frame.top, 112 + (362 - frame.height) / 2);
 });
 
-test('keyboardInset auto-reveals covered anchor Y and restores cleanly on dismiss', () => {
-  const h = createHarness({ stageRect: { left: 0, top: 0, width: 390, height: 844 }, videoWidth: 1080, videoHeight: 1920 });
-  const initialTop = h.view.frame.top;
-
-  // Stage bottom = 844, inset = 340, safeBottom = 844 - 340 - 36 = 468.
-  // Anchor at y = 620 is covered by 152px -> frame should shift up by 152px.
-  h.view.setKeyboardInset(340, 620);
-  assert.ok(Math.abs(h.view.frame.top - (initialTop - 152)) < 1e-9);
-  assert.equal(h.video.classList.contains('kb-pan'), true);
-
-  // Dismissing keyboard restores frame back to initialTop.
-  h.view.setKeyboardInset(0);
-  assert.ok(Math.abs(h.view.frame.top - initialTop) < 1e-9);
-  assert.equal(h.video.classList.contains('kb-pan'), true);
-});
-
-test('keyboardInset rechecks covered anchor after viewport shrink and restores exact zoomed position', () => {
-  const h = createHarness({ stageRect: { left: 0, top: 0, width: 390, height: 844 }, videoWidth: 1920, videoHeight: 1080 });
-  // Zoom in to 5x near center so frame can pan freely in both directions
+test('last touch remains visible after resize and scroll, with no cumulative keyboard inset', () => {
+  const full = { left: 0, top: 0, width: 390, height: 844 };
+  const h = createHarness({ stageRect: full });
+  const anchor = () => ({ x: 0.5, y: 0.84 });
   h.view.zoomAt(5, { x: 195, y: 422 });
-  const beforeKbTop = h.view.frame.top;
-
-  // Open keyboard with inset=44 (resizes-content case: first call before viewport shrinks)
-  h.view.setKeyboardInset(44, 499);
-  // Now layout viewport shrinks to 390x504 and syncKeyBarPosition calls setKeyboardInset(44, 499) again
-  h.setStageRect({ left: 0, top: 0, width: 390, height: 504 });
-  h.triggerWindowResize();
-  const topAfterResize = h.view.frame.top;
-  h.view.setKeyboardInset(44, 499);
-  // safeBottom = 504 - 44 - 36 = 424; anchor 499 must shift up by 75px
-  assert.ok(Math.abs(h.view.frame.top - (topAfterResize - 75)) < 1e-6);
-
-  // Dismissing keyboard without manual pan restores exact pre-reveal zoomed top
-  h.view.setKeyboardInset(0);
-  assert.ok(Math.abs(h.view.frame.top - topAfterResize) < 1e-6);
-
-  // Also verify reveal + dismiss at fixed 844 viewport restores exact beforeKbTop
-  h.setStageRect({ left: 0, top: 0, width: 390, height: 844 });
-  h.triggerWindowResize();
-  const zoomedTop = h.view.frame.top;
-  h.view.setKeyboardInset(340, 620);
-  assert.ok(h.view.frame.top < zoomedTop);
-  h.view.setKeyboardInset(0);
-  assert.ok(Math.abs(h.view.frame.top - zoomedTop) < 1e-6);
-  assert.ok(beforeKbTop !== 0);
+  const original = h.view.frame;
+  h.view.layoutKeyboard(true, true, anchor);
+  for (const top of [0, 102, 175, 102]) {
+    h.setStageRect({ left: 0, top, width: 390, height: 340 });
+    h.view.layoutKeyboard(true, true, anchor);
+    const { frame } = h.view;
+    assert.ok(Math.abs(frame.top + frame.height * anchor().y - (top + 340 - 36)) < 1e-6);
+    assert.equal(frame.width, original.width);
+  }
+  h.view.layoutKeyboard(false, false, anchor);
+  h.setStageRect(full);
+  assert.ok(Math.abs(h.view.frame.top - original.top) < 1e-6);
 });
 
-test('keyboardInset is a no-op when anchor Y is already in upper visible area', () => {
-  const h = createHarness({ stageRect: { left: 0, top: 0, width: 390, height: 844 }, videoWidth: 1080, videoHeight: 1920 });
-  const initialTop = h.view.frame.top;
-
-  // Stage bottom = 844, inset = 340, safeBottom = 468. Anchor at 240 is already visible.
-  h.view.setKeyboardInset(340, 240);
-  assert.equal(h.view.frame.top, initialTop);
-  assert.equal(h.video.classList.contains('kb-pan'), false);
+test('manual pan while composing stays within the shortened stage and survives a repeated measurement', () => {
+  const h = createHarness();
+  h.view.zoomAt(4, { x: 206, y: 457.5 });
+  h.view.layoutKeyboard(true, true, () => ({ x: 0.5, y: 0.25 }));
+  h.setStageRect({ left: 0, top: 60, width: 412, height: 300 });
+  h.view.panBy(0, -10000);
+  h.triggerWindowResize();
+  const { frame } = h.view;
+  assert.ok(Math.abs(frame.top + frame.height - 360) < 1e-6);
+  h.view.layoutKeyboard(false, false);
+  h.setStageRect({ left: 0, top: 0, width: 412, height: 915 });
+  assert.ok(h.view.frame.top + h.view.frame.height >= 915);
 });
 
-test('keyboardInset adds bottom pan slack when zoomed in and clamps back on dismiss', () => {
-  const h = createHarness({ stageRect: { left: 0, top: 0, width: 390, height: 844 }, videoWidth: 1920, videoHeight: 1080 });
-  h.view.zoomAt(4, { x: 195, y: 422 });
-  const normalMinTop = h.view.viewport.height - h.view.frame.height;
-  assert.ok(normalMinTop < 0, 'expected zoomed video taller than viewport');
+test('a short landscape viewport pans a previously fitted video to the last touch, then restores fit', () => {
+  const full = { left: 0, top: 0, width: 844, height: 390 };
+  const h = createHarness({ stageRect: full });
+  const width = h.view.frame.width;
+  const anchor = () => ({ x: 0.5, y: 0.8 });
+  h.view.layoutKeyboard(true, true, anchor, true);
+  h.setStageRect({ ...full, top: 38, height: 120 });
+  const { frame } = h.view;
+  assert.ok(Math.abs(frame.width - width) < 1e-6);
+  assert.ok(Math.abs(frame.top + frame.height * 0.8 - (38 + 120 - 30)) < 1e-6);
+  h.view.layoutKeyboard(false, false);
+  h.setStageRect(full);
+  assert.equal(h.view.scale, 1);
+});
 
-  // Pan to bottom edge normally.
-  h.view.panBy(0, -10000);
-  assert.ok(Math.abs(h.view.frame.top - normalMinTop) < 1e-9);
+test('1:1 maps source to device pixels through rotation, pan, resize and return to fit', () => {
+  const h = createHarness({ dpr: 3, stageRect: { left: 0, top: 0, width: 430, height: 932 } });
+  h.view.setPixelPerfect(true);
+  assert.equal(h.view.frame.width * 3, 1920);
+  assert.equal(h.view.frame.height * 3, 1080);
+  assert.equal(h.video.style.width, '640px');
+  assert.match(h.video.style.transform, /scale\(1\)/);
+  h.view.panBy(3.14, 0);
+  assert.ok(Number.isInteger(h.view.frame.left * 3));
+  h.setStageRect({ left: 0, top: 0, width: 932, height: 430 });
+  assert.equal(h.view.frame.width * 3, 1920);
+  assert.ok(h.view.scale < 1);
+  h.setVideoSize(1280, 720);
+  assert.equal(h.view.frame.width * 3, 1280);
+  h.view.setPixelPerfect(false);
+  assert.equal(h.view.scale, 1);
+  assert.ok(h.view.frame.width > 1280 / 3);
+  h.view.setPixelPerfect(true);
+  h.view.zoomAt(2, { x: 466, y: 215 });
+  assert.equal(h.view.pixelPerfect, false);
+  assert.equal(h.view.scale, 2);
+});
 
-  // With keyboardInset = 300, can pan 300px further up to reveal bottom above keyboard.
-  h.view.setKeyboardInset(300);
-  h.view.panBy(0, -10000);
-  assert.ok(Math.abs(h.view.frame.top - (normalMinTop - 300)) < 1e-9);
-
-  // Dismissing keyboard clamps back to normalMinTop.
-  h.view.setKeyboardInset(0);
-  assert.ok(Math.abs(h.view.frame.top - normalMinTop) < 1e-9);
+test('1:1 holds the cursor target above Send Text and restores the previous pan on close', () => {
+  const full = { left: 0, top: 0, width: 430, height: 932 };
+  const h = createHarness({ dpr: 3, stageRect: full });
+  h.view.setPixelPerfect(true);
+  h.view.panBy(20, 0);
+  const original = h.view.frame;
+  const target = { x: 0.95, y: 0.95 };
+  h.view.layoutKeyboard(true, true, () => target, true);
+  h.setStageRect({ left: 0, top: 110, width: 430, height: 280 });
+  const f = h.view.frame;
+  assert.deepEqual([f.width * 3, f.height * 3], [1920, 1080]);
+  assert.ok(f.left + f.width * target.x <= 430);
+  assert.ok(f.top + f.height * target.y <= 390);
+  h.view.layoutKeyboard(false, false, () => target);
+  h.setStageRect(full);
+  assert.deepEqual(h.view.frame, original);
 });

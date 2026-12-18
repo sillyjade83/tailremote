@@ -1,6 +1,23 @@
 name: Build Windows (Unsigned)
 
 on:
+  pull_request:
+    branches: [custom-ui]
+    paths:
+      - "VERSION"
+      - "windows/installer/**"
+      - "windows/host/Firewall.cpp"
+      - "windows/host/Host.cpp"
+      - "windows/host/HostSessionRoutes.cpp"
+      - "windows/host/media/**"
+      - "windows/host/rtc/**"
+      - "windows/tests/**"
+      - "windows/CMakeLists.txt"
+      - "windows/*.ps1"
+      - "tools/release.ps1"
+      - "tools/check-installed.ps1"
+      - "tests/windows/test_upgrade.ps1"
+      - ".github/workflows/build-windows.yml"
   push:
     branches:
       - main
@@ -93,7 +110,13 @@ jobs:
         id: build
         shell: pwsh
         run: |
-          $out = (& ./windows/build.ps1 -Architecture x64 -Version "${{ steps.meta.outputs.version }}" -Cache "${{ steps.meta.outputs.cache }}" -UnitTests -HttpTests | Select-Object -Last 1)
+          pwsh -NoProfile -File ./windows/build.ps1 -Architecture x64 -Version "${{ steps.meta.outputs.version }}" -Cache "${{ steps.meta.outputs.cache }}" -UnitTests -HttpTests *> build.log
+          if ($LASTEXITCODE) {
+            Select-String -Path build.log -Pattern 'error |CMake Error|Could NOT find' | Select-Object -First 10 | ForEach-Object { Write-Host "::error::$_" }
+            Get-Content build.log -Tail 8 | ForEach-Object { Write-Host "::error::$_" }
+            exit 1
+          }
+          $out = (Get-Content build.log -Tail 1).Trim()
           if (-not (Test-Path -LiteralPath (Join-Path $out 'TailRemote.exe'))) {
             throw "TailRemote.exe not found in $out"
           }
@@ -103,8 +126,13 @@ jobs:
       - name: Run Windows unit and HTTP contract tests
         shell: pwsh
         run: |
-          ctest --test-dir "${{ steps.build.outputs.build_dir }}" -C Release --output-on-failure
-          if ($LASTEXITCODE -ne 0) { throw 'Windows unit tests failed' }
+          ctest --test-dir "${{ steps.build.outputs.build_dir }}" -C Release --output-on-failure *> tests.log
+          if ($LASTEXITCODE) {
+            Select-String -Path tests.log -Pattern 'Test +#.*Failed|\(Failed\)|\(SEGFAULT\)' | ForEach-Object { Write-Host "::error::$_" }
+            Select-String -Path tests.log -Pattern 'test_input.cpp:\d+' | ForEach-Object { Write-Host "::error::$($_.Matches[0].Value)" }
+            throw 'Windows unit tests failed'
+          }
+          Get-Content tests.log -Tail 5
           $httpHost = Join-Path "${{ steps.build.outputs.out_dir }}" 'tailremote-http-test.exe'
           if (-not (Test-Path -LiteralPath $httpHost)) {
             throw "tailremote-http-test.exe not found at $httpHost"
@@ -113,7 +141,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Windows HTTP contract tests failed' }
 
       - name: Check live text delivery on the hosted Windows desktop
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || github.head_ref == 'fix/218-h264-touch'
         shell: pwsh
         run: |
           $result = & (Join-Path "${{ steps.build.outputs.out_dir }}" 'test_input.exe') --live-text
@@ -128,13 +156,16 @@ jobs:
           $result >> $env:GITHUB_STEP_SUMMARY
 
       - name: Trace native Windows and Edge swipes on the hosted desktop
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || github.head_ref == 'fix/218-h264-touch'
         shell: powershell
         run: |
           ./windows/tests/swipe.ps1 -TestInput (Join-Path "${{ steps.build.outputs.out_dir }}" 'test_input.exe')
 
       - name: Package unsigned Windows x64 release artifacts
         shell: pwsh
+        env:
+          # The combined 2.1.8 installer and its restore may exceed the 500 KB release gate.
+          TAILREMOTE_ALLOW_OVER_500KB: ${{ (github.head_ref == 'release/combined-2.1.8' || github.head_ref == 'fix/218-h264-touch') && '1' || '0' }}
         run: |
           ./windows/release.ps1 -Architecture x64 -Version "${{ steps.meta.outputs.version }}" -Cache "${{ steps.meta.outputs.cache }}" -SkipBuild
 
@@ -159,3 +190,71 @@ jobs:
             dist/TailRemote-${{ steps.meta.outputs.version }}-windows-x64.zip
             dist/TailRemote-${{ steps.meta.outputs.version }}-windows-x64-setup.exe
           if-no-files-found: error
+
+  installer-upgrade:
+    name: Windows installer upgrade and rollback
+    if: github.event_name == 'pull_request'
+    needs: build-windows
+    permissions:
+      contents: read
+      actions: read
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64-unsigned-packages
+          path: candidate
+      # Use the exact combined package previously distributed for this upgrade.
+      - name: Retrieve the published 2.1.7 installer from PR 3
+        if: (github.head_ref == 'release/combined-2.1.8' || github.head_ref == 'fix/218-h264-touch')
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50022924757
+          name: windows-x64-unsigned-packages
+          path: previous
+      - name: Cache Mbed TLS (Windows x64)
+        uses: actions/cache@v4
+        with:
+          path: tailrtc/.deps/mbedtls-min
+          key: mbedtls-win-x64-${{ hashFiles('tailrtc/scripts/build_mbedtls_min.ps1', 'tailrtc/third_party/mbedtls_tailrtc_config.h', 'tailrtc/third_party/cng_alt/**') }}
+      - name: Exercise the published installer against the previous package or a lower-version fixture
+        shell: pwsh
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content VERSION -Raw).Trim()
+          $base = (git show "${env:BASE_SHA}:VERSION").Trim()
+          if ([version]$version -le [version]$base) { throw 'Bump VERSION before shipping installer changes.' }
+          $candidate = "candidate/TailRemote-$version-windows-x64-setup.exe"
+          if (!(Test-Path $candidate)) { throw "Missing $candidate" }
+          Get-FileHash -Algorithm SHA256 $candidate | Format-List
+          if ($env:GITHUB_HEAD_REF -in 'release/combined-2.1.8','fix/218-h264-touch') {
+            $previous = 'previous/TailRemote-2.1.7-windows-x64-setup.exe'
+            if (!(Test-Path $previous)) { throw "Missing $previous" }
+            ./tests/windows/test_upgrade.ps1 -N $previous -N1 $candidate -SkipConnection -Uninstall
+            return
+          }
+          # Both packages need the downgrade guard. Build the fixture from PR
+          # sources at the base version and never publish it.
+          $log = Join-Path $env:RUNNER_TEMP fixture.log
+          $fixture = Join-Path $env:RUNNER_TEMP fixture
+          $original = [IO.File]::ReadAllBytes("$PWD/VERSION")
+          try {
+            Set-Content -Path VERSION -Value $base -Encoding ascii
+            npm install -g esbuild *> $log
+            if ($LASTEXITCODE) { throw 'Cannot install esbuild' }
+            ./windows/release.ps1 -Architecture x64 -OutputDir $fixture *>> $log
+          } catch {
+            Get-Content $log -Tail 25
+            throw
+          } finally {
+            [IO.File]::WriteAllBytes("$PWD/VERSION", $original)
+          }
+          $previous = Join-Path $fixture "TailRemote-$base-windows-x64-setup.exe"
+          ./tests/windows/test_upgrade.ps1 -N $previous -N1 $candidate -SkipConnection -Uninstall

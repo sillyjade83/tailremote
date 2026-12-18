@@ -585,7 +585,7 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
     } else if (best_h264_pt >= 0) {
         chosen_pt = best_h264_pt;
         out->video_codec = TAILRTC_CODEC_H264;
-    } else if (best_h265_pt >= 0) {
+    } else if (best_h265_pt >= 0 && !(preferred_codec && str_eq_ci(preferred_codec, "H264"))) {
         chosen_pt = best_h265_pt;
         out->video_codec = TAILRTC_CODEC_H265;
     } else {

@@ -283,3 +283,40 @@ export function createJitterBufferController(pc, isActive) {
     stop,
   };
 }
+
+// Only mode 1 can be packetized by TailRTC. Keep RTX for loss recovery.
+const modeOne = /(?:^|;)\s*packetization-mode=1(?:;|$)/i;
+
+export function h264Preferences(codecs) {
+  const video = codecs.filter(c => /^video\/h264$/i.test(c.mimeType) && modeOne.test(c.sdpFmtpLine));
+  if (!video.length) throw new Error('H.264 packetization mode 1 required');
+  const high = c => /profile-level-id=6400/i.test(c.sdpFmtpLine);
+  video.sort((a, b) => high(b) - high(a));
+  return video.concat(codecs.filter(c => /^video\/rtx$/i.test(c.mimeType)));
+}
+
+// Some browsers lack setCodecPreferences. Enforce the same constraint on
+// every signaled offer, including when audio is added to an existing session.
+export function h264Offer(sdp) {
+  return sdp.split(/(?=^m=)/m).map(section => {
+    if (!section.startsWith('m=video ')) return section;
+    const lines = section.split(/\r?\n/);
+    const [media, port, transport, ...pts] = lines[0].split(/\s+/);
+    const codecs = new Map(), params = new Map();
+    for (const line of lines) {
+      const map = /^a=rtpmap:(\d+)\s+([^/]+)/i.exec(line);
+      const fmtp = /^a=fmtp:(\d+)\s+(.+)/i.exec(line);
+      if (map) codecs.set(map[1], map[2].toLowerCase());
+      if (fmtp) params.set(fmtp[1], fmtp[2]);
+    }
+    const primary = pts.filter(pt => codecs.get(pt) === 'h264' && modeOne.test(params.get(pt)));
+    if (!primary.length) throw new Error('H.264 packetization mode 1 required');
+    const keep = pts.filter(pt => primary.includes(pt) || (codecs.get(pt) === 'rtx' &&
+      primary.includes(/\bapt=(\d+)\b/i.exec(params.get(pt))?.[1])));
+    lines[0] = [media, port, transport, ...keep].join(' ');
+    return lines.filter(line => {
+      const attr = /^a=(?:rtpmap|fmtp|rtcp-fb):(\d+)\b/i.exec(line);
+      return !attr || keep.includes(attr[1]);
+    }).join('\r\n');
+  }).join('');
+}

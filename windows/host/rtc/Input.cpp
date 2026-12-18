@@ -5,21 +5,22 @@
 #include <cmath>
 #include <cstring>
 #include <cstdio>
+#include <cwchar>
 #include "Json.h"
 
 namespace tv {
 namespace {
 constexpr uint8_t kPauseSlot = 0x45u;
 
-void syncDesktop(bool force = false) {
+bool syncDesktop(bool force = false) {
     thread_local auto lastSync = std::chrono::steady_clock::time_point{};
     const auto now = std::chrono::steady_clock::now();
     if (!force && lastSync.time_since_epoch().count() != 0 &&
         now - lastSync < std::chrono::milliseconds(500)) {
-        return;
+        return false;
     }
     lastSync = now;
-    syncThreadInputDesktop();
+    return syncThreadInputDesktop();
 }
 
 // Encodes an IBM PC AT Set-1 physical scan code in 1 byte (0 = unmapped):
@@ -119,20 +120,25 @@ bool Input::sendInputs(UINT count, INPUT* events) {
     }
     return sent == count;
 }
-void Input::mouse(DWORD flags, LONG x, LONG y, DWORD data) {
+bool Input::mouse(DWORD flags, LONG x, LONG y, DWORD data) {
     INPUT e{};
     e.type = INPUT_MOUSE;
     e.mi = {x, y, data, flags, 0, 0};
-    sendInputs(1, &e);
+    return sendInputs(1, &e);
 }
 void Input::mouseButton(uint8_t button, bool down) {
     const uint8_t mask = static_cast<uint8_t>(1u << button);
     if (down && !(buttons_ & mask)) {
+        if (!mouse(downFlags[button], 0, 0, buttonData[button])) return;
+        if (!buttons_ && !sink_) buttonDesktop_ = desktopObjectName(GetThreadDesktop(GetCurrentThreadId()));
+        lastButtonUpdate_ = GetTickCount64();
         buttons_ |= mask;
-        mouse(downFlags[button], 0, 0, buttonData[button]);
     } else if (!down && (buttons_ & mask)) {
-        buttons_ &= static_cast<uint8_t>(~mask);
-        mouse(upFlags[button], 0, 0, buttonData[button]);
+        // Keep ownership on injection failure so maintenance can retry.
+        if (mouse(upFlags[button], 0, 0, buttonData[button])) {
+            buttons_ &= static_cast<uint8_t>(~mask);
+            if (!buttons_) buttonDesktop_.clear();
+        }
     }
 }
 void Input::sendKey(uint8_t encoded, bool up) {
@@ -166,7 +172,7 @@ void Input::receiveBinary(const uint8_t* data, size_t len) {
     if (!data || len == 0) return;
     const uint8_t tag = data[0];
     std::lock_guard lock(mutex_);
-    if (!sink_) syncDesktop();
+    if (!sink_ && syncDesktop() && buttons_) releaseButtons();
     switch (tag) {
     case 0x01: { // mousemove: type(u8=1), mods(u8), x(u16), y(u16), seq(u32)
         if (len != 10) return;
@@ -178,6 +184,7 @@ void Input::receiveBinary(const uint8_t* data, size_t len) {
             lastPointerSeq_ = seq;
             hasPointerSeq_ = true;
         }
+        if (buttons_) lastButtonUpdate_ = GetTickCount64();
         mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
             normCoord(static_cast<double>(xRaw) / 65535.0, bounds_.left, bounds_.right, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN),
             normCoord(static_cast<double>(yRaw) / 65535.0, bounds_.top, bounds_.bottom, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN));
@@ -260,15 +267,34 @@ struct TouchApi {
             error = ERROR_SUCCESS;
         } else {
             error = GetLastError();
-            char message[128];
-            std::snprintf(message, sizeof message, "TailRemote InitializeTouchInjection result=0 error=%lu session=%lu\n", error, session);
-            OutputDebugStringA(message);
         }
     }
 };
-const TouchApi& touchApi() {
-    static const TouchApi api;
+TouchApi& touchApi() {
+    static TouchApi api;
     return api;
+}
+// Never collect window titles or message payloads.
+void traceRejection(const char* reason, int result, DWORD error, int64_t id,
+                    int64_t clientEpoch, uint64_t hostEpoch, POINT point) {
+    const HWND window = GetForegroundWindow();
+    RECT rect{};
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof monitor;
+    const bool full = window && GetWindowRect(window, &rect) &&
+        GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor) &&
+        rect.left <= monitor.rcMonitor.left && rect.right >= monitor.rcMonitor.right &&
+        rect.top <= monitor.rcMonitor.top && rect.bottom >= monitor.rcMonitor.bottom;
+    const bool top = window && (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST);
+    HDESK input = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+    const auto name = desktopObjectName(input);
+    if (input) CloseDesktop(input);
+    wchar_t line[512];
+    std::swprintf(line, 512,
+        L"TailRemote TouchReject reason=%hs result=%d error=%lu id=%lld slot=0 clientEpoch=%lld hostEpoch=%llu xy=%ld,%ld desktop=%.96ls fullscreen=%d topmost=%d\n",
+        reason, result, error, id, clientEpoch, hostEpoch, point.x, point.y,
+        name.empty() ? L"unknown" : name.c_str(), int(full), int(top));
+    OutputDebugStringW(line);
 }
 LONG touchPixel(double n, LONG lo, LONG hi, int origin, int size, bool test) {
     const double pixel = lo + std::clamp(n, 0., 1.) * (double(hi) - lo - 1.);
@@ -279,17 +305,45 @@ LONG touchPixel(double n, LONG lo, LONG hi, int origin, int size, bool test) {
 }
 }
 
-bool Input::touchAvailable() {
+bool Input::touchAvailable(bool reset) {
     touchError_ = 0;
-    if (sink_) return touchSink_ != nullptr;
-    const auto desktop = checkThreadInputDesktop();
-    if (!desktop.attachedToInput || desktop.isSecure) {
-        touchError_ = desktop.lastError ? desktop.lastError : ERROR_ACCESS_DENIED;
+    if (!sink_) {
+        auto desktop = checkThreadInputDesktop();
+        if (reset && desktop.mismatch && !desktop.isSecure) {
+            if (syncThreadInputDesktopDetailed().changed) releaseButtons();
+            desktop = checkThreadInputDesktop();
+        }
+        if (!desktop.attachedToInput || desktop.isSecure) {
+            touchError_ = desktop.lastError ? desktop.lastError : ERROR_ACCESS_DENIED;
+            return false;
+        }
+    }
+    std::lock_guard lock(injectionMutex);
+    if (reset && owner && owner != this) {
+        touchError_ = ERROR_BUSY;
         return false;
     }
-    const auto& api = touchApi();
+    if (sink_) {
+        if (reset && reset_) touchError_ = reset_(sinkCtx_);
+        return touchSink_ && !touchError_;
+    }
+    auto& api = touchApi();
+    if (reset) api = TouchApi{};
     touchError_ = api.error;
     return api.inject != nullptr;
+}
+
+bool Input::recoverTouch() {
+    cancelTouch();
+    ++epoch_; // Fence every outstanding frame, even if initialization fails.
+    const auto now = GetTickCount64();
+    if (resets_[resetIndex_] && now - resets_[resetIndex_] < 5000) {
+        touchError_ = ERROR_RETRY;
+        return false;
+    }
+    resets_[resetIndex_] = now;
+    resetIndex_ = (resetIndex_ + 1) % 3;
+    return touchAvailable(true);
 }
 
 bool Input::injectTouch(int64_t id, POINT point, UINT32 flags) {
@@ -316,7 +370,7 @@ bool Input::injectTouch(int64_t id, POINT point, UINT32 flags) {
         for (int attempt = 0; attempt < 3; ++attempt) {
             ok = touchApi().inject(1, &info) != FALSE;
             touchError_ = ok ? ERROR_SUCCESS : GetLastError();
-            if (touchDebug_ || !ok) {
+            if (touchDebug_) {
                 const char* action = flags & POINTER_FLAG_CANCELED ? "cancel" : flags & POINTER_FLAG_DOWN ? "down" :
                     flags & POINTER_FLAG_UP ? "up" : "update";
                 char line[256];
@@ -330,20 +384,37 @@ bool Input::injectTouch(int64_t id, POINT point, UINT32 flags) {
         }
     }
     if (ok && (flags & POINTER_FLAG_DOWN)) owner = this;
-    // Retain ownership across a failed UP until the cancellation attempt.
-    if ((flags & POINTER_FLAG_UP) && (ok || (flags & POINTER_FLAG_CANCELED))) owner = nullptr;
+    if ((flags & POINTER_FLAG_UP) && ok) owner = nullptr;
     if (ok) lastPoint_ = point;
     return ok;
 }
 
 bool Input::cancelTouch() {
     if (contact_ < 0) return true;
-    const bool ok = injectTouch(contact_, lastPoint_, POINTER_FLAG_UP | POINTER_FLAG_CANCELED);
+    // Never turn a failed cancellation into a click. Keep ownership through
+    // the retry, then retire the slot even if Windows already discarded it.
+    const auto flags = POINTER_FLAG_UP | POINTER_FLAG_CANCELED;
+    const bool ok = injectTouch(contact_, lastPoint_, flags) || injectTouch(contact_, lastPoint_, flags);
+    if (!ok) {
+        std::lock_guard lock(injectionMutex);
+        if (owner == this) owner = nullptr;
+    }
     contact_ = -1;
     return ok;
 }
-void Input::expireTouch(uint64_t now) {
+void Input::expireInput(uint64_t now) {
     std::lock_guard lock(mutex_);
+    if (buttons_) {
+        // The maintenance thread can be on a different desktop from the
+        // injector. Compare against the desktop recorded on the first DOWN.
+        bool expired = now >= lastButtonUpdate_ && now - lastButtonUpdate_ >= 5000;
+        if (!expired && !sink_) {
+            HDESK active = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+            expired = !active || buttonDesktop_.empty() || desktopObjectName(active) != buttonDesktop_;
+            if (active) CloseDesktop(active);
+        }
+        if (expired) releaseButtons();
+    }
     if (contact_ < 0) return;
     if ((now >= lastUpdate_ && now - lastUpdate_ >= 2000) || !touchAvailable()) cancelTouch();
 }
@@ -354,6 +425,7 @@ std::string Input::setBounds(RECT bounds, bool displayChanged) {
     std::lock_guard lock(mutex_);
     if (!displayChanged && EqualRect(&bounds, &bounds_)) return {};
     cancelTouch();
+    releaseButtons();
     bounds_ = bounds;
     ++epoch_;
     return negotiated_ ? geometryMessage() : std::string{};
@@ -395,10 +467,21 @@ std::string Input::receive(std::string_view message) {
     auto type = e.str("type");
     auto action = e.str("action");
     const bool v2 = e["v"].isInt() && e.i64("v") == 2;
+    if (type == "PointerHold" && v2) {
+        if (buttons_) lastButtonUpdate_ = GetTickCount64();
+        return {};
+    }
     if (type == "InputHello" && v2) {
         negotiated_ = true;
         touchDebug_ = e.boolean("touchDebug");
-        const bool available = touchAvailable();
+        const bool recover = e.boolean("recoverTouch");
+        const bool available = recover ? recoverTouch() : touchAvailable();
+        if (recover && touchDebug_) {
+            char line[160];
+            std::snprintf(line, sizeof line, "TailRemote TouchRecover result=%d error=%lu epoch=%llu active=%lld\n",
+                          int(available), touchError_, epoch_, contact_);
+            OutputDebugStringA(line);
+        }
         return std::string(R"({"type":"InputCapabilities","v":2,"keys":true,"text":true,"maxBytes":768,"maxContacts":1,"nativeTouch":)")
             + (available ? "true" : "false") + ",\"touchError\":" + std::to_string(touchError_)
             + ",\"epoch\":" + std::to_string(epoch_)
@@ -407,44 +490,58 @@ std::string Input::receive(std::string_view message) {
     if (type == "TouchInput") {
         ++touchReceived_;
         const auto id = e.i64("id", -1);
+        const auto clientEpoch = e.i64("epoch", -1);
+        auto x = e["x"], y = e["y"];
+        const bool validPoint = x.isNum() && y.isNum() && std::isfinite(x.num()) && std::isfinite(y.num()) &&
+            bounds_.right > bounds_.left && bounds_.bottom > bounds_.top;
+        const POINT point = validPoint ? POINT{
+            touchPixel(x.num(), bounds_.left, bounds_.right, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN, sink_ != nullptr),
+            touchPixel(y.num(), bounds_.top, bounds_.bottom, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN, sink_ != nullptr)
+        } : (contact_ == id && id >= 0 ? lastPoint_ : POINT{-1, -1});
+        attemptedPoint_ = point;
+        int result = -1; // No injection attempted for validation failures.
         auto reply = [&](const char* reason = nullptr, DWORD error = 0) -> std::string {
             if (!reason) {
                 ++touchAccepted_;
                 if (!touchDebug_) return {};
             }
+            if (reason && touchDebug_)
+                traceRejection(reason, error == ERROR_BUSY ? -1 : result, error, id, clientEpoch, epoch_, attemptedPoint_);
             // Echo only numeric fields and local reason codes, never arbitrary payloads.
             char data[384];
             std::snprintf(data, sizeof data,
-                R"({"v":2,"type":"%s","id":%lld,"seq":%lld,"received":%llu,"accepted":%llu,"active":%lld,"x":%ld,"y":%ld,"error":"%s","win32":%lu})",
+                R"({"v":2,"type":"%s","id":%lld,"seq":%lld,"received":%llu,"accepted":%llu,"active":%lld,"x":%ld,"y":%ld,"error":"%s","win32":%lu,"epoch":%llu})",
                 reason ? "TouchError" : "TouchResult", id, e.i64("seq", 0), touchReceived_, touchAccepted_,
-                contact_, attemptedPoint_.x, attemptedPoint_.y, reason ? reason : "", error);
+                contact_, attemptedPoint_.x, attemptedPoint_.y, reason ? reason : "", error, epoch_);
             return data;
         };
         if (!v2 || !negotiated_ || !e["id"].isInt() || id < 0 || id > UINT32_MAX) return reply("protocol");
         // Pre-epoch v2 viewers omit this field. A delayed old frame must
         // never move or cancel a contact on a newly selected desktop.
-        if (e.contains("epoch") && (!e["epoch"].isInt() || uint64_t(e.i64("epoch", 0)) != epoch_))
+        if (e.contains("epoch") && (!e["epoch"].isInt() || uint64_t(clientEpoch) != epoch_)) {
+            if (touchDebug_) traceRejection("stale", -1, 0, id, clientEpoch, epoch_, attemptedPoint_);
             return geometryMessage();
-        if (action == "cancel" && contact_ == id)
-            return cancelTouch() ? reply() : reply("cancel", touchError_);
-        const bool down = action == "down";
-        if (down ? contact_ >= 0 : contact_ != id) return reply("contact");
-        auto x = e["x"], y = e["y"];
+        }
         auto reject = [&](const char* reason, DWORD error) {
-            const POINT failed = attemptedPoint_;
             cancelTouch();
-            attemptedPoint_ = failed;
-            return reply(reason, error);
+            attemptedPoint_ = point;
+            auto message = reply(reason, error);
+            // In-flight updates and the client's cleanup CANCEL are obsolete.
+            if (e.contains("epoch")) ++epoch_;
+            return message;
         };
-        if ((!down && action != "update" && action != "up") ||
-            !x.isNum() || !y.isNum() || !std::isfinite(x.num()) || !std::isfinite(y.num()) ||
-            bounds_.right <= bounds_.left || bounds_.bottom <= bounds_.top)
+        if (action == "cancel" && contact_ == id) {
+            if (cancelTouch()) return reply();
+            result = 0;
+            return reject("cancel", touchError_);
+        }
+        const bool down = action == "down";
+        if (down ? contact_ >= 0 : contact_ != id)
+            return e.contains("epoch") ? reject("contact", 0) : reply("contact");
+        if ((!down && action != "update" && action != "up") || !validPoint)
             return reject("coordinates", 0);
         if (!touchAvailable()) return reject("unavailable", touchError_);
-        POINT point{
-            touchPixel(x.num(), bounds_.left, bounds_.right, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN, sink_ != nullptr),
-            touchPixel(y.num(), bounds_.top, bounds_.bottom, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN, sink_ != nullptr)
-        };
+        result = 0;
         const auto flags = POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT |
             (down ? POINTER_FLAG_DOWN : POINTER_FLAG_UPDATE);
         // UP must use exactly the preceding update location.
@@ -467,7 +564,7 @@ std::string Input::receive(std::string_view message) {
         return std::string(R"({"type":"TextResult","v":2,"seq":)") + std::to_string(seq)
             + (ok ? R"(,"ok":true})" : R"(,"ok":false,"error":"invalid sequence, text or injection failure"})");
     }
-    if (!sink_) syncDesktop();
+    if (!sink_ && syncDesktop() && buttons_) releaseButtons();
     if (type == "key") {
         if (action == "down" || action == "up") {
             handleKey(e.str("code"), action == "down");
@@ -494,6 +591,7 @@ std::string Input::receive(std::string_view message) {
                 }
             }
         }
+        if (buttons_ && type == "pointer" && action == "move") lastButtonUpdate_ = GetTickCount64();
         auto coord = [&](JsonVal v, LONG lo, LONG hi, int origin, int extent) {
             const double pixel = lo + std::clamp(v.num(), 0., 1.) * (hi - lo - 1);
             return LONG(std::clamp((pixel - GetSystemMetrics(origin)) * 65535. / std::max(1, GetSystemMetrics(extent)-1), 0., 65535.));
@@ -523,9 +621,10 @@ void Input::release() {
             if (bits & 1ULL) sendKey(static_cast<uint8_t>(w * 64u + b), true);
         }
     }
-    for (unsigned btn = 0; btn < kMouseButtonCount; ++btn) {
-        if (buttons_ & (1u << btn)) mouse(upFlags[btn], 0, 0, buttonData[btn]);
-    }
-    buttons_ = 0;
+    releaseButtons();
+}
+// Called with mutex_ held. Only release buttons owned by this session.
+void Input::releaseButtons() {
+    for (uint8_t btn = 0; buttons_ && btn < kMouseButtonCount; ++btn) mouseButton(btn, false);
 }
 }

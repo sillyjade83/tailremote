@@ -178,8 +178,6 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     bool want_audio = tr_jv_bool(tr_jv_get(body, "audio"), false);
     bool show_cursor = tr_jv_bool(tr_jv_get(body, "showCursor"), false);
     bool switch_direction = tr_jv_bool(tr_jv_get(body, "switchDirection"), false);
-    const char *codec_req = tr_jv_str(tr_jv_get(body, "codec"), "");
-    const char *pref_codec = tr_jv_str(tr_jv_get(body, "preferredCodec"), "");
     int hevc_level = 0;
     const tr_jv_t *hlv = tr_jv_get(body, "hevcLevel");
     if (tr_jv_is_int(hlv)) {
@@ -360,13 +358,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
         return;
     }
 
-    const char *want_codec = codec_req[0] ? codec_req : (pref_codec[0] ? pref_codec : "H264");
-    if ((strcasecmp(want_codec, "H265") == 0 || strcasecmp(want_codec, "HEVC") == 0) &&
-        tr_encoder_supports_hevc()) {
-        tailrtc_set_preferred_codec(s->rtc, "H265");
-    } else {
-        tailrtc_set_preferred_codec(s->rtc, "H264");
-    }
+    tailrtc_set_preferred_codec(s->rtc, "H264");
 
     char answer_sdp[16384];
     int rc = tailrtc_handle_offer(s->rtc, offer_sdp, host_ips, ip_count,

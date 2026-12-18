@@ -7,12 +7,7 @@ import ScreenCaptureKit
 import VideoToolbox
 
 final class TailRTCBackend: MediaTransportBackend {
-    static let supportedCodecs: [String] = {
-        if VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC) {
-            return ["H265", "H264"]
-        }
-        return ["H264"]
-    }()
+    static let supportedCodecs = ["H264"]
 
     let kind: MediaTransportBackendKind = .tailrtc
     var supportedCodecs: [String] { Self.supportedCodecs }
@@ -471,18 +466,7 @@ final class TailRTCSession: MediaTransportSession {
         let fixedBps = options.fixedBenchmarkBitrateBps
         let initialBitrateBps = fixedBps ?? min(capBps, 4_000_000)
 
-        let requestedRaw = (options.codec ?? "auto").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        let preferredRaw = (options.preferredCodec ?? "H264").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        let wantHEVC: Bool
-        if requestedRaw == "H265" || requestedRaw == "HEVC" {
-            wantHEVC = VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)
-        } else if requestedRaw == "AUTO" && (preferredRaw == "H265" || preferredRaw == "HEVC") {
-            wantHEVC = VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)
-        } else {
-            wantHEVC = false
-        }
-
-        tailrtc_set_preferred_codec(rtc, wantHEVC ? "H265" : "H264")
+        tailrtc_set_preferred_codec(rtc, "H264")
         tailrtc_set_tailscale_only(rtc, options.direct ? 0 : 1)
         if let fixedBps {
             tailrtc_set_bitrate_limits(rtc, UInt32(fixedBps), UInt32(fixedBps))
