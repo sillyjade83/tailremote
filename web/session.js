@@ -1,5 +1,7 @@
+import { codecChoices, detectVideo, preferCodec, liveVideo, negotiationQueue } from './video-codecs.js';
+import { videoPolicy, inboundVideo } from './video-quality.js';
 import { inputProtocol } from './input-protocol.js';
-import { createJitterBufferController, setViewerOffer, supportsEfficientHEVC } from './codec.js';
+import { createJitterBufferController, probeHEVCLevel, setViewerOffer, supportsEfficientHEVC } from './codec.js';
 import { api } from './api.js';
 import { t } from './i18n.js';
 import { inputSender } from './input.js';
@@ -141,21 +143,19 @@ export function createHevcFallbackTracker() {
   };
 }
 
-export async function readInboundVideoDiag(pc) {
+export async function readInboundVideoDiag(pc, activeCodec) {
   try {
     const stats = await pc.getStats();
     recordRtcStats(stats, pc);
-    for (const report of stats.values()) {
-      if (report.type === 'inbound-rtp' && (report.kind === 'video' || report.mediaType === 'video')) {
-        const codec = report.codecId ? stats.get?.(report.codecId)?.mimeType || '' : '';
-        return {
-          framesDecoded: Number(report.framesDecoded || 0),
-          framesReceived: Number(report.framesReceived || 0),
-          packetsReceived: Number(report.packetsReceived || 0),
-          packetsLost: Number(report.packetsLost || 0),
-          codec,
-        };
-      }
+    const report = inboundVideo(stats, activeCodec);
+    if (report) {
+      return {
+        framesDecoded: Number(report.framesDecoded || 0),
+        framesReceived: Number(report.framesReceived || 0),
+        packetsReceived: Number(report.packetsReceived || 0),
+        packetsLost: Number(report.packetsLost || 0),
+        codec: report.codecId ? stats.get?.(report.codecId)?.mimeType || '' : '',
+      };
     }
   } catch {}
   return null;
@@ -175,6 +175,7 @@ export let connect;
 export let retireOnPageHide;
 
 export function initSession({
+  debugVideo,
   touchViewer,
   touchDebug,
   getHost,
@@ -272,6 +273,7 @@ export function initSession({
 
   function retire(session, pageExit = false) {
     if (!session) return;
+    clearTimeout(session.codecTimer);
     session.stopJb?.();
     clearFirstFrameWatchdog(session, false);
     session.sendInput?.cancelPending?.();
@@ -368,6 +370,7 @@ export function initSession({
         id: null,
       };
       current = session;
+      session.negotiate = negotiationQueue(pc, () => current === session);
       const protocol = inputProtocol(channel, (features, error) => {
         if (current !== session) return;
         getInput().setCapabilities(features);
@@ -403,6 +406,11 @@ export function initSession({
           try {
             const msg = JSON.parse(data);
             if (protocol.receive(msg)) return;
+            if (msg?.type === 'video-failed' && session.liveVideo) {
+              clearTimeout(session.codecTimer);
+              session.liveVideo.failed();
+              return;
+            }
             if (msg?.type === 'host-update-state') return;
             if (msg?.type === 'direction-switched') {
               directionSwitched();
@@ -486,6 +494,10 @@ export function initSession({
             if (current !== session || firstFrameReady || document.visibilityState !== 'visible' || suppressAutoReconnect) return;
             const hostCodecs = Array.isArray(getHost()?.codecs) ? getHost().codecs : [];
             const hostSupportsH264 = hostCodecs.length === 0 || hostCodecs.includes('H264');
+            if (session.liveVideo && (!diagAfter?.framesDecoded || !isStreamReady())) {
+              session.liveVideo.failed();
+              return;
+            }
             if (hevcTracker.record({
               diagBefore,
               diagAfter,
@@ -628,23 +640,32 @@ export function initSession({
         pixelWidth: Math.max(2, Math.floor(Math.round(display.pixelWidth) / 2) * 2),
         pixelHeight: Math.max(2, Math.floor(Math.round(display.pixelHeight) / 2) * 2),
       };
-      const effectiveCodec = hevcAutoFallback && prefs.codec === 'auto' ? 'H264' : prefs.codec;
-      const autoHEVC = effectiveCodec === 'auto' &&
-        await supportsEfficientHEVC(host.codecs, localCodecs, streamGeometry, prefs.fps);
-      const preferred = codecName(effectiveCodec === 'auto' ? (autoHEVC ? 'H265' : 'H264') : effectiveCodec);
-      if (localCodecs.length && transceiver.setCodecPreferences) {
-        const priority = (c) => {
-          const name = codecName(c.mimeType);
-          if (name !== preferred) return autoHEVC && name === 'H264' ? 2 : 3;
-          // Advertise H.264 High profile packetization-mode 1.
-          const fmtp = c.sdpFmtpLine || '';
-          return preferred === 'H264' && fmtp.includes('profile-level-id=6400') &&
-            fmtp.includes('packetization-mode=1') ? 0 : 1;
-        };
-        transceiver.setCodecPreferences([...localCodecs].sort((a, b) => priority(a) - priority(b)));
+      const rows = await detectVideo(host, localCodecs, streamGeometry, prefs.fps, navigator.mediaCapabilities);
+      if (generation !== version) return;
+      session.videoCapabilities = rows;
+      const modern = host.liveCodec === true;
+      const legacyHEVC = !modern && !hevcAutoFallback && prefs.codec === 'auto' &&
+        await supportsEfficientHEVC(host.codecs || [], localCodecs, streamGeometry, prefs.fps);
+      const requested = modern || prefs.codec !== 'auto' ? prefs.codec : legacyHEVC ? 'H265' : 'H264';
+      const effectiveCodec = codecChoices(rows, requested)[0];
+      if (!effectiveCodec) throw new Error('No compatible video codec detected');
+      async function probe() {
+        const checks = [];
+        const settings = getPrefs();
+        const level = await probeHEVCLevel(getDisplay(), settings.fps, false, settings.videoQuality !== 'smooth', checks);
+        return { level, checks };
+      }
+      async function offer(codec, verified) {
+        const geometry = getDisplay();
+        const { fps, videoQuality } = getPrefs();
+        const result = modern && codec === 'H265' ? verified ?? await probe() : null;
+        if (current !== session) throw new Error('Session closed');
+        preferCodec(transceiver, localCodecs, codec);
+        const meta = await setViewerOffer(pc, geometry, fps, codec, modern && videoQuality !== 'smooth', result);
+        return { ...meta, checks: result?.checks };
       }
       if (prefs.audio) pc.addTransceiver('audio', { direction: 'recvonly' });
-      const offerMeta = await setViewerOffer(pc, streamGeometry, prefs.fps, effectiveCodec);
+      const offerMeta = await offer(effectiveCodec);
       // The browser connects to the private UDP candidate in the host answer.
       if (generation !== version) return;
       const request = {
@@ -654,10 +675,14 @@ export function initSession({
         audio: prefs.audio,
         showCursor: false,
       };
-      if (prefs.dataSaver) request.maxBitrateMbps = 3;
-      if (prefs.codec !== 'auto') request.codec = prefs.codec;
-      if (autoHEVC) request.preferredCodec = 'H265';
-      else if (hevcAutoFallback && prefs.codec === 'auto') request.preferredCodec = 'H264';
+      const policy = videoPolicy(prefs, prefs.fps);
+      if (host.platform === 'windows') {
+        request.videoQuality = policy.videoQuality;
+        if (debugVideo) request.videoDebug = true;
+      }
+      if (prefs.dataSaver) request.maxBitrateMbps = policy.maxBitrateMbps;
+      if (modern || prefs.codec !== 'auto') request.codec = effectiveCodec;
+      else request.preferredCodec = effectiveCodec;
       if (offerMeta?.hevcLevel) request.hevcLevel = offerMeta.hevcLevel;
       if (switchDirection) request.switchDirection = true;
       if (touchViewer) {
@@ -672,7 +697,15 @@ export function initSession({
           request.maxHeight = maxH;
         }
       }
-      const answer = await api('/api/offer', 'POST', request);
+      let answer;
+      try {
+        answer = await api('/api/offer', 'POST', request);
+      } catch (error) {
+        if (!modern || !/unsupported host codec/i.test(error.message) ||
+            effectiveCodec === 'H264' || !rows.some(r => r.codec === 'H264' && r.available)) throw error;
+        request.codec = 'H264';
+        answer = await api('/api/offer', 'POST', request);
+      }
       session.id = answer.sessionID;
       if (generation !== version) {
         retire(session);
@@ -680,6 +713,41 @@ export function initSession({
       }
       await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
       if (generation !== version) return;
+      const notify = text => getTransfer()?.showToast(text, 6500);
+      if (modern) {
+        session.liveVideo = liveVideo(session, {
+          active: () => current === session,
+          notify,
+          release() {
+            getInput().releaseAll();
+            clearFirstFrameWatchdog(session);
+            clearTimeout(session.codecTimer);
+          },
+          offer, probe,
+          detect: () => detectVideo(getHost(), localCodecs, getDisplay(), getPrefs().fps, navigator.mediaCapabilities),
+          post: body => api('/api/sessions/' + encodeURIComponent(session.id) + '/codec', 'POST', body),
+          async check(codec, active) {
+            const before = await readInboundVideoDiag(pc, codec);
+            if (!active()) return;
+            const verify = async () => {
+              if (!active()) return;
+              if (document.visibilityState !== 'visible') {
+                session.codecTimer = setTimeout(verify, 3000);
+                return;
+              }
+              const after = await readInboundVideoDiag(pc, codec);
+              if (!active() || !after) return;
+              if ((after.codec && codecName(after.codec) !== codec) || !after.framesDecoded ||
+                  (after.codec === before?.codec && after.framesDecoded === before.framesDecoded))
+                session.liveVideo.failed();
+            };
+            session.codecTimer = setTimeout(verify, 5500);
+          },
+        });
+        session.liveVideo.start(prefs.codec, effectiveCodec, answer, offerMeta);
+      } else if (prefs.codec !== 'auto' && prefs.codec !== effectiveCodec) {
+        notify(prefs.codec + ' unavailable → ' + effectiveCodec);
+      }
       $('sound').disabled = false;
       ensureVideoPlaying();
     } catch (error) {

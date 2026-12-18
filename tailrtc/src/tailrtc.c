@@ -618,34 +618,13 @@ int tailrtc_renegotiate_offer(tailrtc_t *rtc,
         return -2;
     }
 
-    const char *pref = rtc->offer.has_video
-        ? (rtc->offer.video_codec == TAILRTC_CODEC_H265 ? "H265" : "H264")
-        : (rtc->preferred_codec[0] ? rtc->preferred_codec : NULL);
     tailrtc_sdp_offer_t new_offer;
-    if (tailrtc_sdp_parse_offer_ex(offer_sdp, pref, &new_offer) != 0) {
-        return -3;
-    }
-
-    if (new_offer.has_video && rtc->offer.has_video) {
-        if (strcmp(new_offer.video_mid, rtc->offer.video_mid) != 0 ||
-            new_offer.video_codec != rtc->offer.video_codec ||
-            new_offer.video_pt != rtc->offer.video_pt ||
-            (rtc->offer.rtx_pt != 0 && new_offer.rtx_pt != rtc->offer.rtx_pt)) {
-            return -4;
-        }
-    }
-
-    /* Keep existing video RTP header extensions/feedback consistent with the live sender */
-    new_offer.h264_pt = rtc->offer.h264_pt;
-    memcpy(new_offer.h264_profile_level_id, rtc->offer.h264_profile_level_id,
-           sizeof(new_offer.h264_profile_level_id));
-    memcpy(new_offer.video_fmtp, rtc->offer.video_fmtp, sizeof(new_offer.video_fmtp));
-    new_offer.playout_delay_ext_id = rtc->offer.playout_delay_ext_id;
-    new_offer.twcc_ext_id = rtc->offer.twcc_ext_id;
-    new_offer.fb_nack = rtc->offer.fb_nack;
-    new_offer.fb_nack_pli = rtc->offer.fb_nack_pli;
-    new_offer.fb_ccm_fir = rtc->offer.fb_ccm_fir;
-    new_offer.fb_transport_cc = rtc->offer.fb_transport_cc;
+    if (tailrtc_sdp_parse_offer_ex(offer_sdp, rtc->preferred_codec, &new_offer) != 0) return -3;
+    /* The transport and extension IDs remain live across a payload switch. */
+    if (new_offer.has_video != rtc->offer.has_video ||
+        strcmp(new_offer.video_mid, rtc->offer.video_mid) != 0 ||
+        new_offer.playout_delay_ext_id != rtc->offer.playout_delay_ext_id ||
+        new_offer.twcc_ext_id != rtc->offer.twcc_ext_id) return -4;
 
     rtc->sdp_version++;
 
@@ -669,6 +648,19 @@ int tailrtc_renegotiate_offer(tailrtc_t *rtc,
     if (tailrtc_sdp_generate_answer(&ap, answer_buf, answer_cap) != 0) {
         return -5;
     }
+
+    tailrtc_mutex_lock(&rtc->send_lock);
+    tailrtc_mutex_lock(&rtc->stats_lock);
+    rtc->rtp_sender.pt = new_offer.video_pt;
+    rtc->negotiated_codec = new_offer.video_codec;
+    rtc->negotiated_video_pt = new_offer.video_pt;
+    rtc->negotiated_h264_pt = new_offer.h264_pt;
+    rtc->negotiated_rtx_pt = new_offer.rtx_pt;
+    memcpy(rtc->negotiated_profile_level_id, new_offer.h264_profile_level_id,
+           sizeof(rtc->negotiated_profile_level_id));
+    memcpy(rtc->negotiated_fmtp, new_offer.video_fmtp, sizeof(rtc->negotiated_fmtp));
+    tailrtc_mutex_unlock(&rtc->stats_lock);
+    tailrtc_mutex_unlock(&rtc->send_lock);
 
     if (new_offer.has_application) {
         uint32_t max_dc = new_offer.max_message_size ? new_offer.max_message_size : 65536u;

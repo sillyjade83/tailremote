@@ -233,6 +233,10 @@ class SmokeHTTPHandler(http.server.SimpleHTTPRequestHandler):
             except ValueError:
                 body = {}
         path = urllib.parse.urlsplit(self.path).path
+        if path == "/api/sessions/smoke-1/stream":
+            self.race_hooks["stream_update"] = body
+            self._send_json({"ok": True})
+            return
         if path == "/api/offer":
             self.offer_requests.append(body)
             self._send_json({"sessionID": "smoke-1", "sdp": ""})

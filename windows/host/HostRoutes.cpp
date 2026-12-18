@@ -1,4 +1,5 @@
 #include "HostInternal.h"
+#include "media/Encoder.h"
 #include "DisplayModes.h"
 #include "Service.h"
 #include "VirtualDisplay.h"
@@ -217,6 +218,17 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, const bool& test,
         auto codecs = payload.addArr("codecs");
         if (rtc.hevcSupported()) codecs.push("H265");
         codecs.push("H264");
+        auto inventory = payload.addArr("videoEncoders");
+        bool vp9 = false, av1 = false;
+        for (const auto& item : encoderInventory()) {
+            vp9 |= item.codec == "VP9";
+            av1 |= item.codec == "AV1";
+            inventory.pushObj().set("codec", item.codec).set("name", item.name)
+                     .set("kind", item.hardware ? "hardware" : "software").set("verified", false);
+        }
+        if (vp9) codecs.push("VP9");
+        if (av1) codecs.push("AV1");
+        payload.set("liveCodec", true);
         payload.set("sameDevice", hostLocal && !test)
                .set("localSettings", hostLocal);
         auto screens = payload.addArr("displays");

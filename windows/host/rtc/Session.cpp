@@ -191,13 +191,13 @@ void Session::startVideoLocked(VideoCodec codec, H264Profile h264Profile, Captur
     const int initialRate = std::min(startBitrate_, maxBitrate_);
     auto pipeline = std::make_unique<VideoPipeline>(
         display_, stats, codec, h264Profile, fitPolicy, initialRate,
-        [this](const EncodedPacket& p, uint32_t rtpTs90k) {
+        [this, format = negotiatedCodec_](const EncodedPacket& p, uint32_t rtpTs90k) {
             if (!transport_ || !p.data || p.size == 0) return;
             tailrtc_video_frame_t vf{};
-            vf.codec = negotiatedCodec_;
+            vf.codec = format;
             vf.data = p.data;
             vf.len = p.size;
-            vf.is_avcc = 0; // WMF outputs Annex-B start-code NAL units
+            vf.is_avcc = 0; // Annex B for H.26x, raw pictures for VP9 and low-overhead OBUs for AV1.
             vf.rtp_timestamp_90khz = rtpTs90k;
             vf.is_keyframe = p.key ? 1 : 0;
             tailrtc_send_video_frame_ex(transport_, &vf);
@@ -205,7 +205,7 @@ void Session::startVideoLocked(VideoCodec codec, H264Profile h264Profile, Captur
         [this](RECT b) {
             if (auto msg = input_.setBounds(b); !msg.empty()) sendMessage(msg);
         },
-        [this] { closed_.store(true, std::memory_order_release); },
+        [this] { sendMessage(R"({"type":"video-failed"})"); },
         [this](bool embedded) {
             sendMessage(embedded ? R"({"type":"cursor-embedded","embedded":true})"
                                  : R"({"type":"cursor-embedded","embedded":false})");
@@ -264,24 +264,23 @@ bool Session::answer(const std::string& offer, const std::string& ip, bool audio
     const char* hostIps[1] = { ip.c_str() };
     std::string answerBuf(32768, '\0');
 
-    if (!offered_.load(std::memory_order_acquire)) {
-        const std::string requested = toUpperAscii(codec);
-        const bool autoSelect = requested.empty() || requested == "AUTO";
-        const std::string prefUpper = toUpperAscii(preferredCodec);
-        const bool asksH265 = (!autoSelect && (requested == "H265" || requested == "HEVC")) ||
-                              (autoSelect && (prefUpper == "H265" || prefUpper == "HEVC"));
-        const bool hasHevc = asksH265 ? rtc_.ensureHevcSupported() : rtc_.hevcSupported();
-        const bool wantH265 = asksH265 && hasHevc;
-        if (!autoSelect && (requested == "H265" || requested == "HEVC") && !hasHevc) {
-            errOut = "Unsupported host codec: " + requested;
+    const bool initial = !offered_.load(std::memory_order_acquire);
+    if (initial || !codec.empty()) {
+        std::string selected = toUpperAscii(codec);
+        if (selected.empty() || selected == "AUTO") selected = toUpperAscii(preferredCodec);
+        if (selected.empty()) selected = "H264";
+        if (selected == "HEVC") selected = "H265";
+        bool available = selected == "H264" || (selected == "H265" && rtc_.ensureHevcSupported());
+        if (selected == "VP9" || selected == "AV1") {
+            for (const auto& item : encoderInventory()) available |= item.codec == selected;
+        }
+        if (!available) {
+            errOut = "Unsupported host codec";
             return false;
         }
-        if (!autoSelect && requested != "H264" && requested != "H265" && requested != "HEVC") {
-            errOut = "Unsupported host codec: " + requested;
-            return false;
-        }
-
-        tailrtc_set_preferred_codec(transport_, wantH265 ? "H265" : "H264");
+        tailrtc_set_preferred_codec(transport_, selected.c_str());
+    }
+    if (initial) {
         const bool tailscaleOnly = !direct && ip != "127.0.0.1" && ip != "::1";
         tailrtc_set_tailscale_only(transport_, tailscaleOnly ? 1 : 0);
         tailrtc_set_bitrate_limits(transport_, 300000u, static_cast<uint32_t>(std::max(300000, maxBitrate_)));
@@ -297,22 +296,6 @@ bool Session::answer(const std::string& offer, const std::string& ip, bool audio
         offered_.store(true, std::memory_order_release);
         rateConfigured_ = true;
 
-        tailrtc_stats_t st{};
-        tailrtc_get_stats(transport_, &st);
-        negotiatedCodec_ = st.negotiated_codec;
-        const VideoCodec encCodec = (negotiatedCodec_ == TAILRTC_CODEC_H265) ? VideoCodec::H265 : VideoCodec::H264;
-        const H264Profile h264Profile = h264ProfileFromLevelId(st.negotiated_profile_level_id);
-        const CaptureLimits limits = (encCodec == VideoCodec::H265)
-            ? resolveHevcLimits(st.negotiated_fmtp, hevcLevel)
-            : resolveH264Limits(st.negotiated_profile_level_id);
-        fitPolicy_ = CaptureFitPolicy{limits, maxWidth, maxHeight};
-        const int nativeW = std::max(2, static_cast<int>(std::max<LONG>(0, display_.bounds.right - display_.bounds.left)));
-        const int nativeH = std::max(2, static_cast<int>(std::max<LONG>(0, display_.bounds.bottom - display_.bounds.top)));
-        const PixelSize fitted = fittedPixelSize(nativeW, nativeH, fps_, fitPolicy_.limits,
-                                                 fitPolicy_.maxWidth, fitPolicy_.maxHeight);
-        startBitrate_ = std::clamp(int(double(fitted.width) * double(fitted.height) * fps_ * 0.06), 1500000, 16000000);
-        startVideoLocked(encCodec, h264Profile, fitPolicy_);
-        syncAudioLocked(audio && st.audio_enabled != 0);
     } else {
         const std::string newUfrag = extractSdpAttr(offer, "a=ice-ufrag:");
         const std::string newPwd = extractSdpAttr(offer, "a=ice-pwd:");
@@ -327,10 +310,58 @@ bool Session::answer(const std::string& offer, const std::string& ip, bool audio
             errOut = "SDP renegotiation failed (code " + std::to_string(rc) + ")";
             return false;
         }
-        tailrtc_stats_t st{};
-        tailrtc_get_stats(transport_, &st);
-        syncAudioLocked(audio && st.audio_enabled != 0);
     }
+    tailrtc_stats_t st{};
+    tailrtc_get_stats(transport_, &st);
+    // Subsequent audio offers must keep the current video selection.
+    const char* name = st.negotiated_codec == TAILRTC_CODEC_VP9 ? "VP9" :
+        st.negotiated_codec == TAILRTC_CODEC_AV1 ? "AV1" :
+        st.negotiated_codec == TAILRTC_CODEC_H265 ? "H265" : "H264";
+    tailrtc_set_preferred_codec(transport_, name);
+    if (initial || st.negotiated_codec != negotiatedCodec_ || !codec.empty()) {
+        std::unique_ptr<VideoPipeline> retired;
+        {
+            std::lock_guard videoLock(videoMutex_);
+            retired = std::move(video_);
+        }
+        retired.reset(); // Join before changing codec or capture state.
+        {
+            std::lock_guard statsLock(stats->mutex);
+            stats->backend.clear();
+            stats->width = stats->height = stats->encoderFps = 0;
+            stats->error.clear();
+            stats->videoLine.clear();
+        }
+        stats->forceKeyFrame.store(true);
+        if (!initial) {
+            maxWidth = fitPolicy_.maxWidth;
+            maxHeight = fitPolicy_.maxHeight;
+        }
+        negotiatedCodec_ = st.negotiated_codec;
+        const VideoCodec encCodec = negotiatedCodec_ == TAILRTC_CODEC_VP9 ? VideoCodec::VP9 :
+            negotiatedCodec_ == TAILRTC_CODEC_AV1 ? VideoCodec::AV1 :
+            negotiatedCodec_ == TAILRTC_CODEC_H265 ? VideoCodec::H265 : VideoCodec::H264;
+        const H264Profile h264Profile = h264ProfileFromLevelId(st.negotiated_profile_level_id);
+        const CaptureLimits limits = (encCodec == VideoCodec::H265)
+            ? resolveHevcLimits(st.negotiated_fmtp, hevcLevel)
+            : encCodec == VideoCodec::H264 ? resolveH264Limits(st.negotiated_profile_level_id) : CaptureLimits{};
+        fitPolicy_ = CaptureFitPolicy{limits, maxWidth, maxHeight};
+        {
+            std::lock_guard statsLock(stats->mutex);
+            stats->hevcLevel = limits.hevcLevel;
+        }
+        const int nativeW = std::max(2, static_cast<int>(std::max<LONG>(0, display_.bounds.right - display_.bounds.left)));
+        const int nativeH = std::max(2, static_cast<int>(std::max<LONG>(0, display_.bounds.bottom - display_.bounds.top)));
+        const int encodeFps = fittedHevcFps(nativeW, nativeH, fps_, fitPolicy_, stats->quality.load() == VideoQuality::Smooth);
+        const PixelSize fitted = fittedPixelSize(nativeW, nativeH, encodeFps, fitPolicy_.limits,
+                                                 fitPolicy_.maxWidth, fitPolicy_.maxHeight);
+        // Sharp text normally halves capture FPS. Preserve the 60 Hz start
+        // budget per second on direct links, without raising the WAN floor.
+        const int budgetFps = direct && stats->quality.load() == VideoQuality::Sharp ? std::max(60, encodeFps) : encodeFps;
+        startBitrate_ = std::clamp(int(double(fitted.width) * double(fitted.height) * budgetFps * 0.06), 1500000, 16000000);
+        startVideoLocked(encCodec, h264Profile, fitPolicy_);
+    }
+    syncAudioLocked(audio && st.audio_enabled != 0);
 
     answerBuf.resize(std::strlen(answerBuf.c_str()));
     sdpOut = std::move(answerBuf);
@@ -338,6 +369,7 @@ bool Session::answer(const std::string& offer, const std::string& ip, bool audio
 }
 
 void Session::configureStream(int fps, int cap) {
+    const int previousCap = maxBitrate_;
     fps_ = fps;
     maxBitrate_ = cap;
     maxBitrateAtomic_.store(cap, std::memory_order_relaxed);
@@ -349,11 +381,11 @@ void Session::configureStream(int fps, int cap) {
     if (transport_) {
         tailrtc_set_bitrate_limits(transport_, 300000u, static_cast<uint32_t>(clampedCap));
     }
-    {
+    // A live FPS change must not reset a healthy LAN estimate or overshoot
+    // a congested path. TailRTC only notifies when its target changes.
+    if (cap < previousCap) {
         std::lock_guard lock(videoMutex_);
-        if (video_) {
-            video_->setTargetBitrate(std::min(startBitrate_, cap));
-        }
+        if (video_) video_->setTargetBitrate(std::min(lastTargetBitrate_.load(), clampedCap));
     }
     std::lock_guard lock(stats->mutex);
     stats->captureFps.store(fps, std::memory_order_relaxed);
@@ -394,9 +426,10 @@ bool Session::switchDisplay(Display display, std::optional<int> fps, std::option
     const int nextCap = cap.value_or(maxBitrate_);
     const int nativeW = std::max(2, static_cast<int>(std::max<LONG>(0, display.bounds.right - display.bounds.left)));
     const int nativeH = std::max(2, static_cast<int>(std::max<LONG>(0, display.bounds.bottom - display.bounds.top)));
-    const PixelSize fitted = fittedPixelSize(nativeW, nativeH, nextFps, fitPolicy_.limits,
+    const int encodeFps = fittedHevcFps(nativeW, nativeH, nextFps, fitPolicy_, stats->quality.load() == VideoQuality::Smooth);
+    const PixelSize fitted = fittedPixelSize(nativeW, nativeH, encodeFps, fitPolicy_.limits,
                                              fitPolicy_.maxWidth, fitPolicy_.maxHeight);
-    startBitrate_ = std::clamp(int(double(fitted.width) * double(fitted.height) * nextFps * 0.06), 1500000, 16000000);
+    startBitrate_ = std::clamp(int(double(fitted.width) * double(fitted.height) * encodeFps * 0.06), 1500000, 16000000);
     const bool rateChanged = (fps_ != nextFps || maxBitrate_ != nextCap || startBitrate_ != prevStartBitrate);
     if (showCursor) stats->showCursor.store(*showCursor, std::memory_order_relaxed);
     if (rateChanged) {

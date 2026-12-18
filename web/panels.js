@@ -1,3 +1,5 @@
+import { encoderLimits, inboundVideo, videoInterval } from './video-quality.js';
+import { codecLabel, codecOptions, capabilityText } from './video-codecs.js';
 import { api } from './api.js';
 import { displayModeControls, getDisplayModeVersion, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
 import { t } from './i18n.js';
@@ -70,7 +72,6 @@ export function installPanels({
   getCurrent,
   save,
   streamMode,
-  codecName,
   selectDisplay,
   beginSelection,
   getSelectionGeneration,
@@ -393,6 +394,10 @@ export function installPanels({
     if (key === 'codec') onCodecChange?.();
     save();
     refreshBadges();
+    if (key === 'codec' && getCurrent()?.liveVideo) {
+      getCurrent().liveVideo.change(value);
+      return;
+    }
     connect();
   }
 
@@ -409,12 +414,23 @@ export function installPanels({
     if (current?.id) {
       try {
         await api('/api/sessions/' + encodeURIComponent(current.id) + '/stream', 'POST', payload);
-        return;
       } catch {
+        if (current === getCurrent()) connect();
+        return;
       }
+      if (current !== getCurrent() || !payload.videoQuality) return;
+      current.sendRaw?.('request-keyframe');
+      const latest = getPrefs();
+      if (latest?.fps === payload.fps && latest.videoQuality === payload.videoQuality) {
+        try {
+          await current.liveVideo?.refresh();
+        } catch {
+          if (current === getCurrent()) showToast?.('Could not refresh decoder capabilities', 5000);
+        }
+      }
+    } else if (current === getCurrent()) {
+      connect();
     }
-    if (current !== getCurrent()) return;
-    connect();
   }
 
   function setDataSaver(enabled) {
@@ -428,6 +444,7 @@ export function installPanels({
     syncDataSaverUi?.(currentPrefs.dataSaver);
     updateLiveStream({
       fps: mode.fps,
+      ...(getHost()?.platform === 'windows' && { videoQuality: mode.videoQuality }),
       updateBitrate: true,
       maxBitrateMbps: mode.maxBitrateMbps,
     });
@@ -452,6 +469,24 @@ export function installPanels({
       if (modeButtons[1]) modeButtons[1].setAttribute('aria-pressed', String(Boolean(isSaver)));
     };
     content.append(el('p', t('panel.streamModeDesc'), 'sub'));
+    if (getHost()?.platform === 'windows') {
+      selectField(content, t('panel.videoQuality'), [
+        ['auto', t('panel.auto')], ['sharp', t('panel.sharp')], ['smooth', t('panel.smooth')],
+      ], prefs.videoQuality, value => {
+        prefs.videoQuality = value;
+        // Selecting a quality target explicitly leaves the 3 Mbps saver cap.
+        setDataSaver(false);
+      });
+    }
+    if (touchViewer) {
+      const pixels = el('button', zoom.pixelPerfect ? t('panel.fit') : t('panel.pixel'), 'panelActionBtn');
+      pixels.type = 'button';
+      pixels.onclick = () => {
+        zoom.setPixelPerfect(!zoom.pixelPerfect);
+        closePanel();
+      };
+      content.append(pixels);
+    }
     segmentedField(
       content,
       t('panel.statsHud'),
@@ -480,18 +515,40 @@ export function installPanels({
     const details = el('details');
     const summary = el('summary', t('panel.advanced'));
     details.append(summary);
-    const browserCodecs = window.RTCRtpReceiver?.getCapabilities?.('video')?.codecs;
-    const supported = (getHost().codecs || []).filter(
-      (c) => !browserCodecs || browserCodecs.some((b) => codecName(b.mimeType) === codecName(c)),
-    );
+    function codecTitle(codec, row) {
+      const hint = !row?.server ? 'host unavailable' : !row.available ? 'decoder unavailable' :
+        row.software ? 'software · higher CPU' : '';
+      return codecLabel(codec) + (hint ? ' · ' + hint : '');
+    }
+    const options = codecOptions.map(codec => [codec, codecLabel(codec)]);
     const codecRow = selectField(
       details,
       t('panel.codec'),
-      [['auto', t('panel.automatic')], ...supported.map((c) => [c, c])],
+      [['auto', t('panel.automatic')], ...options],
       prefs.codec,
       (v) => preference('codec', v),
     );
     const codecSelect = codecRow.querySelector('select');
+    const notice = el('div', getCurrent()?.codecNotice || '');
+    notice.setAttribute('role', 'status');
+    const capabilities = el('div');
+    let displayedRows, displayedChecks;
+    function showCapabilities(session) {
+      const currentRows = session?.videoCapabilities || [];
+      if (displayedRows === currentRows && displayedChecks === session?.hevcChecks) return;
+      displayedRows = currentRows;
+      displayedChecks = session?.hevcChecks;
+      capabilities.textContent = capabilityText(currentRows, session?.hevcChecks);
+      for (const option of codecSelect.options) {
+        if (option.value === 'auto') continue;
+        const row = currentRows.find(r => r.codec === option.value);
+        option.disabled = !row?.available;
+        option.text = codecTitle(option.value, row);
+      }
+    }
+    showCapabilities(getCurrent());
+    capabilities.style.cssText = 'white-space:pre-line;font-size:12px;overflow-wrap:anywhere';
+    details.append(notice, capabilities);
     const readings = el('dl', null, 'readings');
     function reading(label) {
       const value = el('dd', 'Waiting for media…');
@@ -600,24 +657,25 @@ export function installPanels({
       const seconds = record[timeKey] - (previous?.[timeKey] ?? 0);
       return join(
         record[implementation],
-        record[efficient] === true && 'HW',
+        record[efficient] === true && 'power efficient',
         record.frameWidth && record.frameHeight && record.frameWidth + ' × ' + record.frameHeight,
         Number.isFinite(record.framesPerSecond) && Math.round(record.framesPerSecond) + ' fps',
-        count > 0 && seconds >= 0 && `${((seconds * 1000) / count).toFixed(1)} ms/f`,
+        previous && count > 0 && seconds >= 0 && `${((seconds * 1000) / count).toFixed(1)} ms/f`,
       );
     }
     async function readSender(session) {
       const record = await api('/api/sessions/' + encodeURIComponent(session.id) + '/stats');
       if (!isVisible(session)) return;
-      sender.textContent =
-        mediaReadout(
-          record,
-          'encoderImplementation',
-          'powerEfficientEncoder',
-          'totalEncodeTime',
-          'framesEncoded',
-          previousSender,
-        ) || 'Waiting for encoder…';
+      showCapabilities(session);
+      notice.textContent = session.codecNotice || '';
+      if (record.encoderImplementation !== previousSender?.encoderImplementation) previousSender = null;
+      sender.textContent = join(
+        record.encoderKind,
+        mediaReadout(record, 'encoderImplementation', 'powerEfficientEncoder',
+          'totalEncodeTime', 'framesEncoded', previousSender),
+        encoderLimits(record),
+        record.encoderFps && getPrefs()?.videoQuality,
+      ) || 'Waiting for encoder…';
       lastNetworkPath = record.networkPath || '';
       renderNetwork();
       previousSender = record;
@@ -625,17 +683,17 @@ export function installPanels({
     async function readReceiver(session) {
       const report = await session.pc.getStats();
       if (session !== getCurrent() || !panel.open || !details.isConnected) return;
-      const inbound = [...report.values()].find(
-        (r) => r.type === 'inbound-rtp' && r.kind === 'video',
-      );
+      const inbound = inboundVideo(report, session.activeCodec);
       if (!inbound) return;
       const codec = report.get(inbound.codecId)?.mimeType?.split('/')[1];
       if (codec && getPrefs()?.codec === 'auto')
         codecSelect.options[0].text = t('panel.automaticCodec', { codec });
       if (!details.open) return;
       const pair = report.get(report.get(inbound.transportId)?.selectedCandidatePairId);
-      const dt = previousReceiver ? (inbound.timestamp - previousReceiver.timestamp) / 1000 : 0;
-      const bits = (inbound.bytesReceived - previousReceiver?.bytesReceived) * 8;
+      const sample = videoInterval(inbound, previousReceiver);
+      const video = $('screen');
+      const sizeDiffers = video.videoWidth && inbound.frameWidth &&
+        (video.videoWidth !== inbound.frameWidth || video.videoHeight !== inbound.frameHeight);
       receiver.textContent = join(
         codec,
         mediaReadout(
@@ -644,14 +702,17 @@ export function installPanels({
           'powerEfficientDecoder',
           'totalDecodeTime',
           'framesDecoded',
-          previousReceiver,
+          sample.dt > 0 ? previousReceiver : null,
         ),
-        Number.isFinite(inbound.framesDropped) && `dropped ${inbound.framesDropped}`,
+        sizeDiffers && `video element ${video.videoWidth} × ${video.videoHeight}`,
+        !Number.isFinite(inbound.framesPerSecond) && Number.isFinite(sample.fps) && Math.round(sample.fps) + ' fps',
+        Number.isFinite(sample.drops) && `dropped +${sample.drops} since last sample`,
+        Number.isFinite(inbound.framesDropped) && `${inbound.framesDropped} total dropped`,
       );
       lastRttText = Number.isFinite(pair?.currentRoundTripTime)
         ? `${Math.round(pair.currentRoundTripTime * 1000)} ms RTT`
         : '';
-      lastMbpsText = dt > 0 && bits >= 0 ? (bits / 1e6 / dt).toFixed(1) + ' Mbps' : '';
+      lastMbpsText = Number.isFinite(sample.mbps) ? sample.mbps.toFixed(1) + ' Mbps' : '';
       renderNetwork();
       previousReceiver = inbound;
     }

@@ -122,8 +122,24 @@ static void testUltrawideAndStandardResolutions() {
 }
 
 static void testHevcResolveAndMaxCaptureOverride() {
+    // Main level 4 permits 1080p30, but 1080p60 exceeds its samples/second.
+    const auto level4 = resolveHevcLimits("level-id=120;profile-id=1");
+    CHECK((fittedPixelSize(1920, 1080, 30, level4) == PixelSize{1920, 1080}));
+    CHECK(fittedPixelSize(1920, 1080, 60, level4).width < 1920);
+    CHECK((fittedPixelSize(1920, 1080, 60, resolveHevcLimits("level-id=123")) == PixelSize{1920, 1080}));
     const auto clamped = resolveHevcLimits("level-id=93;profile-id=1;tier-flag=0;tx-mode=SRST");
     CHECK(clamped.maxBlocksPerFrame == 983040);
+    // At level 3.1 a 60 Hz request halves each axis of a 1080p desktop.
+    CHECK((fittedPixelSize(1920, 1080, 60, clamped) == PixelSize{960, 540}));
+    CHECK(fittedHevcFps(1920, 1080, 60, {clamped}, true) == 60);
+    const int rate = fittedHevcFps(1920, 1080, 60, {clamped}, false);
+    CHECK(rate == 30);
+    const auto larger = fittedPixelSize(1920, 1080, rate, clamped);
+    CHECK(larger.width >= 1280 && larger.height >= 720 && withinBudget(larger, rate, clamped));
+    CHECK(fittedHevcFps(1920, 1080, 60, {level4}, false) == 30);
+    CHECK(fittedHevcFps(1920, 1080, 120, {resolveHevcLimits("level-id=123")}, false) == 60);
+    CHECK(fittedHevcFps(1920, 1080, 60, {level4, 1280, 720}, false) == 60);
+    CHECK(fittedHevcFps(1920, 1080, 60, {resolveH264Limits("640032")}, false) == 60);
     CHECK((fittedPixelSize(2940, 1912, 60, clamped) == PixelSize{922, 598}));
 
     const auto upgraded = resolveHevcLimits("level-id=93;profile-id=1;tier-flag=0;tx-mode=SRST", 153);

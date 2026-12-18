@@ -439,6 +439,26 @@ int main(void)
     CHECK(cap->lens[2] == 24u + 500u && cap->pkts[2][24] == 0x44u);
     CHECK(cap->lens[3] == 24u + 16u && (cap->pkts[3][1] & 0x80u) == 0x80u);
 
+    tailrtc_rtp_sender_init(&sender, 42, 99, 300);
+    uint8_t picture[408] = {0x12, 0, 0x0a, 1, 0xaa, 0x32, 0x90, 3}; /* TD, sequence, frame(400) */
+    tailrtc_video_frame_t frame = {0};
+    frame.data = picture;
+    frame.len = sizeof(picture);
+    frame.codec = TAILRTC_CODEC_VP9;
+    cap->count = 0;
+    CHECK(tailrtc_packetize_picture(&sender, &frame, test_acquire, test_commit, cap) == 2);
+    CHECK(cap->pkts[0][12] == 0xc8 && cap->pkts[1][12] == 0xc4);
+    CHECK(cap->pkts[0][14] == cap->pkts[1][14] && cap->pkts[1][1] == (99 | 128));
+    CHECK(memcmp(cap->pkts[0] + 15, picture, 297) == 0);
+    frame.codec = TAILRTC_CODEC_AV1;
+    cap->count = 0;
+    CHECK(tailrtc_packetize_picture(&sender, &frame, test_acquire, test_commit, cap) == 3);
+    CHECK(cap->pkts[0][12] == 0x18 && cap->pkts[0][13] == 8 && cap->pkts[0][14] == 0xaa);
+    CHECK(cap->pkts[1][12] == 0x50 && cap->pkts[1][13] == 0x30 && cap->pkts[1][1] == 99);
+    CHECK(cap->pkts[2][12] == 0x90 && cap->pkts[2][1] == (99 | 128));
+    frame.len--;
+    CHECK(tailrtc_packetize_picture(&sender, &frame, test_acquire, test_commit, cap) < 0 && cap->count == 3);
+
     free(cap);
     printf("test_rtp_packetizer: PASS\n");
     return 0;

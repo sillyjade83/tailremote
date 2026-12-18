@@ -8,6 +8,15 @@
 #include <vector>
 
 namespace tv {
+namespace {
+uint64_t processTime() {
+    FILETIME start{}, end{}, kernel{}, user{};
+    GetProcessTimes(GetCurrentProcess(), &start, &end, &kernel, &user);
+    auto ticks = [](FILETIME time) { return (uint64_t(time.dwHighDateTime) << 32) | time.dwLowDateTime; };
+    return ticks(kernel) + ticks(user);
+}
+}
+
 
 VideoPipeline::VideoPipeline(Display display,
                              std::shared_ptr<StreamStats> stats,
@@ -33,13 +42,33 @@ VideoPipeline::VideoPipeline(Display display,
         bool lastCursorEmbedded = false;
         const char* lastCursorShape = "default";
         constexpr int kMaxConsecutiveErrors = 15;
-        const auto epoch = std::chrono::steady_clock::now();
+        const auto epoch = stats->videoEpoch;
         bool respawnedForDesktop = false;
+        auto sampleStart = std::chrono::steady_clock::now();
+        uint64_t cpuStart = processTime();
+        bool softwareBudget = false;
+        auto captureRate = [&](const Display& d) {
+            const int requested = std::clamp(stats->captureFps.load(), 1, softwareBudget ? 30 : 240);
+            return fittedHevcFps(d.bounds.right - d.bounds.left, d.bounds.bottom - d.bounds.top,
+                                 requested, fitPolicy, stats->quality.load() == VideoQuality::Smooth);
+        };
+        uint64_t sampleBytes = 0;
+        auto readPolicy = [&]() {
+            const int cap = stats->maxBitrate.load();
+            const auto quality = stats->quality.load();
+            const int softwareCap = quality == VideoQuality::Sharp ? 6000000 : 4000000;
+            return EncoderPolicy{quality, softwareBudget ? std::min(cap, softwareCap) : cap};
+        };
 
         auto targetSizeFor = [&](const Display& d, int fps) -> PixelSize {
             const int nativeW = std::max(2, static_cast<int>(std::max<LONG>(0, d.bounds.right - d.bounds.left)));
             const int nativeH = std::max(2, static_cast<int>(std::max<LONG>(0, d.bounds.bottom - d.bounds.top)));
-            return fittedPixelSize(nativeW, nativeH, fps, fitPolicy.limits, fitPolicy.maxWidth, fitPolicy.maxHeight);
+            auto limit = [&](int requested, int cap) {
+                return softwareBudget && (!requested || requested > cap) ? cap : requested;
+            };
+            return fittedPixelSize(nativeW, nativeH, fps, fitPolicy.limits,
+                limit(fitPolicy.maxWidth, nativeW >= nativeH ? 1280 : 720),
+                limit(fitPolicy.maxHeight, nativeW >= nativeH ? 720 : 1280));
         };
 
         auto refreshDisplay = [&]() -> bool {
@@ -135,21 +164,22 @@ VideoPipeline::VideoPipeline(Display display,
                 std::string implementation;
                 std::vector<std::string> failed;
                 int openedFps = 0;
+                EncoderPolicy openedPolicy = readPolicy();
                 int appliedBitrate = 0;
                 bool encoderIsSoftware = false;
 
                 if (pendingSwitch) {
-                    const int initFps = std::max(1, stats->captureFps.load(std::memory_order_relaxed));
-                    const int initRate = std::max(300000, targetBitrate_.load(std::memory_order_relaxed));
+                    const int initFps = captureRate(*pendingSwitch);
+                    const int initRate = std::clamp(targetBitrate_.load(), 300000, openedPolicy.ceiling);
                     const auto targetSize = targetSizeFor(*pendingSwitch, initFps);
                     std::string switchErr;
                     desktop = Desktop::create(*pendingSwitch, &switchErr, targetSize.width, targetSize.height);
                     if (desktop) {
                         encoder = desktop->texture()
                             ? selectEncoder(desktop->texture(), pendingSwitch->vendor, codec,
-                                            initFps, initRate, implementation, failed, &switchErr, h264Profile)
+                                            initFps, initRate, implementation, failed, &switchErr, h264Profile, openedPolicy)
                             : selectSoftwareEncoder(desktop->width(), desktop->height(), codec,
-                                                    initFps, initRate, implementation, failed, &switchErr, h264Profile);
+                                                    initFps, initRate, implementation, failed, &switchErr, h264Profile, openedPolicy);
                     }
                     if (!desktop || !encoder) {
                         if (!desktop && checkThreadInputDesktop().mismatch) {
@@ -192,6 +222,7 @@ VideoPipeline::VideoPipeline(Display display,
                     {
                         std::lock_guard lock(stats->mutex);
                         stats->backend = implementation;
+                        stats->encoderFps = openedFps;
                         stats->width = desktop->width();
                         stats->height = desktop->height();
                         stats->targetBitrate = appliedBitrate;
@@ -200,7 +231,7 @@ VideoPipeline::VideoPipeline(Display display,
                     if (onBoundsChanged) onBoundsChanged(currentDisplay.bounds);
                     switchCv_.notify_all();
                 } else {
-                    const int initFps = std::max(1, stats->captureFps.load(std::memory_order_relaxed));
+                    const int initFps = captureRate(currentDisplay);
                     const auto targetSize = targetSizeFor(currentDisplay, initFps);
                     desktop = Desktop::create(currentDisplay, &iterErr, targetSize.width, targetSize.height);
                     if (!desktop) {
@@ -239,11 +270,38 @@ VideoPipeline::VideoPipeline(Display display,
                                 break;
                             }
                         }
-                        const int fps = std::max(1, stats->captureFps.load(std::memory_order_relaxed));
+                        if (encoder && isSoftwareBackend(implementation)) softwareBudget = true;
+                        const int fps = captureRate(currentDisplay);
                         const auto desiredSize = targetSizeFor(currentDisplay, fps);
                         if (desiredSize.width != desktop->width() || desiredSize.height != desktop->height()) {
                             recreateRequested = true;
                             break;
+                        }
+                        if (stats->videoDebug && encoder) {
+                            const auto sampleEnd = std::chrono::steady_clock::now();
+                            const double elapsed = std::chrono::duration<double>(sampleEnd - sampleStart).count();
+                            if (elapsed >= 1.0) {
+                                const auto output = static_cast<uint64_t>(8.0 * sampleBytes / elapsed);
+                                sampleStart = sampleEnd;
+                                sampleBytes = 0;
+                                const auto cpuEnd = processTime();
+                                const double cpu = (cpuEnd - cpuStart) / (100000.0 * elapsed * std::max(1u, std::thread::hardware_concurrency()));
+                                cpuStart = cpuEnd;
+                                const char* name = codec == VideoCodec::VP9 ? "VP9" : codec == VideoCodec::AV1 ? "AV1" :
+                                    codec == VideoCodec::H265 ? "H265" : "H264";
+                                std::string line = std::string("[video] ") + name +
+                                    " processCPU%=" + std::to_string(cpu) +
+                                    " capture=" + std::to_string(desktop->captureWidth()) + "x" + std::to_string(desktop->captureHeight()) +
+                                    " input=" + std::to_string(desktop->width()) + "x" + std::to_string(desktop->height()) +
+                                    "@" + std::to_string(openedFps) + " " + desktop->colorConvertMode() +
+                                    " encoder=" + implementation + "/" + encoder->friendlyName() +
+                                    " bps target=" + std::to_string(appliedBitrate) +
+                                    " min=300000 max=" + std::to_string(openedPolicy.ceiling) +
+                                    " out=" + std::to_string(output) + " " + encoder->settings();
+                                OutputDebugStringA((line + "\n").c_str());
+                                std::lock_guard lock(stats->mutex);
+                                stats->videoLine = std::move(line);
+                            }
                         }
                         const bool kfPending = stats->forceKeyFrame.load(std::memory_order_relaxed);
                         const auto beforeCapture = std::chrono::steady_clock::now();
@@ -303,9 +361,10 @@ VideoPipeline::VideoPipeline(Display display,
                         bool encoded = false;
                         // Resend a still frame on a fast post-motion settle burst, then every 250 ms.
                         if (valid && (changed || kfPending || now - lastSent >= stillInterval())) {
-                            const int rate = std::max(300000, targetBitrate_.load(std::memory_order_relaxed));
+                            const EncoderPolicy policy = readPolicy();
+                            const int rate = std::clamp(targetBitrate_.load(std::memory_order_relaxed), 300000, policy.ceiling);
                             bool key = stats->forceKeyFrame.exchange(false, std::memory_order_acq_rel);
-                            if (encoder && (fps > openedFps || fps * 2 < openedFps || encoderIsSoftware != desktop->isSoftwareCapture())) {
+                            if (encoder && (fps != openedFps || policy != openedPolicy || encoderIsSoftware != desktop->isSoftwareCapture())) {
                                 encoder.reset();
                                 failed.clear();
                             }
@@ -313,20 +372,27 @@ VideoPipeline::VideoPipeline(Display display,
                             std::string encErr;
                             bool encOk = true;
                             if (!encoder) {
+                                openedPolicy = policy;
                                 encoder = desktop->texture()
                                     ? selectEncoder(desktop->texture(), currentDisplay.vendor, codec,
-                                                    fps, rate, implementation, failed, &encErr, h264Profile)
+                                                    fps, rate, implementation, failed, &encErr, h264Profile, openedPolicy)
                                     : selectSoftwareEncoder(desktop->width(), desktop->height(), codec,
-                                                            fps, rate, implementation, failed, &encErr, h264Profile);
+                                                            fps, rate, implementation, failed, &encErr, h264Profile, openedPolicy);
                                 if (!encoder) {
                                     encOk = false;
                                 } else {
+                                    if (!softwareBudget && isSoftwareBackend(implementation)) {
+                                        softwareBudget = true;
+                                        recreateRequested = true;
+                                        break;
+                                    }
                                     openedFps = fps;
                                     appliedBitrate = rate;
                                     encoderIsSoftware = (desktop->texture() == nullptr);
                                     key = true;
                                     std::lock_guard lock(stats->mutex);
                                     stats->backend = implementation;
+                                    stats->encoderFps = openedFps;
                                     stats->width = desktop->width();
                                     stats->height = desktop->height();
                                     stats->targetBitrate = rate;
@@ -357,6 +423,7 @@ VideoPipeline::VideoPipeline(Display display,
                                 const uint32_t rtpTs90k = static_cast<uint32_t>((static_cast<uint64_t>(pacedTsUs) * 90ULL) / 1000ULL);
                                 const bool isStaticSettle = !changed && !key;
                                 auto onEncoded = [&](const EncodedPacket& p) {
+                                    if (stats->videoDebug) sampleBytes += p.size;
                                     if (onPacket) onPacket(p, static_cast<uint32_t>(p.pts));
                                     std::lock_guard lock(stats->mutex);
                                     stats->targetBitrate = appliedBitrate;

@@ -1,3 +1,5 @@
+import { validCodec } from './video-codecs.js';
+import { videoPolicy } from './video-quality.js';
 import { running } from './build.js';
 import { verifyViewer, watchViewer } from './version.js';
 import { api } from './api.js';
@@ -21,7 +23,6 @@ import {
 import {
   claimTab,
   clearConnectOverlay,
-  codecName,
   connect,
   current,
   initSession,
@@ -69,6 +70,7 @@ function measureViewerHz() {
 const DEFAULTS = {
   codec: 'auto',
   dataSaver: false,
+  videoQuality: 'auto',
   audio: true,
   touch: 'trackpad',
   view: 'fit',
@@ -118,12 +120,9 @@ function startViewer() {
     return [30, 60, 90, 120].filter((f) => f <= cap);
   }
   function streamMode(p = prefs) {
-    const dataSaver = Boolean(p?.dataSaver);
-    const tiers = availableFps();
-    return {
-      fps: dataSaver ? 30 : tiers[tiers.length - 1] || 60,
-      maxBitrateMbps: dataSaver ? 3 : null,
-    };
+    const policy = videoPolicy(p, availableFps().at(-1));
+    if (host?.platform !== 'windows' && !p?.dataSaver) policy.maxBitrateMbps = null;
+    return policy;
   }
 
   const viewerHzReady = measureViewerHz().then((hz) => {
@@ -137,7 +136,7 @@ function startViewer() {
           api('/api/sessions/' + encodeURIComponent(current.id) + '/stream', 'POST', {
             fps: nextFps,
             updateBitrate: true,
-            maxBitrateMbps: null,
+            maxBitrateMbps: streamMode(prefs).maxBitrateMbps,
           }).catch(() => {});
         }
       }
@@ -194,14 +193,16 @@ function startViewer() {
     try {
       if (!session.audio) {
         sound.disabled = true;
-        session.pc.addTransceiver('audio', { direction: 'recvonly' });
-        await session.pc.setLocalDescription(await session.pc.createOffer());
-        const answer = await api('/api/sessions/' + encodeURIComponent(session.id) + '/audio', 'POST', {
-          sdp: session.pc.localDescription.sdp,
+        await session.negotiate(async () => {
+          session.pc.addTransceiver('audio', { direction: 'recvonly' });
+          await session.pc.setLocalDescription(await session.pc.createOffer());
+          const answer = await api('/api/sessions/' + encodeURIComponent(session.id) + '/audio', 'POST', {
+            sdp: session.pc.localDescription.sdp,
+          });
+          if (current !== session) return;
+          await session.pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
+          session.audio = true;
         });
-        if (current !== session) return;
-        await session.pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
-        session.audio = true;
       }
       const playbackError = await playing;
       if (playbackError) throw playbackError;
@@ -381,9 +382,9 @@ function startViewer() {
     } else {
       prefs.dataSaver = Boolean(prefs.dataSaver);
     }
+    prefs.videoQuality = streamMode(prefs).videoQuality;
     prefs.fps = streamMode(prefs).fps;
-    const hostCodecs = Array.isArray(host.codecs) ? host.codecs : [];
-    if (prefs.codec !== 'auto' && !hostCodecs.includes(prefs.codec)) prefs.codec = 'auto';
+    prefs.codec = validCodec(prefs.codec);
     localStorage.setItem('tailremote.lastDisplay', display.id);
     const path = '/display/' + encodeURIComponent(display.id);
     if (push) history.pushState(null, '', path);
@@ -416,6 +417,7 @@ function startViewer() {
         const switchReq = api('/api/sessions/' + encodeURIComponent(prevSession.id) + '/display', 'POST', {
           displayId: display.id,
           fps: mode.fps,
+          ...(host.platform === 'windows' && { videoQuality: mode.videoQuality }),
           maxBitrateMbps: mode.maxBitrateMbps,
           updateBitrate: true,
           showCursor: false,
@@ -474,7 +476,12 @@ function startViewer() {
     };
   }
 
+  // Display selection may replace the URL before the offer is sent.
+  const debugVideo = new URLSearchParams(location.search).get('debug') === '1';
   initOverlay({
+    debugVideo,
+    getZoom: () => zoom,
+    streamMode,
     getHost,
     getPrefs,
     getPanels: () => panels,
@@ -489,6 +496,7 @@ function startViewer() {
     load,
   });
   initSession({
+    debugVideo,
     touchViewer,
     touchDebug: installTouchDebug(stage, running),
     getHost,
@@ -593,7 +601,6 @@ function startViewer() {
     getCurrent,
     save,
     streamMode,
-    codecName,
     selectDisplay,
     beginSelection,
     getSelectionGeneration,

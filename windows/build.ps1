@@ -20,6 +20,7 @@ $platform='x64'
 $buildUnitTests=if($Tests -or $UnitTests){'ON'}else{'OFF'}
 $buildHttpTests=if($HttpTests){'ON'}else{'OFF'}
 & cmake -S "$root/windows" -B $build -A $platform `
+    "-DTAILREMOTE_CODEC_ROOT=$env:TAILREMOTE_CODEC_ROOT" `
     "-DTAILREMOTE_BUILD_TESTS=$buildUnitTests" `
     "-DTAILREMOTE_HTTP_TESTS=$buildHttpTests" `
     "-DTAILREMOTE_VERSION=$Version" | Out-Host
@@ -30,5 +31,11 @@ $out="$build/Release"
 foreach($doc in @('LICENSE','THIRD_PARTY_LICENSES.md')){
     $docPath=Join-Path $root $doc
     if(Test-Path -LiteralPath $docPath){Copy-Item -LiteralPath $docPath -Destination $out -Force}
+}
+if ($env:TAILREMOTE_CODEC_ROOT) {
+    foreach ($port in 'libvpx','aom') {
+        Get-Content -Raw "$env:TAILREMOTE_CODEC_ROOT/share/$port/copyright" |
+            Add-Content -Encoding utf8 "$out/THIRD_PARTY_LICENSES.md"
+    }
 }
 Write-Output $out

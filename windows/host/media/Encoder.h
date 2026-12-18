@@ -14,7 +14,21 @@ struct IMFDXGIDeviceManager;
 struct ICodecAPI;
 
 namespace tv {
-enum class VideoCodec { H264, H265 };
+enum class VideoQuality { Auto, Sharp, Smooth };
+struct EncoderPolicy {
+    VideoQuality quality = VideoQuality::Auto;
+    int ceiling = 50000000;
+    bool operator==(const EncoderPolicy&) const = default;
+};
+
+enum class VideoCodec { H264, H265, VP9, AV1 };
+struct EncoderInfo {
+    std::string codec, name;
+    bool hardware;
+};
+const std::vector<EncoderInfo>& encoderInventory();
+inline bool isSoftwareBackend(const std::string& name) { return name.ends_with("_software"); }
+class SoftwareVideo;
 
 struct EncodedPacket {
     const uint8_t* data = nullptr;
@@ -31,13 +45,14 @@ public:
 
     bool open(ID3D11Device* device, const std::string& backend, int width, int height, int fps, int bitrate,
               ID3D11Device* encodeDevice = nullptr, std::string* err = nullptr,
-              H264Profile h264Profile = H264Profile::Baseline);
+              H264Profile h264Profile = H264Profile::Baseline, EncoderPolicy policy = {});
     using Packet = std::function<void(const EncodedPacket&)>;
     bool encode(ID3D11Texture2D* texture, int64_t pts, bool key, const Packet& callback,
                 std::string* err = nullptr, bool isStaticSettle = false);
     bool encodeNv12(const uint8_t* nv12, int64_t pts, bool key, const Packet& callback,
                     std::string* err = nullptr, bool isStaticSettle = false);
     void setBitrate(int bitrate);
+    std::string settings() const;
     const std::string& friendlyName() const { return friendlyName_; }
 
 private:
@@ -46,6 +61,9 @@ private:
     bool drainOutput(const Packet& callback, std::string* err);
     void applyBitrate(int bitrate);
 
+#ifdef TAILREMOTE_SOFTWARE_VIDEO
+    std::unique_ptr<SoftwareVideo> cpu_;
+#endif
     ComPtr<IMFTransform> mft_;
     ComPtr<IMFMediaEventGenerator> events_;
     ComPtr<IMFDXGIDeviceManager> dxgiManager_;
@@ -70,6 +88,10 @@ private:
     int width_ = 0;
     int height_ = 0;
     int fps_ = 60;
+    EncoderPolicy policy_{};
+    bool rcAccepted_ = false, qualityAccepted_ = false, gopAccepted_ = false;
+    bool meanAccepted_ = false, peakAccepted_ = false;
+    int qualityVsSpeed_ = 50;
     int targetBitrate_ = 0;
     int appliedBitrate_ = 0;
     int64_t lastPts_ = 0;
@@ -88,10 +110,10 @@ std::vector<std::string> encoders(UINT vendor, VideoCodec codec = VideoCodec::H2
 std::unique_ptr<Encoder> selectEncoder(ID3D11Texture2D* sample, UINT vendor, VideoCodec codec, int fps, int bitrate,
                                       std::string& implementation, const std::vector<std::string>& failed,
                                       std::string* err = nullptr,
-                                      H264Profile h264Profile = H264Profile::Baseline);
+                                      H264Profile h264Profile = H264Profile::Baseline, EncoderPolicy policy = {});
 std::unique_ptr<Encoder> selectSoftwareEncoder(int width, int height, VideoCodec codec, int fps, int bitrate,
                                                std::string& implementation, const std::vector<std::string>& failed,
                                                std::string* err = nullptr,
-                                               H264Profile h264Profile = H264Profile::Baseline);
+                                               H264Profile h264Profile = H264Profile::Baseline, EncoderPolicy policy = {});
 bool supportsHardwareHEVC();
 } // namespace tv

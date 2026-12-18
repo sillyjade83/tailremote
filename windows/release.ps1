@@ -110,7 +110,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Web asset minification failed' }
     }
     foreach($doc in @('LICENSE','THIRD_PARTY_LICENSES.md')){
-        $src=Join-Path $root $doc
+        $src=Join-Path $out $doc
         if(Test-Path -LiteralPath $src){ Copy-Item -LiteralPath $src -Destination $bundle -Force }
     }
     $zipPath=Join-Path (Resolve-Path $OutputDir).Path "TailRemote-$Version-windows-$Architecture.zip"

@@ -2,6 +2,7 @@
 #include "media/CaptureFit.h"
 #include "media/Encoder.h"
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
@@ -13,6 +14,7 @@
 
 namespace tv {
 struct StreamStats {
+    const std::chrono::steady_clock::time_point videoEpoch = std::chrono::steady_clock::now();
     std::mutex mutex;
     std::string backend;
     std::string capture;
@@ -22,8 +24,11 @@ struct StreamStats {
     std::atomic_int captureFps{60};
     std::atomic_bool showCursor{false};
     std::atomic_bool forceKeyFrame{false};
-    int maxBitrate = 0;
-    int width = 0, height = 0;
+    std::atomic_int maxBitrate{50000000};
+    std::atomic<VideoQuality> quality{VideoQuality::Auto};
+    bool videoDebug = false; // Set before the capture worker starts.
+    std::string videoLine;
+    int width = 0, height = 0, encoderFps = 0, hevcLevel = 0;
     double seconds = 0;
 };
 

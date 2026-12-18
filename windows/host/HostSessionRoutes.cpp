@@ -27,6 +27,15 @@ bool parseFrameRate(JsonVal value, int& out, std::string* err = nullptr) {
     if (err) *err = "Unsupported frame rate";
     return false;
 }
+bool parseVideoQuality(JsonVal body, std::optional<VideoQuality>& out) {
+    if (!body.contains("videoQuality")) return true;
+    const auto name = body.str("videoQuality");
+    if (name == "auto") out = VideoQuality::Auto;
+    else if (name == "sharp") out = VideoQuality::Sharp;
+    else if (name == "smooth") out = VideoQuality::Smooth;
+    else return false;
+    return true;
+}
 bool parseBitrateLimit(JsonVal body, int& out, std::string* err = nullptr) {
     auto value = body["maxBitrateMbps"];
     if (value.isNull()) { out = 50000000; return true; }
@@ -106,6 +115,8 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
         auto offer = offerDoc.root();
         if (!offer.isObject()) return replyError(res, "Expected an offer object", 400);
         std::string parseErr;
+        std::optional<VideoQuality> quality;
+        if (!parseVideoQuality(offer, quality)) return replyError(res, "Invalid video quality", 400);
         int fps = 60, cap = 50000000;
         if (!parseFrameRate(offer["fps"], fps, &parseErr) || !parseBitrateLimit(offer, cap, &parseErr))
             return replyError(res, parseErr, 400);
@@ -141,6 +152,8 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
         }
         // Construct Session outside `mutex`.
         std::shared_ptr<Session> session = std::make_shared<Session>(rtc, targetDisplay, fps, cap, showCursor);
+        session->stats->quality = quality.value_or(VideoQuality::Auto);
+        session->stats->videoDebug = offer.boolean("videoDebug", false);
         if (!session->valid()) {
             return replyError(res, "TailRTC initialization failed", 400);
         }
@@ -247,6 +260,8 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
             const auto bodyDoc = parseBody(r.body);
             if (!bodyDoc) return replyError(res, "Invalid JSON body", 400);
             const auto body = bodyDoc.root();
+            std::optional<VideoQuality> quality;
+            if (!parseVideoQuality(body, quality)) return replyError(res, "Invalid video quality", 400);
             std::optional<int> fps, cap;
             std::optional<bool> showCursor;
             std::string parseErr;
@@ -262,6 +277,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
             }
             if (body["showCursor"].isBool()) showCursor = body.boolean("showCursor");
             if (!session->updateStream(fps, cap, showCursor, &parseErr)) return replyError(res, parseErr, 400);
+            if (quality) session->stats->quality = *quality;
             return replyEmpty(res);
         }
         if (r.method == "POST" && r.path.ends_with("/display")) {
@@ -274,6 +290,8 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
             if (body["displayId"].isString()) displayID = body.str("displayId");
             else if (body["displayID"].isString()) displayID = body.str("displayID");
             if (displayID.empty()) return replyError(res, "Missing displayId", 400);
+            std::optional<VideoQuality> quality;
+            if (!parseVideoQuality(body, quality)) return replyError(res, "Invalid video quality", 400);
             std::optional<int> fps, cap;
             std::optional<bool> showCursor;
             std::string parseErr;
@@ -296,6 +314,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
                 return replyError(res, session->expired() ? "Session closed" : "Could not switch display",
                                   session->expired() ? 404 : 500);
             }
+            if (quality) session->stats->quality = *quality;
             {
                 std::lock_guard lock(mutex);
                 if (auto i = sessions.find(r.segment); i != sessions.end() && i->second.session == session) {
@@ -309,7 +328,12 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
             if (!bodyDoc) return replyError(res, "Invalid JSON body", 400);
             if (!bodyDoc["sdp"].isString()) return replyError(res, "Missing sdp", 400);
             std::string sdp, ansErr;
-            if (!session->answer(bodyDoc.root().str("sdp"), ip, true, sdp, ansErr, "", "", sessDirect)) {
+            const bool switching = r.path.ends_with("/codec");
+            const auto body = bodyDoc.root();
+            if (switching && !body["codec"].isString()) return replyError(res, "Missing codec", 400);
+            const int level = body["hevcLevel"].isInt() ? static_cast<int>(body["hevcLevel"].i64()) : 0;
+            if (!session->answer(body.str("sdp"), ip, !switching || body.boolean("audio", false), sdp, ansErr,
+                                 switching ? body.str("codec") : "", "", sessDirect, isValidHevcLevel(level) ? level : 0)) {
                 return replyError(res, ansErr, 400);
             }
             auto outDoc = MutJsonDoc::object();
@@ -320,15 +344,19 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
         std::lock_guard lock(s.mutex);
         auto doc = MutJsonDoc::object();
         doc.root().set("encoderImplementation", s.backend)
-                  .set("powerEfficientEncoder", !s.backend.empty() && s.backend != "h264_mf_software")
+                  .set("powerEfficientEncoder", !s.backend.empty() && !isSoftwareBackend(s.backend))
+                  .set("encoderKind", s.backend.empty() ? "unverified" : isSoftwareBackend(s.backend) ? "software" : "hardware")
                   .set("framesEncoded", s.frames)
                   .set("frameWidth", s.width)
                   .set("frameHeight", s.height)
                   .set("targetBitrate", s.targetBitrate)
-                  .set("maxBitrate", s.maxBitrate)
+                  .set("maxBitrate", s.maxBitrate.load())
                   .set("captureFps", s.captureFps.load())
+                  .set("encoderFps", s.encoderFps)
+                  .set("hevcLevel", s.hevcLevel)
                   .set("totalEncodeTime", s.seconds)
                   .set("error", s.error);
+        if (s.videoDebug) doc.root().set("videoDebug", s.videoLine);
         if (!networkPath.empty()) doc.root().set("networkPath", networkPath);
         reply(res, doc);
     };
@@ -521,6 +549,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
     });
     srv.Get("/api/sessions/{session}/stats", sessionRoute);
     srv.Post("/api/sessions/{session}/audio", sessionRoute);
+    srv.Post("/api/sessions/{session}/codec", sessionRoute);
     srv.Post("/api/sessions/{session}/stream", sessionRoute);
     srv.Post("/api/sessions/{session}/display", sessionRoute);
     srv.Delete("/api/sessions/{session}", sessionRoute);

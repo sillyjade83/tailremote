@@ -1,6 +1,15 @@
 name: CI Checks
 
 on:
+  pull_request:
+    branches: [custom-ui]
+    paths:
+      - 'web/**'
+      - 'tailrtc/**'
+      - 'tests/*.test.mjs'
+      - 'tests/web_smoke.py'
+      - 'tests/web_update.py'
+      - '.github/workflows/ci-checks.yml'
   push:
     branches:
       - main
@@ -94,6 +103,7 @@ jobs:
           ctest --test-dir build-tailrtc-openssl --output-on-failure
 
   build-linux:
+    if: github.event_name != 'pull_request'
     name: Linux Host Build & Tests (Arch)
     runs-on: ubuntu-latest
     container: archlinux:base-devel

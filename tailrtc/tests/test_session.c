@@ -726,7 +726,7 @@ static void run_m3_audio_renegotiation_and_dc_scenario(void)
         "s=-\r\n"
         "t=0 0\r\n"
         "a=group:BUNDLE 0 1 2\r\n"
-        "m=video 9 UDP/TLS/RTP/SAVPF 104\r\n"
+        "m=video 9 UDP/TLS/RTP/SAVPF 104 106 107 108 109\r\n"
         "c=IN IP4 127.0.0.1\r\n"
         "a=candidate:1 1 udp 2122260223 127.0.0.1 %u typ host generation 0\r\n"
         "a=ice-ufrag:%s\r\n"
@@ -736,6 +736,10 @@ static void run_m3_audio_renegotiation_and_dc_scenario(void)
         "a=mid:0\r\n"
         "a=recvonly\r\n"
         "a=rtcp-mux\r\n"
+        "a=rtpmap:106 VP9/90000\r\na=fmtp:106 profile-id=0\r\n"
+        "a=rtpmap:107 AV1/90000\r\na=fmtp:107 profile=0\r\n"
+        "a=rtpmap:108 VP9/90000\r\na=fmtp:108 profile-id=2\r\n"
+        "a=rtpmap:109 AV1/90000\r\na=fmtp:109 profile=1\r\n"
         "a=rtpmap:104 H264/90000\r\n"
         "a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640032\r\n"
         "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n"
@@ -753,7 +757,13 @@ static void run_m3_audio_renegotiation_and_dc_scenario(void)
         (unsigned)peer_port, peer_ufrag, peer_pwd, peer_fp);
     CHECK(olen > 0 && (size_t)olen < sizeof(audio_offer_sdp));
 
+    tailrtc_set_preferred_codec(rtc, "VP9");
     CHECK(tailrtc_renegotiate_offer(rtc, audio_offer_sdp, host_ips, 1, answer_sdp, sizeof(answer_sdp)) == 0);
+    CHECK(strstr(answer_sdp, "a=rtpmap:106 VP9/90000") != NULL);
+    tailrtc_set_preferred_codec(rtc, "AV1");
+    CHECK(tailrtc_renegotiate_offer(rtc, audio_offer_sdp, host_ips, 1, answer_sdp, sizeof(answer_sdp)) == 0);
+    CHECK(strstr(answer_sdp, "a=rtpmap:107 AV1/90000") != NULL);
+    tailrtc_set_preferred_codec(rtc, "H264");
     CHECK(strstr(answer_sdp, "m=audio ") != NULL);
     CHECK(strstr(answer_sdp, "UDP/TLS/RTP/SAVPF 111") != NULL);
     CHECK(strstr(answer_sdp, "a=rtpmap:111 opus/48000/2") != NULL);
