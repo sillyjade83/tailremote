@@ -1,6 +1,10 @@
 const DICT = {
   en: {
     'stage.aria': 'Remote desktop',
+    'quick.bar': 'Quick key bar',
+    'quick.show': 'Show quick keys',
+    'quick.hide': 'Hide quick keys',
+    'quick.space': 'More screen space needed',
     'keyboard.toggle': 'On-screen keyboard',
     'keyboard.fn': 'Function layer',
     'keyboard.one-shot': 'Next input only',
@@ -155,6 +159,10 @@ const DICT = {
   },
   'zh-Hans': {
     'stage.aria': '远程桌面',
+    'quick.bar': '快捷键栏',
+    'quick.show': '显示快捷键',
+    'quick.hide': '隐藏快捷键',
+    'quick.space': '需要更多屏幕空间',
     'keyboard.toggle': '屏幕键盘',
     'keyboard.fn': '功能键层',
     'keyboard.one-shot': '仅下一次输入',
@@ -302,6 +310,10 @@ const DICT = {
   },
   'zh-Hant': {
     'stage.aria': '遠端桌面',
+    'quick.bar': '快速鍵列',
+    'quick.show': '顯示快速鍵',
+    'quick.hide': '隱藏快速鍵',
+    'quick.space': '需要更多螢幕空間',
     'keyboard.toggle': '螢幕鍵盤',
     'keyboard.fn': '功能鍵層',
     'keyboard.one-shot': '僅下一次輸入',
@@ -449,6 +461,10 @@ const DICT = {
   },
   ja: {
     'stage.aria': 'リモートデスクトップ',
+    'quick.bar': 'クイックキーバー',
+    'quick.show': 'クイックキーを表示',
+    'quick.hide': 'クイックキーを隠す',
+    'quick.space': '画面の空きが必要です',
     'keyboard.toggle': 'スクリーンキーボード',
     'keyboard.fn': 'ファンクションキー',
     'keyboard.one-shot': '次の入力のみ',
@@ -596,6 +612,10 @@ const DICT = {
   },
   ko: {
     'stage.aria': '원격 데스크톱',
+    'quick.bar': '빠른 키 모음',
+    'quick.show': '빠른 키 표시',
+    'quick.hide': '빠른 키 숨기기',
+    'quick.space': '화면 공간이 더 필요합니다',
     'keyboard.toggle': '화상 키보드',
     'keyboard.fn': '기능 키',
     'keyboard.one-shot': '다음 입력만',
@@ -743,6 +763,10 @@ const DICT = {
   },
   de: {
     'stage.aria': 'Remote-Desktop',
+    'quick.bar': 'Schnelltastenleiste',
+    'quick.show': 'Schnelltasten anzeigen',
+    'quick.hide': 'Schnelltasten ausblenden',
+    'quick.space': 'Mehr Platz erforderlich',
     'keyboard.toggle': 'Bildschirmtastatur',
     'keyboard.fn': 'Funktionstasten',
     'keyboard.one-shot': 'Nur nächste Eingabe',
@@ -890,6 +914,10 @@ const DICT = {
   },
   fr: {
     'stage.aria': 'Bureau à distance',
+    'quick.bar': 'Barre de touches rapides',
+    'quick.show': 'Afficher les touches rapides',
+    'quick.hide': 'Masquer les touches rapides',
+    'quick.space': 'Espace insuffisant',
     'keyboard.toggle': 'Clavier visuel',
     'keyboard.fn': 'Touches de fonction',
     'keyboard.one-shot': 'Prochaine saisie uniquement',
@@ -1037,6 +1065,10 @@ const DICT = {
   },
   es: {
     'stage.aria': 'Escritorio remoto',
+    'quick.bar': 'Barra de teclas rápidas',
+    'quick.show': 'Mostrar teclas rápidas',
+    'quick.hide': 'Ocultar teclas rápidas',
+    'quick.space': 'Se necesita más espacio',
     'keyboard.toggle': 'Teclado en pantalla',
     'keyboard.fn': 'Teclas de función',
     'keyboard.one-shot': 'Solo la siguiente entrada',
@@ -1184,6 +1216,10 @@ const DICT = {
   },
   pt: {
     'stage.aria': 'Área de trabalho remota',
+    'quick.bar': 'Barra de teclas rápidas',
+    'quick.show': 'Mostrar teclas rápidas',
+    'quick.hide': 'Ocultar teclas rápidas',
+    'quick.space': 'É necessário mais espaço',
     'keyboard.toggle': 'Teclado na tela',
     'keyboard.fn': 'Teclas de função',
     'keyboard.one-shot': 'Apenas na próxima entrada',
