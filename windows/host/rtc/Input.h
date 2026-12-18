@@ -11,8 +11,10 @@ public:
     using InputSink = void (*)(void* ctx, UINT count, const INPUT* events);
 
     using TouchSink = bool (*)(void*, const POINTER_TOUCH_INFO&);
-    explicit Input(RECT bounds, InputSink sink = nullptr, void* sinkCtx = nullptr, TouchSink touchSink = nullptr)
-        : bounds_(bounds), sink_(sink), sinkCtx_(sinkCtx), touchSink_(touchSink) {}
+    using TouchReset = DWORD (*)(void*);
+    explicit Input(RECT bounds, InputSink sink = nullptr, void* sinkCtx = nullptr, TouchSink touchSink = nullptr,
+                   TouchReset reset = nullptr)
+        : bounds_(bounds), sink_(sink), sinkCtx_(sinkCtx), touchSink_(touchSink), reset_(reset) {}
     ~Input() { release(); }
     std::string setBounds(RECT bounds, bool displayChanged = false);
     std::string receive(std::string_view message);
@@ -21,7 +23,8 @@ public:
     void release();
 private:
     std::string geometryMessage() const;
-    bool touchAvailable();
+    bool touchAvailable(bool reset = false);
+    bool recoverTouch();
     bool injectTouch(int64_t id, POINT point, UINT32 flags);
     bool cancelTouch();
     bool writeText(const std::string& text);
@@ -36,6 +39,9 @@ private:
     InputSink sink_ = nullptr;
     void* sinkCtx_ = nullptr;
     TouchSink touchSink_;
+    TouchReset reset_;
+    uint64_t resets_[3]{};
+    unsigned resetIndex_ = 0;
     std::mutex mutex_;
     bool touchDebug_ = false;
     DWORD touchError_ = 0;

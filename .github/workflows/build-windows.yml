@@ -110,7 +110,13 @@ jobs:
         id: build
         shell: pwsh
         run: |
-          $out = (& ./windows/build.ps1 -Architecture x64 -Version "${{ steps.meta.outputs.version }}" -Cache "${{ steps.meta.outputs.cache }}" -UnitTests -HttpTests | Select-Object -Last 1)
+          pwsh -NoProfile -File ./windows/build.ps1 -Architecture x64 -Version "${{ steps.meta.outputs.version }}" -Cache "${{ steps.meta.outputs.cache }}" -UnitTests -HttpTests *> build.log
+          if ($LASTEXITCODE) {
+            Select-String -Path build.log -Pattern 'error |CMake Error|Could NOT find' | Select-Object -First 10 | ForEach-Object { Write-Host "::error::$_" }
+            Get-Content build.log -Tail 8 | ForEach-Object { Write-Host "::error::$_" }
+            exit 1
+          }
+          $out = (Get-Content build.log -Tail 1).Trim()
           if (-not (Test-Path -LiteralPath (Join-Path $out 'TailRemote.exe'))) {
             throw "TailRemote.exe not found in $out"
           }
@@ -120,8 +126,13 @@ jobs:
       - name: Run Windows unit and HTTP contract tests
         shell: pwsh
         run: |
-          ctest --test-dir "${{ steps.build.outputs.build_dir }}" -C Release --output-on-failure
-          if ($LASTEXITCODE -ne 0) { throw 'Windows unit tests failed' }
+          ctest --test-dir "${{ steps.build.outputs.build_dir }}" -C Release --output-on-failure *> tests.log
+          if ($LASTEXITCODE) {
+            Select-String -Path tests.log -Pattern 'Test +#.*Failed|\(Failed\)|\(SEGFAULT\)' | ForEach-Object { Write-Host "::error::$_" }
+            Select-String -Path tests.log -Pattern 'test_input.cpp:\d+' | ForEach-Object { Write-Host "::error::$($_.Matches[0].Value)" }
+            throw 'Windows unit tests failed'
+          }
+          Get-Content tests.log -Tail 5
           $httpHost = Join-Path "${{ steps.build.outputs.out_dir }}" 'tailremote-http-test.exe'
           if (-not (Test-Path -LiteralPath $httpHost)) {
             throw "tailremote-http-test.exe not found at $httpHost"
@@ -130,7 +141,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Windows HTTP contract tests failed' }
 
       - name: Check live text delivery on the hosted Windows desktop
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || github.head_ref == 'fix/218-h264-touch'
         shell: pwsh
         run: |
           $result = & (Join-Path "${{ steps.build.outputs.out_dir }}" 'test_input.exe') --live-text
@@ -145,7 +156,7 @@ jobs:
           $result >> $env:GITHUB_STEP_SUMMARY
 
       - name: Trace native Windows and Edge swipes on the hosted desktop
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || github.head_ref == 'fix/218-h264-touch'
         shell: powershell
         run: |
           ./windows/tests/swipe.ps1 -TestInput (Join-Path "${{ steps.build.outputs.out_dir }}" 'test_input.exe')
@@ -153,8 +164,8 @@ jobs:
       - name: Package unsigned Windows x64 release artifacts
         shell: pwsh
         env:
-          # Only the combined acceptance build may exceed the 500 KB release gate.
-          TAILREMOTE_ALLOW_OVER_500KB: ${{ github.head_ref == 'release/combined-2.1.8' && '1' || '0' }}
+          # The combined 2.1.8 installer and its restore may exceed the 500 KB release gate.
+          TAILREMOTE_ALLOW_OVER_500KB: ${{ (github.head_ref == 'release/combined-2.1.8' || github.head_ref == 'fix/218-h264-touch') && '1' || '0' }}
         run: |
           ./windows/release.ps1 -Architecture x64 -Version "${{ steps.meta.outputs.version }}" -Cache "${{ steps.meta.outputs.cache }}" -SkipBuild
 
@@ -199,7 +210,7 @@ jobs:
           path: candidate
       # Use the exact combined package previously distributed for this upgrade.
       - name: Retrieve the published 2.1.7 installer from PR 3
-        if: github.head_ref == 'release/combined-2.1.8'
+        if: (github.head_ref == 'release/combined-2.1.8' || github.head_ref == 'fix/218-h264-touch')
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
@@ -223,7 +234,7 @@ jobs:
           $candidate = "candidate/TailRemote-$version-windows-x64-setup.exe"
           if (!(Test-Path $candidate)) { throw "Missing $candidate" }
           Get-FileHash -Algorithm SHA256 $candidate | Format-List
-          if ($env:GITHUB_HEAD_REF -eq 'release/combined-2.1.8') {
+          if ($env:GITHUB_HEAD_REF -in 'release/combined-2.1.8','fix/218-h264-touch') {
             $previous = 'previous/TailRemote-2.1.7-windows-x64-setup.exe'
             if (!(Test-Path $previous)) { throw "Missing $previous" }
             ./tests/windows/test_upgrade.ps1 -N $previous -N1 $candidate -SkipConnection -Uninstall

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { inputSender, installInput } from '../web/input.js';
+import { inputProtocol } from '../web/input-protocol.js';
 import { trackpadGain } from '../web/input-touch.js';
 
 function createStageHarness(extraOpts = {}) {
@@ -666,3 +667,34 @@ for (const reason of ['disconnect', 'visibilitychange', 'pagehide', 'blur', 'sta
     }
   });
 }
+
+test('a rejected swipe cancels motion and heartbeat, resets in order and accepts a fresh tap', t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const sent = [], errors = [];
+  const { input, dispatchStage } = createStageHarness({ touchViewer: true, getProtocol: () => protocol });
+  const protocol = inputProtocol({ readyState: 'open', send: s => sent.push(JSON.parse(s)) },
+    (next, error) => { input.setCapabilities(next); if (error) errors.push(error); });
+  const hello = { type: 'InputCapabilities', v: 2, nativeTouch: true, maxContacts: 1, keys: true, epoch: 1 };
+  protocol.open();
+  protocol.receive(hello);
+  const event = { targetTouches: [{ identifier: 4, clientX: 40, clientY: 40 }] };
+  dispatchStage('touchstart', event);
+  dispatchStage('touchmove', event);
+  const rejection = { type: 'TouchError', v: 2, error: 'update', win32: 87, epoch: 1 };
+  protocol.receive(rejection);
+  protocol.receive(rejection);
+  t.mock.timers.tick(1);
+  assert.equal(sent.at(-1).recoverTouch, true);
+  protocol.receive({ type: 'TouchGeometry', v: 2, epoch: 2 });
+  protocol.receive({ ...hello, epoch: 3 });
+  t.mock.timers.tick(3000);
+  dispatchStage('touchend', { targetTouches: [] });
+  dispatchStage('touchstart', event);
+  protocol.receive(rejection);
+  protocol.receive({ type: 'TouchGeometry', v: 2, epoch: 2 });
+  dispatchStage('touchend', { targetTouches: [] });
+  assert.deepEqual(sent.map(m => m.action || m.type), ['InputHello', 'down', 'cancel', 'InputHello', 'down', 'up']);
+  assert.deepEqual(sent.filter(m => m.action).map(m => m.epoch), [1, 1, 3, 3]);
+  assert.deepEqual(errors, []);
+  protocol.close();
+});

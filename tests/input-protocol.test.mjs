@@ -153,3 +153,35 @@ test('300 ms simulated RTT preserves touch order without waiting for the previou
   assert.deepEqual(receipts, actions.map((_, i) => i + 1));
   p.close();
 });
+
+test('touch reset backs off, requires a fresh epoch, and stops after three failures', t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const sent = [], errors = [];
+  const p = inputProtocol({ readyState: 'open', send: s => sent.push(JSON.parse(s)) },
+    (_, error) => { if (error) errors.push(error); });
+  const hello = { type: 'InputCapabilities', v: 2, nativeTouch: true, maxContacts: 1, keys: true, epoch: 1 };
+  p.open();
+  p.receive(hello);
+  p.receive({ type: 'TouchError', v: 2, epoch: 1, error: 'up', win32: 87 });
+  t.mock.timers.tick(1);
+  p.receive(hello);
+  assert.equal(p.contact({ action: 'down' }), false);
+  t.mock.timers.tick(250);
+  p.receive({ ...hello, epoch: 2, nativeTouch: false, touchError: 5 });
+  assert.deepEqual(errors, []);
+  t.mock.timers.tick(500);
+  p.receive({ ...hello, epoch: 3, nativeTouch: false, touchError: 5 });
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /Native touch rejected .*up Win32 87.*reset Win32 5/);
+  t.mock.timers.tick(6000);
+  assert.equal(sent.filter(m => m.recoverTouch).length, 3);
+  assert.equal(p.contact({ action: 'down' }), false);
+  t.mock.timers.tick(1);
+  assert.equal(sent.filter(m => m.recoverTouch).length, 4);
+  p.receive({ ...hello, epoch: 4 });
+  assert.equal(p.contact({ action: 'down' }), true);
+  p.receive({ type: 'TouchError', v: 2, epoch: 4, error: 'down', win32: 5 });
+  p.close();
+  t.mock.timers.tick(10000);
+  assert.equal(sent.filter(m => m.recoverTouch).length, 4);
+});
