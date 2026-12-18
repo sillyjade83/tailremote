@@ -149,7 +149,10 @@ static void handle_nack_retransmissions(tailrtc_t *rtc,
                                         const uint16_t *seqs,
                                         size_t seq_count)
 {
-    if (rtc->offer.rtx_pt == 0 || !rtc->has_remote_addr ||
+    tailrtc_mutex_lock(&rtc->stats_lock);
+    uint8_t video_pt = rtc->negotiated_video_pt, rtx_pt = rtc->negotiated_rtx_pt;
+    tailrtc_mutex_unlock(&rtc->stats_lock);
+    if (rtx_pt == 0 || !rtc->has_remote_addr ||
         !atomic_load_explicit(&rtc->connected, memory_order_acquire)) {
         return;
     }
@@ -188,7 +191,7 @@ static void handle_nack_retransmissions(tailrtc_t *rtc,
         }
         uint16_t orig_seq = seqs[i];
         tailrtc_rtp_hist_entry_t *entry = &rtc->rtp_history[orig_seq & TAILRTC_HISTORY_MASK];
-        if (!entry->valid || entry->seq != orig_seq) {
+        if (!entry->valid || entry->seq != orig_seq || (entry->data[1] & 127u) != video_pt) {
             missing_from_history = 1;
             continue;
         }
@@ -210,7 +213,7 @@ static void handle_nack_retransmissions(tailrtc_t *rtc,
             entry->data,
             entry->hdr_len,
             entry->payload_len,
-            rtc->offer.rtx_pt,
+            rtx_pt,
             rtc->rtx_ssrc,
             cand_rtx_seq,
             entry->twcc_offset,

@@ -101,7 +101,11 @@ int tailrtc_send_video_frame_ex(tailrtc_t *rtc, const tailrtc_video_frame_t *fra
     ctx.twcc_offset = tailrtc_rtp_sender_twcc_offset(&rtc->rtp_sender);
 
     int pkts;
-    if (frame->codec == TAILRTC_CODEC_H265) {
+    if (frame->codec != rtc->negotiated_codec) {
+        pkts = 0; /* Last sample from the retired pipeline. */
+    } else if (frame->codec == TAILRTC_CODEC_VP9 || frame->codec == TAILRTC_CODEC_AV1) {
+        pkts = tailrtc_packetize_picture(&rtc->rtp_sender, frame, slab_acquire_cb, slab_commit_cb, &ctx);
+    } else if (frame->codec == TAILRTC_CODEC_H265) {
         pkts = tailrtc_h265_packetize_frame(
             &rtc->rtp_sender,
             frame->data, frame->len,

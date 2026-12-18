@@ -259,6 +259,7 @@ int tailrtc_srtp_unprotect_rtcp(tailrtc_srtp_t *srtp, uint8_t *buf, int *len_io)
 typedef struct tailrtc_rtp_sender_s {
     uint32_t ssrc;
     uint16_t seq;
+    uint16_t picture_id;
     uint8_t pt;
     uint8_t playout_delay_ext_id; /* 1..14 to emit RFC 8285 playout-delay ext, 0 = disabled */
     uint8_t twcc_ext_id;          /* 1..14 to emit RFC 8285 transport-wide-cc ext, 0 = disabled */
@@ -289,6 +290,9 @@ uint8_t tailrtc_rtp_sender_twcc_offset(const tailrtc_rtp_sender_t *sender);
 
 typedef uint8_t *(*tailrtc_rtp_acquire_buf_t)(void *ctx, size_t *out_cap);
 typedef int (*tailrtc_rtp_commit_buf_t)(void *ctx, size_t pkt_len);
+
+int tailrtc_packetize_picture(tailrtc_rtp_sender_t *sender, const tailrtc_video_frame_t *frame,
+                              tailrtc_rtp_acquire_buf_t acquire, tailrtc_rtp_commit_buf_t commit, void *ctx);
 
 int tailrtc_h264_packetize_frame(tailrtc_rtp_sender_t *sender,
                                  const uint8_t *frame,

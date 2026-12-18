@@ -12,7 +12,9 @@ typedef struct tailrtc_s tailrtc_t;
 
 typedef enum {
     TAILRTC_CODEC_H264 = 0,
-    TAILRTC_CODEC_H265 = 1
+    TAILRTC_CODEC_H265 = 1,
+    TAILRTC_CODEC_VP9 = 2,
+    TAILRTC_CODEC_AV1 = 3
 } tailrtc_video_codec_t;
 
 typedef struct tailrtc_config_s {
