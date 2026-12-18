@@ -6,12 +6,13 @@ Use the mode button on the floating toolbar to switch between Trackpad and Touch
 
 The [design reference](design/keyboard%20design.pdf) has two physical layouts and a local editor. The viewer uses five rows of dark keys in both system themes. A small phone fits all 14 key widths without horizontal scrolling. At 320 CSS pixels across, each single key is about 23 pixels wide. Landscape gives more space for touch targets.
 
-- Main leaves the Caps Lock position blank. Esc appears only on Fn. Backslash in row two and IntlBackslash before Z are separate physical keys. The legends show US positions. Windows applies the active host layout.
+- Main leaves the Caps Lock position blank. Esc appears only on Fn. With Shift off, Backslash in row two and IntlBackslash before Z are separate physical keys. Either Shift changes the legends to uppercase letters and shifted symbols. Left Shift expands over the extra key until both Shift keys are off. Letters and symbols still send the original physical keys. The legends show US positions. Windows applies the active host layout.
 - Fn switches layers locally. The two symbols beside left Shift are interpreted as Print Screen and Scroll Lock. The right block is Insert, Home, Page Up and Backspace above Delete, End and Page Down, then an inverted T of arrows and right Shift. The tall keypad keys are Add and Numpad Enter. Zero spans two columns. The keypad contains no Num Lock key.
 - The bottom row uses Ctrl and Alt text for the ambiguous modifier icons. The window symbol sends the corresponding Meta key (Win on Windows, Command on macOS, Super on Linux). Main's list icon sends Context Menu. Fn has a short Space and no Menu. The Stream panel retains the Windows secure attention control.
 - The pencil opens Send Text. Use the keyboard icon to return to the previous physical layer. With an empty draft, the return arrow presses and releases Enter on the host. With any text, including spaces, the same control changes to a highlighted paper plane. Tap it to submit just the draft. Finish IME composition first. Tapping during composition shows a reminder and sends nothing.
 - Native Return inserts a local newline. When submitted, newlines and tabs become remote Enter and Tab events. The separate Backspace control acts on the host immediately. The draft clears after successful acknowledgment unless you edited it meanwhile. On error, check what arrived before retrying.
-- The viewer releases keys on pointer cancellation or lost capture, switching layers, closing the keyboard, losing focus, hiding the page and disconnecting. After channel loss the client clears held keys and stops repeats. The host releases injected keys on session teardown.
+- Hold Ctrl, Alt or Shift for a chord or a remote click. The key turns gray. To keep it down, double-tap that same side. A blue key stays down across other keystrokes and Fn switches. Tap it once to release it. You can latch several keys independently. Win keeps its previous one-shot behavior.
+- Cancelling a pointer releases its held key. Switching layers releases momentary presses. Closing the keyboard, switching to Send Text, losing focus, hiding the page and disconnecting release all keys. A closed channel cannot carry key-up events. The viewer clears local state and stops repeats, and the host releases injected keys on session teardown.
 
 ## Modes and compatibility
 
@@ -108,10 +109,13 @@ The wire code is DOM KeyboardEvent.code. Windows uses Set 1 hexadecimal scan cod
 | Home, ArrowUp, PageUp, ArrowLeft, ArrowRight, End, ArrowDown, PageDown, Insert, Delete | E0 47, 48, 49, 4B, 4D, 4F, 50, 51, 52, 53 (all extended) |
 | MetaLeft, MetaRight, ContextMenu | E0 5B, 5C, 5D (all extended) |
 | Pause | VK_PAUSE special case for the E1 sequence |
+| Clear | VK_CLEAR, separate from physical Numpad5 |
 
-Tap a modifier to latch it. Tap again or release the next key to clear it. Hold through a chord for momentary use. Character, arrow and Backspace repeats start after 450 ms at 55 ms intervals. The host injects one down per received down and has no repeat timer. Hardware keyboards use browser repeats. The OS or browser may reserve shortcuts. Dismissal, focus loss, backgrounding and mode changes release held keys. The host also releases keys on session loss.
+Each tap must finish within 250 ms. Start the second press within 300 ms of the first release, without another key in between. A lone Alt tap can highlight the Windows menu bar. Five rapid Shift taps may open the host Sticky Keys prompt.
 
-Lock states are host-owned and unsynchronized. Numpad codes always represent the physical keypad, independent of client Num Lock. Host Num Lock and Shift determine digit versus navigation behavior. Use Main's number row for Num Lock-independent key presses or Send Text for literal digits. Ctrl+Alt+Del uses the existing Windows Remote Unlock service and SAS policy.
+Character, arrow and Backspace repeats start after 450 ms at 55 ms intervals. The host injects one down per received down and has no repeat timer. Hardware keyboards use browser repeats. The OS or browser may reserve shortcuts. Dismissal, focus loss, backgrounding and mode changes release held keys. The host also releases keys on session loss.
+
+Unshifted Fn sends physical keypad codes, so the host's Num Lock state matters. With Shift held or latched, the keypad sends dedicated navigation keys regardless of Num Lock. The center key sends Clear. Shift+Home, End and arrows select text. Release Shift and use the right navigation block for plain movement. Ctrl+Alt+Del uses the existing Windows Remote Unlock service and SAS policy.
 
 ## Text delivery and verification
 
@@ -130,9 +134,9 @@ The text path tries to synchronize the input desktop and retries a short SendInp
 Repeat on iOS Safari and Android Chrome, in portrait and landscape, on both LAN Direct and Tailscale. Check the Stream build against the host's `/version.json` before each run.
 
 - [ ] Move the switch, open the keyboard, rotate and reload. Confirm visibility and position. Close and reload again. Check both system themes and screen edges.
-- [ ] In Windows Notepad, type letters, digits and both backslash positions. Test tapped and held modifiers with Ctrl+C, Ctrl+V, Alt+Tab and Win+R. Check the highlight clears and the next letter is unmodified.
+- [ ] In Windows Notepad, type letters, digits and both backslash positions. Test held and latched modifiers with Ctrl+C, Ctrl+V and Alt+Tab. Check Win+R still clears Win. Latch Ctrl, Alt and Shift together. Release each separately and verify plain typing resumes.
 - [ ] Use Fn to test Esc, function keys, arrows, navigation, keypad Enter, and digits with host Num Lock on and off. Hold Backspace and confirm repeat stops immediately on release.
 - [ ] Focus a line near the bottom. Open both layers and the device keyboard. Check local two-finger pan in Touch or three-finger pan in Trackpad and check that the remote target stays visible.
 - [ ] Compose Cantonese, Pinyin, Japanese and emoji. Cancel candidates and verify nothing arrives during composition. Check remote Backspace preserves the draft. Submit tabs and multiple lines, check for one copy with no trailing Enter, then try an empty draft.
-- [ ] Hide the keyboard, change layers, background the browser, lock the phone and disconnect during held chords. Reopen or reconnect and type a plain letter. Check for stuck modifiers and delayed repeats.
+- [ ] Change layers while Shift is latched. Test Shift+Home selection and the keypad with both Num Lock states. Hide the keyboard, background the browser, lock the phone and disconnect during held chords. Reopen or reconnect and type a plain letter. Check for stuck modifiers and delayed repeats.
 - [ ] On a test machine compare Notepad with an app that ignores Unicode packets and a locked desktop. Record injection failure or acceptance separately from what appears in the field. Check no substitute paste or automatic replay occurs.

@@ -1739,6 +1739,7 @@ body.touch-mode #mouseButton {
   transition: none;
   transform: none;
 }
+#physicalKeys button[hidden] { display: none; }
 #physicalKeys .compactLegend { font-size: clamp(7px, 2.35vw, 16px); }
 #physicalKeys svg {
   fill: none;
@@ -1756,6 +1757,16 @@ body.touch-mode #mouseButton {
 #physicalKeys button.pressed, #physicalKeys button:active:not(:disabled) {
   background: #3466aa;
   color: white;
+}
+#physicalKeys button.pressed[aria-pressed]:not([data-code^="Meta"]) {
+  background: #484848;
+  color: white;
+  box-shadow: none;
+}
+#physicalKeys button.latched[aria-pressed="true"] {
+  background: #3579cf;
+  color: white;
+  box-shadow: none;
 }
 #physicalKeys button:focus-visible { outline-offset: -3px; }
 #composer {

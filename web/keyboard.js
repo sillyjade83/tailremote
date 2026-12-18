@@ -2,7 +2,7 @@ import { onLanguageChange, t } from './i18n.js';
 
 // Coordinates in key widths. Half-width offsets preserve the stagger and
 // the gaps between the three Fn blocks. Only physical keys get a wire code.
-export function keyboardLayout(fn) {
+export function keyboardLayout(fn, shifted = false) {
   const keys = [];
   function row(y, x, ...items) {
     for (const item of items) {
@@ -39,8 +39,31 @@ export function keyboardLayout(fn) {
     row(3, 10, 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'ShiftRight');
     row(4, 10, 'AltRight', 'MetaRight', 'ControlRight', 'Compose');
   }
-  return keys;
+  return keys.map(key => {
+    const { name } = key;
+    const code = shifted && fn ? navigation[name] ?? name : name;
+    const symbol = shifted && !fn ? shiftedSymbols[name] : undefined;
+    const legend = symbol ?? legends[code] ?? code.replace(/^(Digit|Numpad)(\d)$/, '$2')
+      .replace(/^Key([A-Z])$/, (_, c) => shifted ? c : c.toLowerCase());
+    // Keep stable slots while Shift is pressed, including the hidden ISO key.
+    if (shifted && !fn && name === 'ShiftLeft') key.width = 2;
+    if (shifted && !fn && name === 'IntlBackslash') key.width = 0;
+    return { ...key, code, legend };
+  });
 }
+
+const shiftedSymbols = {
+  Backquote: '~', Digit1: '!', Digit2: '@', Digit3: '#', Digit4: '$', Digit5: '%',
+  Digit6: '^', Digit7: '&', Digit8: '*', Digit9: '(', Digit0: ')', Minus: '_', Equal: '+',
+  BracketLeft: '{', BracketRight: '}', Backslash: '|', Semicolon: ':', Quote: '"',
+  Comma: '<', Period: '>', Slash: '?',
+};
+const navigation = {
+  Numpad7: 'Home', Numpad8: 'ArrowUp', Numpad9: 'PageUp',
+  Numpad4: 'ArrowLeft', Numpad5: 'Clear', Numpad6: 'ArrowRight',
+  Numpad1: 'End', Numpad2: 'ArrowDown', Numpad3: 'PageDown',
+  Numpad0: 'Insert', NumpadDecimal: 'Delete',
+};
 
 const legends = {
   Backquote: '`', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']',
@@ -65,36 +88,49 @@ const icons = {
   ArrowDown: 'M12 3v18m-7-7 7 7 7-7',
 };
 
-function drawKey(button, name, platform) {
+const navigationIcons = {
+  Home: 'M3 19V3h16M6 6l15 15M6 16V6h10',
+  End: 'M5 21h16V5M3 3l15 15M8 18h10V8',
+  PageUp: 'M12 22V2M6 8l6-6 6 6M6 12h12M6 16h12',
+  PageDown: 'M12 2v20M6 16l6 6 6-6M6 8h12M6 12h12',
+  Clear: 'M4 4h16v16H4ZM8 8l8 8m0-8-8 8',
+  Delete: 'M2 5h14l6 7-6 7H2ZM6 9l6 6m0-6-6 6',
+  Insert: 'M3 12l9 9 9-9M15 11V4m0 3a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0',
+};
+
+function drawKey(button, name, platform, legend, keypadNavigation = false) {
+  button.replaceChildren();
   const base = name.replace(/^(Shift|Meta)(Left|Right)$/, '$1').replace('NumpadEnter', 'Enter');
   const meta = platform === 'windows' ? 'Windows' : platform === 'linux' ? 'Super' : 'Command';
-  const label = name === 'Compose' ? t('keyboard.compose') : name === 'Fn' ? t('keyboard.fn')
+  const icon = (keypadNavigation && navigationIcons[name]) || icons[base];
+  const label = legend?.length === 1 && !name.startsWith('Numpad') && name !== 'IntlBackslash' ? legend
+    : name === 'Compose' ? t('keyboard.compose') : name === 'Fn' ? t('keyboard.fn')
     : name.replace(/^Key([A-Z])$/, '$1').replace(/^Digit/, '').replace(/^Meta/, meta)
       .replace(/([a-z])([A-Z0-9])/g, '$1 $2').replace('Intl Backslash', 'International Backslash');
   button.title = label;
   button.setAttribute('aria-label', label);
   if (base === 'Meta' && platform !== 'windows') {
     button.textContent = platform === 'linux' ? 'Super' : '⌘';
-  } else if (icons[base]) {
+  } else if (icon) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     const path = document.createElementNS(svg.namespaceURI, 'path');
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('aria-hidden', 'true');
-    path.setAttribute('d', icons[base]);
+    path.setAttribute('d', icon);
     if (base === 'Meta' || base === 'Compose') path.setAttribute('fill', 'currentColor');
     else path.setAttribute('stroke', 'currentColor');
     svg.append(path);
     button.append(svg);
   } else {
-    button.textContent = legends[name] ?? name.replace(/^(Digit|Numpad)(\d)$/, '$2').replace(/^Key([A-Z])$/, (_, c) => c.toLowerCase());
+    button.textContent = legend ?? legends[name] ?? name;
   }
-  if (button.textContent.length > 2) button.classList.add('compactLegend');
+  button.classList.toggle('compactLegend', button.textContent.length > 2);
 }
 
 function bindKeys(deck, input) {
   const pointers = new Map();
   function reset() {
-    for (const key of pointers.values()) key.classList.remove('pressed');
+    for (const { key } of pointers.values()) key.classList.remove('pressed');
     pointers.clear();
   }
   input.onKeysReleased = reset;
@@ -104,28 +140,31 @@ function bindKeys(deck, input) {
     // Even a second tap while awaiting an ACK must leave the draft focused.
     event.preventDefault();
     if (key.disabled || !key.dataset.code || key.classList.contains('pressed')) return;
+    const code = key.dataset.code;
+    // The shifted keypad and the navigation block can have the same code.
+    if ([...pointers.values()].some(press => press.code === code)) return;
     key.setPointerCapture(event.pointerId);
-    pointers.set(event.pointerId, key);
+    pointers.set(event.pointerId, { key, code });
     key.classList.add('pressed');
-    input.pressKey(key.dataset.code);
+    input.pressKey(code, event.timeStamp);
   });
-  deck.addEventListener('pointerup', event => {
-    const key = pointers.get(event.pointerId);
-    if (!key) return;
+  function finish(event) {
+    const press = pointers.get(event.pointerId);
+    if (!press) return;
     pointers.delete(event.pointerId);
-    key.classList.remove('pressed');
-    input.releaseKey(key.dataset.code);
-  });
-  deck.addEventListener('lostpointercapture', event => {
-    if (pointers.has(event.pointerId)) input.releaseAll();
-  });
-  deck.addEventListener('pointercancel', () => input.releaseAll());
+    press.key.classList.remove('pressed');
+    // Shift can change the visible key's code while this finger is down.
+    input.releaseKey(press.code, event.type !== 'pointerup', event.timeStamp);
+  }
+  for (const type of ['pointerup', 'lostpointercapture', 'pointercancel'])
+    deck.addEventListener(type, finish);
   deck.addEventListener('click', event => {
     const key = event.target.closest('button[data-code]');
     // Keyboard and assistive activation produce a click without pointer events.
     if (event.detail === 0 && key && !key.disabled) {
-      input.pressKey(key.dataset.code);
-      input.releaseKey(key.dataset.code);
+      const code = key.dataset.code;
+      input.pressKey(code, event.timeStamp);
+      input.releaseKey(code, false, event.timeStamp);
     }
   });
   deck.addEventListener('contextmenu', event => {
@@ -353,27 +392,48 @@ export function installKeyboard({ input, zoom, getHost, closePanel }) {
   const action = draftAction(draft, input, refresh);
   const position = bindViewport(viewer, deck, composer, draft, zoom, input);
 
+  let layout;
   function modifiers() {
+    if (!grid.childElementCount) return;
+    const shifted = input.hasModifier('ShiftLeft') || input.hasModifier('ShiftRight');
+    if (shifted !== layout?.shifted) paint(shifted);
     for (const key of grid.querySelectorAll('[data-code][aria-pressed]')) {
-      key.setAttribute('aria-pressed', String(input.hasModifier(key.dataset.code)));
+      const code = key.dataset.code;
+      key.setAttribute('aria-pressed', String(input.hasModifier(code)));
+      key.classList.toggle('latched', input.isLatched(code));
     }
   }
   input.onModifiersChange = modifiers;
   bindKeys(deck, input);
 
-  function render() {
-    grid.replaceChildren();
-    for (const { name, x, y, width, height } of keyboardLayout(fn)) {
-      const key = document.createElement('button');
-      key.type = 'button';
+  // Relabel in place so held buttons retain pointer capture and focus.
+  function paint(shifted) {
+    const keys = keyboardLayout(fn, shifted);
+    keys.forEach(({ name, code, legend, x, y, width, height }, i) => {
+      const old = layout?.keys[i];
+      if (old && old.code === code && old.legend === legend && old.width === width) return;
+      const key = grid.children[i];
+      key.hidden = !width;
+      if (!width) return;
       key.style.gridColumn = (2 * x + 1) + ' / span ' + (2 * width);
       key.style.gridRow = (y + 1) + ' / span ' + height;
-      drawKey(key, name, getHost()?.platform);
+      if (!key.dataset.action) key.dataset.code = code;
+      drawKey(key, code, getHost()?.platform, legend, code !== name);
+    });
+    layout = { keys, shifted };
+  }
+
+  function render() {
+    grid.replaceChildren();
+    layout = null;
+    for (const { name } of keyboardLayout(fn)) {
+      const key = document.createElement('button');
+      key.type = 'button';
       if (name === 'Fn') {
         key.dataset.action = 'fn';
         key.setAttribute('aria-pressed', String(fn));
         key.onclick = () => {
-          input.releaseAll();
+          input.releaseLayerKeys();
           fn = !fn;
           render();
         };
@@ -382,7 +442,6 @@ export function installKeyboard({ input, zoom, getHost, closePanel }) {
         key.disabled = !features?.text;
         key.onclick = () => switchMode(true);
       } else {
-        key.dataset.code = name;
         if (/^(Shift|Control|Meta|Alt)/.test(name)) key.setAttribute('aria-pressed', 'false');
         key.disabled = !features?.keys;
       }

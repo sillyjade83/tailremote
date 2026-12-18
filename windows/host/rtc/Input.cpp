@@ -11,6 +11,7 @@
 namespace tv {
 namespace {
 constexpr uint8_t kPauseSlot = 0x45u;
+constexpr uint8_t kClearSlot = 0xFFu; // Virtual key only, distinct from physical Numpad5.
 
 bool syncDesktop(bool force = false) {
     thread_local auto lastSync = std::chrono::steady_clock::time_point{};
@@ -25,7 +26,7 @@ bool syncDesktop(bool force = false) {
 
 // Encodes an IBM PC AT Set-1 physical scan code in 1 byte (0 = unmapped):
 // bits 0..6 = scan code (0x01..0x7E), bit 7 (0x80) = extended E0 prefix.
-// Reserved slot 0x45 (unused by NumLock, which is extended 0xC5) maps to VK_PAUSE.
+// Reserved slots for Pause and Clear use virtual keys in sendKey().
 uint8_t scanCode(std::string_view code) {
     if (code.size() == 4 && code.starts_with("Key") && code[3] >= 'A' && code[3] <= 'Z') {
         static constexpr uint8_t kLetterScans[26] = {
@@ -64,7 +65,7 @@ uint8_t scanCode(std::string_view code) {
         {"Semicolon", 0x27}, {"Quote", 0x28}, {"Backquote", 0x29}, {"ShiftLeft", 0x2A},
         {"Backslash", 0x2B}, {"IntlHash", 0x2B}, {"Comma", 0x33}, {"Period", 0x34},
         {"Slash", 0x35}, {"ShiftRight", 0x36}, {"NumpadMultiply", 0x37}, {"AltLeft", 0x38},
-        {"Space", 0x39}, {"CapsLock", 0x3A}, {"Pause", kPauseSlot}, {"ScrollLock", 0x46},
+        {"Space", 0x39}, {"CapsLock", 0x3A}, {"Pause", kPauseSlot}, {"Clear", kClearSlot}, {"ScrollLock", 0x46},
         {"NumpadSubtract", 0x4A}, {"NumpadAdd", 0x4E}, {"NumpadDecimal", 0x53},
         {"IntlBackslash", 0x56}, {"NumpadEqual", 0x59}, {"IntlRo", 0x73}, {"IntlYen", 0x7D},
         {"NumpadComma", 0x7E},
@@ -144,8 +145,8 @@ void Input::mouseButton(uint8_t button, bool down) {
 void Input::sendKey(uint8_t encoded, bool up) {
     INPUT e{};
     e.type = INPUT_KEYBOARD;
-    if (encoded == kPauseSlot) {
-        e.ki.wVk = VK_PAUSE;
+    if (encoded == kPauseSlot || encoded == kClearSlot) {
+        e.ki.wVk = encoded == kPauseSlot ? VK_PAUSE : VK_CLEAR;
         e.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0u;
     } else {
         e.ki.wScan = static_cast<WORD>(encoded & 0x7Fu);

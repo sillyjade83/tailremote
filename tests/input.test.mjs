@@ -365,7 +365,8 @@ test('only the active reliable channel releases latched modifiers and repeats on
   inputSender(previous);
   const { input } = createStageHarness({ send: inputSender(current) });
 
-  input.toggleModifier('ShiftLeft');
+  latch(input, 'ShiftLeft');
+  latch(input, 'AltLeft', 250);
   input.pressKey('KeyZ');
   previous.dispatchEvent(new Event('close'));
   assert.equal(input.hasModifier('ShiftLeft'), true);
@@ -373,6 +374,7 @@ test('only the active reliable channel releases latched modifiers and repeats on
   current.readyState = 'closed';
   current.dispatchEvent(new Event('close'));
   assert.equal(input.hasModifier('ShiftLeft'), false);
+  assert.equal(input.hasModifier('AltLeft'), false);
   current.readyState = 'open';
   current.send = () => assert.fail('repeat survived close');
   t.mock.timers.tick(1000);
@@ -507,23 +509,90 @@ test('Non-Windows host passes Ctrl+Alt+End and Ctrl+Alt+Delete through as normal
   }
 });
 
-test('virtual modifiers latch once, toggle off and stay held through chords', () => {
+function tap(input, code, start, duration = 50) {
+  input.pressKey(code, start);
+  input.releaseKey(code, false, start + duration);
+}
+function latch(input, code, start = 0) {
+  tap(input, code, start);
+  tap(input, code, start + 100);
+}
+
+test('the six momentary modifiers latch independently only on consecutive quick taps', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const code of ['ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'ShiftLeft', 'ShiftRight']) {
+    const { input, sent } = createStageHarness();
+    input.pressKey(code, 0);
+    assert.equal(sent.length, 1);
+    assert.equal(input.hasModifier(code), true);
+    assert.equal(input.isLatched(code), false);
+    input.releaseKey(code, false, 251);
+    tap(input, code, 260);
+    assert.equal(input.hasModifier(code), false);
+    tap(input, code, 611); // 301 ms from release
+    assert.equal(input.hasModifier(code), false);
+    tap(input, code, 961, 250);
+    assert.equal(input.isLatched(code), true);
+    t.mock.timers.tick(5000);
+    assert.deepEqual(sent.map(e => e.action), ['down', 'up', 'down', 'up', 'down', 'up', 'down']);
+    tap(input, code, 6500);
+    assert.equal(input.hasModifier(code), false);
+    assert.equal(sent.at(-1).action, 'up');
+    input.pressKey(code, 6800);
+    input.releaseKey(code, true, 6810);
+    tap(input, code, 6900);
+    assert.equal(input.hasModifier(code), false);
+  }
+});
+
+test('a different key, chord, long second press or cleanup interrupts the tap sequence', () => {
+  const { input } = createStageHarness();
+  tap(input, 'ControlLeft', 0);
+  tap(input, 'ControlRight', 90);
+  tap(input, 'ControlLeft', 180);
+  assert.equal(input.hasModifier('ControlLeft'), false);
+  tap(input, 'KeyC', 240);
+  tap(input, 'ControlLeft', 300);
+  assert.equal(input.hasModifier('ControlLeft'), false);
+  input.pressKey('ControlLeft', 410);
+  tap(input, 'KeyC', 450);
+  input.releaseKey('ControlLeft', false, 520);
+  assert.equal(input.hasModifier('ControlLeft'), false);
+  tap(input, 'ControlLeft', 550);
+  tap(input, 'ControlLeft', 650, 251);
+  assert.equal(input.hasModifier('ControlLeft'), false);
+  tap(input, 'ControlLeft', 950);
+  input.releaseAll();
+  tap(input, 'ControlLeft', 1050);
+  assert.equal(input.hasModifier('ControlLeft'), false);
+});
+
+test('multiple latches survive keys and Fn, releasing each leaves the others down', () => {
   const { input, sent } = createStageHarness();
-  const tap = code => { input.pressKey(code); input.releaseKey(code); };
-  tap('ControlLeft');
-  assert.equal(input.hasModifier('ControlLeft'), true);
-  tap('KeyC');
-  assert.deepEqual(sent.map(e => [e.code, e.action]), [
-    ['ControlLeft', 'down'], ['KeyC', 'down'], ['KeyC', 'up'], ['ControlLeft', 'up'],
-  ]);
-  tap('ShiftLeft');
-  tap('ShiftLeft');
-  assert.equal(input.hasModifier('ShiftLeft'), false);
-  input.pressKey('AltRight');
-  tap('Tab');
-  assert.equal(input.hasModifier('AltRight'), true);
-  input.releaseKey('AltRight');
-  assert.equal(input.hasModifier('AltRight'), false);
+  const codes = ['ControlLeft', 'AltRight', 'ShiftLeft', 'ShiftRight'];
+  codes.forEach((code, i) => latch(input, code, i * 250));
+  input.releaseLayerKeys();
+  tap(input, 'Home', 1100);
+  assert.equal(sent.at(-1).modifiers, 7);
+  assert.ok(codes.every(input.isLatched));
+  for (const [i, code] of codes.entries()) {
+    tap(input, code, 1200 + i * 100);
+    assert.equal(sent.at(-1).action, 'up');
+    assert.equal(sent.at(-1).modifiers, [5, 1, 1, 0][i]);
+    assert.ok(codes.slice(i + 1).every(input.isLatched));
+  }
+});
+
+test('holding a modifier applies to clicks and Win still clears after one chord', () => {
+  const { input, sent, dispatchStage } = createStageHarness();
+  input.pressKey('ControlRight', 0);
+  dispatchStage('mousedown');
+  assert.equal(sent.at(-1).modifiers, 2);
+  input.releaseKey('ControlRight', false, 500);
+  tap(input, 'MetaLeft', 600);
+  tap(input, 'KeyR', 700);
+  assert.equal(input.hasModifier('MetaLeft'), false);
+  assert.equal(sent.at(-1).modifiers, 0);
 });
 
 test('virtual key repeat stops on cancellation and backgrounding', t => {
@@ -542,10 +611,9 @@ test('virtual key repeat stops on cancellation and backgrounding', t => {
 
 test('virtual Ctrl+Alt+Delete uses the Windows secure attention request', () => {
   const { input, sent } = createStageHarness({ getHost: () => ({ platform: 'windows' }) });
-  for (const code of ['ControlLeft', 'AltRight', 'Delete']) {
-    input.pressKey(code);
-    input.releaseKey(code);
-  }
+  latch(input, 'ControlLeft');
+  latch(input, 'AltRight', 250);
+  tap(input, 'Delete', 500);
   assert.equal(sent.at(-1).type, 'sas');
   assert.equal(sent.some(e => e.code === 'Delete'), false);
   assert.equal(input.hasModifier('ControlLeft'), false);
@@ -570,22 +638,23 @@ for (const reason of ['disconnect', 'keys disabled', 'visibilitychange', 'pagehi
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const { input, sent, dispatchWindow, dispatchDocument } = createStageHarness();
     input.setCapabilities({ keys: true });
-    input.pressKey('ControlRight');
-    input.releaseKey('ControlRight');
+    latch(input, 'ControlRight');
+    latch(input, 'AltLeft', 250);
+    sent.length = 0;
     input.pressKey('ShiftLeft');
     input.pressKey('Backspace');
     if (reason === 'disconnect') input.setCapabilities(null);
     else if (reason === 'keys disabled') input.setCapabilities({ keys: false });
     else if (reason === 'visibilitychange') {
       dispatchDocument(reason);
-      assert.equal(sent.length, 3);
+      assert.equal(sent.length, 2);
       document.hidden = true;
       dispatchDocument(reason);
     } else dispatchWindow(reason);
     assert.equal(input.hasModifier('ControlRight'), false);
     assert.equal(input.hasModifier('ShiftLeft'), false);
     assert.deepEqual(sent.filter(e => e.action === 'up').map(e => e.code).sort(),
-      ['Backspace', 'ControlRight', 'ShiftLeft']);
+      ['AltLeft', 'Backspace', 'ControlRight', 'ShiftLeft']);
     input.releaseKey('Backspace');
     input.releaseKey('ShiftLeft');
     input.releaseAll();

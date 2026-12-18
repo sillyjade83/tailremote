@@ -61,6 +61,8 @@ def main() -> int:
         version = (REPO_ROOT / "VERSION").read_text().strip()
         subprocess.run([sys.executable, REPO_ROOT / "scripts/stamp-web.py", web_dir, version], check=True)
         identity = json.loads((web_dir / "version.json").read_text())
+        if identity["version"] != version:
+            raise RuntimeError("Viewer endpoint and VERSION disagree")
         subprocess.run([sys.executable, str(MINIFY_SCRIPT), str(web_dir)], check=True)
 
         status_state = dict(MOCK_STATUS)
@@ -761,16 +763,27 @@ def main() -> int:
             if not mobile("!keyboardDeck.hidden && framesSent.at(-1).action === 'cancel'"):
                 raise RuntimeError("Opening keyboard did not cancel active touch")
             before_chord = mobile("framesSent.filter(m => m.type === 'TouchInput').length")
-            tap('#physicalKeys [data-code="ControlLeft"]')
+            ctrl = '#physicalKeys [data-code="ControlLeft"]'
+            tap(ctrl)
+            tap(ctrl)
             tap('#physicalKeys [data-code="KeyC"]')
-            keys = mobile("framesSent.filter(m => [5,6].includes(m.op)).map(m => [m.op,m.code])")
-            if keys != [[5,"ControlLeft"],[5,"KeyC"],[6,"KeyC"],[6,"ControlLeft"]]:
-                raise RuntimeError("Unexpected sticky chord")
+            if not mobile("physicalKeys.querySelector('[data-code=ControlLeft]').classList.contains('latched')"):
+                raise RuntimeError("Double-tap latch did not survive chord")
+            tap(ctrl)
+            if not mobile("""JSON.stringify(framesSent.filter(m => [5,6].includes(m.op)).map(m => [m.op,m.code]))
+                  === JSON.stringify([[5,"ControlLeft"],[6,"ControlLeft"],[5,"ControlLeft"],
+                                      [5,"KeyC"],[6,"KeyC"],[6,"ControlLeft"]])"""):
+                raise RuntimeError("Unexpected latch or chord order")
             if before_chord != mobile("framesSent.filter(m => m.type === 'TouchInput').length"):
                 raise RuntimeError("Keyboard touches leaked to desktop")
             shift = center('[data-code="ShiftLeft"]')
             letter = center('[data-code="KeyA"]')
             touch("Start", shift)
+            if not mobile("""physicalKeys.querySelector('[data-code=KeyA]').textContent === 'A' &&
+                physicalKeys.querySelector('[data-code=Digit1]').textContent === '!' &&
+                physicalKeys.querySelector('[data-code=IntlBackslash]').hidden &&
+                physicalKeys.querySelector('[data-code=ShiftLeft]').matches('.pressed[aria-pressed=true]:not(.latched)')"""):
+                raise RuntimeError("Held layout or state incorrect")
             touch("Start", shift, letter)
             touch("Cancel")
             if mobile("physicalKeys.querySelector('.pressed, [aria-pressed=true]') !== null"):
@@ -785,6 +798,43 @@ def main() -> int:
             if not mobile("framesSent.at(-1).op === 6 && framesSent.at(-1).code === 'KeyA'"):
                 raise RuntimeError("Layer switch left a key held")
             wait_until(lambda: mobile("!!physicalKeys.querySelector('[data-code=NumpadEnter]')"), "Missing Fn")
+            # Change the effective code while the underlying keypad button has capture.
+            number = center('[data-code="Numpad7"]')
+            touch("Start", number)
+            touch("Start", number, center('[data-code="ShiftRight"]'))
+            if not mobile("physicalKeys.querySelectorAll('[data-code=Home]').length === 2"):
+                raise RuntimeError("Right modifier did not activate navigation")
+            touch("End")
+            if not mobile("""framesSent.slice(-2).some(m => m.op === 6 && m.code === 'Numpad7') &&
+                !framesSent.some(m => m.op === 6 && m.code === 'Home')"""):
+                raise RuntimeError("Relabeling changed the release code")
+            mod = '[data-code="ShiftLeft"]'
+            tap(mod)
+            tap(mod)
+            tap('[data-action="fn"]')
+            if not mobile("""physicalKeys.querySelector('[data-code=ShiftLeft]').matches('.latched[aria-pressed=true]') &&
+                physicalKeys.querySelector('[data-code=KeyA]').textContent === 'A'"""):
+                raise RuntimeError("Latch lost when returning to main")
+            # Either side keeps the shifted legends visible until both are off.
+            right = '[data-code="ShiftRight"]'
+            tap(right)
+            tap(right)
+            tap(mod)
+            if not mobile("""physicalKeys.querySelector('[data-code=ShiftRight]').classList.contains('latched') &&
+                physicalKeys.querySelector('[data-code=KeyA]').textContent === 'A'"""):
+                raise RuntimeError("Releasing one side reset the other")
+            tap('[data-action="fn"]')
+            if not mobile("""physicalKeys.querySelector('[data-code=Clear] svg') &&
+                [...physicalKeys.children].every(key => key.getAttribute('aria-label'))"""):
+                raise RuntimeError("Missing shifted keypad icon or accessible name")
+            tap('[data-code="Clear"]')
+            tap('[data-code="Home"]')
+            if not mobile("""framesSent.slice(-4).every((m,i) =>
+                m.op === 5 + (i % 2) && m.code === (i < 2 ? 'Clear' : 'Home'))"""):
+                raise RuntimeError("Navigation used a physical keypad code")
+            tap(right)
+            if not mobile("!!physicalKeys.querySelector('[data-code=Numpad5]')"):
+                raise RuntimeError("Unshifted keypad did not return")
             for width, height in [(320, 568), (568, 320), (360, 780)]:
                 cdp.call("Emulation.setDeviceMetricsOverride", {
                     "width": width, "height": height, "deviceScaleFactor": 1, "mobile": True,
@@ -888,10 +938,12 @@ def main() -> int:
                 raise RuntimeError("IME cancellation lost committed text or transmitted a draft")
             tap("#returnToKeys")
             wait_until(lambda: mobile("composer.hidden && !physicalKeys.hidden"), "Return to keys failed")
+            tap(mod)
+            tap(mod)
             touch("Start", center('[data-code="ArrowUp"]'))
             mobile("keyboardSwitch.click()")
             touch("End")
-            if not mobile("keyboardDeck.hidden && framesSent.at(-1).op === 6 && framesSent.at(-1).code === 'ArrowUp'"):
+            if not mobile("keyboardDeck.hidden && framesSent.slice(-2).every(m => m.op === 6) && !physicalKeys.querySelector('.latched')"):
                 raise RuntimeError("Keyboard dismissal left a key held")
 
             wait_until(lambda: center("#keyboardSwitch")[1] > 600, "Floating switch did not return")
