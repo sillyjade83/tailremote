@@ -10,6 +10,8 @@ The Windows host enumerates registered NV12 Media Foundation transforms, includi
 
 After motion settles, the Windows host can send a frame every 250 ms. Compare fps and Mbps while continuously scrolling the same page. On H.265, Auto uses the fastest supported cadence that preserves the picture available at 30 fps under the effective HEVC level. Sharp text requests 30 fps. Smooth keeps the requested cadence and may scale down. The panel shows both the requested rate and encoder cap. For example, level-id 93 at 60 fps can reduce a 1080p desktop to 960 × 540. Level-id 120 can fit 1080p at 30 fps and 123 can fit it at 60 fps.
 
+The general codec rows are predictions for the displayed test size and frame rate. With H.265 selected, the separate HEVC level-id rows show each level-specific query. Switching to Sharp text refreshes these predictions at 30 fps and renegotiates if the verified level changes. A “smooth no” prediction at 1920 × 1080 can coexist with zero dropped frames at 1312 × 738. For native 1080p30, look for level-id 120 with supported and smooth both yes, then confirm the actual encoder and receiver dimensions.
+
 A receiver may retain cumulative counters across switches. Check the dropped-frame increment between samples and compare the RTP dimensions, video element and encoder input in `?debug=1`. Save decoded frame uses the video element dimensions. A mismatch alone cannot establish the amount of detail in the picture.
 
 ## Build

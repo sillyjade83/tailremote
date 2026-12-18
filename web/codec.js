@@ -76,7 +76,7 @@ function hasCompatibleHEVC(receiverCodecs) {
   return false;
 }
 
-export async function probeHEVCLevel(display, fps, requirePowerEfficient = true, preferDetail = false) {
+export async function probeHEVCLevel(display, fps, requirePowerEfficient = true, preferDetail = false, checks = []) {
   if (!navigator.mediaCapabilities?.decodingInfo) return null;
   const { pixelWidth: width, pixelHeight: height } = display;
   const pixels = width * height;
@@ -86,7 +86,7 @@ export async function probeHEVCLevel(display, fps, requirePowerEfficient = true,
 
   // Probe the actual decoder from the level needed for this display down to the highest
   // supported level, without capping to Chrome's conservative SDP level-id=93 default.
-  const prefix = requirePowerEfficient ? 'hevc' : 'hevc-s';
+  // A previous Safari prediction can be stale after a rate or quality change.
   for (let i = maxIdx; i >= 0; i--) {
     const [level, frame, second] = hevcLevels[i];
     // If only the sample rate is limiting the level, verify a lower cadence
@@ -101,12 +101,12 @@ export async function probeHEVCLevel(display, fps, requirePowerEfficient = true,
       framerate: rate,
       bitrate: Math.min(50000000, Math.round(w * h * rate * 0.12)),
     };
-    const ok = await cachedDecodingCheck(
-      `${prefix}:${level}:${w}x${h}@${rate}`,
-      video,
-      (info) => info.supported && info.smooth && (!requirePowerEfficient || info.powerEfficient)
-    );
-    if (ok) return level;
+    let info;
+    try {
+      info = await navigator.mediaCapabilities.decodingInfo({ type: 'webrtc', video });
+    } catch { /* An unavailable prediction cannot raise the negotiated level. */ }
+    checks.push({ level, width: w, height: h, fps: rate, supported: info?.supported, smooth: info?.smooth });
+    if (info?.supported && info.smooth && (!requirePowerEfficient || info.powerEfficient)) return level;
   }
   return null;
 }
@@ -155,7 +155,7 @@ function applyHEVCLevelUpgrade(sdp, h265PTs, verifiedLevel) {
   }).join('\r\n');
 }
 
-export async function setViewerOffer(pc, display, fps, codec, preferDetail = false) {
+export async function setViewerOffer(pc, display, fps, codec, preferDetail = false, hevcProbe) {
   const offer = await pc.createOffer();
   const normalizedCodec = String(codec || 'auto').toUpperCase();
   const wantH264 = normalizedCodec === 'AUTO' || normalizedCodec === 'H264';
@@ -204,7 +204,7 @@ export async function setViewerOffer(pc, display, fps, codec, preferDetail = fal
       : []
   );
   const hevcWork = h265PTs.size
-    ? probeHEVCLevel(display, fps, normalizedCodec === 'AUTO', preferDetail)
+    ? (hevcProbe ? hevcProbe.level : probeHEVCLevel(display, fps, normalizedCodec === 'AUTO', preferDetail))
     : Promise.resolve(null);
 
   const [, verifiedHEVCLevel] = await Promise.all([h264Work, hevcWork]);

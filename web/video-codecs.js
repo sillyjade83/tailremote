@@ -34,7 +34,7 @@ export async function detectVideo(host, receiver, display, fps, media) {
         bitrate: Math.min(software ? 4000000 : 50000000, Math.round(width * height * framerate * 0.12)),
       } });
     } catch { /* Unsupported WebRTC queries remain unknown. */ }
-    return { codec, rtp, server, encoders, hardware, software, supported: info?.supported,
+    return { codec, rtp, server, encoders, hardware, software, width, height, framerate, supported: info?.supported,
       smooth: info?.smooth, powerEfficient: info?.powerEfficient,
       available: Boolean(server && rtp !== false && info?.supported !== false) };
   }));
@@ -58,11 +58,14 @@ export function preferCodec(transceiver, capabilities, codec) {
 }
 
 const flag = value => value == null ? '?' : value ? 'yes' : 'no';
-export function capabilityText(rows = []) {
-  return rows.map(r => codecLabel(r.codec) + ' RTP ' + flag(r.rtp) + ' · supported ' + flag(r.supported) +
+export function capabilityText(rows = [], checks = []) {
+  const levels = checks.map(c => 'HEVC level-id ' + c.level + ' · ' + c.width + '×' + c.height + ' @ ' + c.fps +
+    ' fps · supported ' + flag(c.supported) + ' · smooth ' + flag(c.smooth));
+  const codecs = rows.map(r => codecLabel(r.codec) + ' ' + r.width + '×' + r.height + ' @ ' + r.framerate + ' fps · RTP ' + flag(r.rtp) + ' · supported ' + flag(r.supported) +
     ' · smooth ' + flag(r.smooth) + ' · efficient ' + flag(r.powerEfficient) + ' · host ' +
-    (!r.server ? 'unavailable' : r.encoders.map(e => e.name + ' ' + e.kind + (e.verified ? '' : ' (unverified)')).join(', ') || '?')
-  ).join('\n');
+    (!r.server ? 'unavailable' : [...new Set(r.encoders.map(e => e.name + ' ' + e.kind + (e.verified ? '' : ' (unverified)')))].join(', ') || '?')
+  );
+  return [...levels, ...codecs].join('\n');
 }
 
 export function answerCodec(sdp) {
@@ -92,15 +95,19 @@ export function negotiationQueue(pc, active) {
 
 // A failed encoder is excluded for the rest of this selection. A deliberate
 // user change starts a new attempt, including codecs that failed previously.
-export function liveVideo(session, { active, release, offer, post, notify, check }) {
-  const { pc, videoCapabilities: rows } = session;
+export function liveVideo(session, { active, release, offer, post, notify, check, detect, probe }) {
+  const { pc } = session;
+  let rows = session.videoCapabilities;
   let generation = 0;
+  let switching = false;
   let remaining = [];
   const message = text => {
     session.codecNotice = text;
     notify(text);
   };
-  const accepted = (codec, wanted, fallback) => {
+  const accepted = (codec, wanted, fallback, meta) => {
+    session.hevcChecks = codec === 'H265' ? meta?.checks : undefined;
+    session.hevcLevel = codec === 'H265' ? meta?.hevcLevel : null;
     session.activeCodec = codec;
     remaining = remaining.filter(c => c !== codec);
     const row = rows.find(r => r.codec === codec);
@@ -110,8 +117,9 @@ export function liveVideo(session, { active, release, offer, post, notify, check
     if (reason || row?.software)
       message((reason ? reason + ' → ' : '') + label + (row?.software ? ' · software encoding, higher CPU use' : ''));
   };
-  function change(wanted, reason = '') {
+  function change(wanted, reason = '', hevcProbe) {
     const attempt = ++generation;
+    switching = true;
     if (!reason) remaining = codecChoices(rows, wanted);
     const current = () => active() && attempt === generation;
     return session.negotiate(async () => {
@@ -120,17 +128,17 @@ export function liveVideo(session, { active, release, offer, post, notify, check
       while (remaining.length && current()) {
         const next = remaining.shift();
         try {
-          const meta = await offer(next);
+          const meta = await offer(next, next === 'H265' ? hevcProbe : undefined);
           if (!current()) {
             if (active()) await pc.setLocalDescription({ type: 'rollback' });
             return;
           }
-          const answer = await post({ codec: next, sdp: pc.localDescription.sdp, audio: session.audio, ...meta });
+          const answer = await post({ codec: next, sdp: pc.localDescription.sdp, audio: session.audio, hevcLevel: meta?.hevcLevel });
           if (!active()) return;
           await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
           if (!current()) return;
           const codec = answerCodec(answer.sdp) || next;
-          accepted(codec, next, reason || (wanted !== 'auto' && wanted !== next ? codecLabel(wanted) + ' unavailable' : ''));
+          accepted(codec, next, reason || (wanted !== 'auto' && wanted !== next ? codecLabel(wanted) + ' unavailable' : ''), meta);
           session.sendRaw('request-keyframe');
           check(codec, current);
           return;
@@ -141,15 +149,34 @@ export function liveVideo(session, { active, release, offer, post, notify, check
         }
       }
       if (current()) message((reason || 'Codec unavailable') + ' · no further fallback available');
-    }).catch(() => { if (current()) message('Codec switch failed · check connection'); });
+    }).catch(() => {
+      if (current()) message('Codec switch failed · check connection');
+    }).finally(() => {
+      if (generation === attempt) switching = false;
+    });
   }
   return {
-    start(wanted, next, answer) {
+    start(wanted, next, answer, meta) {
       remaining = codecChoices(rows, wanted).filter(c => c !== next);
       const actual = answerCodec(answer.sdp) || next;
-      accepted(actual, wanted, actual !== next ? codecLabel(next) + ' unavailable' : '');
+      accepted(actual, wanted, actual !== next ? codecLabel(next) + ' unavailable' : '', meta);
     },
     change,
+    // Refresh predictions for the current mode. An unchanged level requires
+    // no new offer. A manual switch supersedes any outstanding probe.
+    async refresh() {
+      const attempt = generation;
+      if (!active() || switching) return;
+      const nextRows = await detect();
+      if (!active() || generation !== attempt) return;
+      rows = session.videoCapabilities = nextRows;
+      if (session.activeCodec !== 'H265') return;
+      const result = await probe();
+      if (!active() || generation !== attempt || session.activeCodec !== 'H265') return;
+      session.hevcChecks = result.checks;
+      if (result.level !== session.hevcLevel && rows.some(r => r.codec === 'H265' && r.available))
+        return change('H265', '', result);
+    },
     failed() {
       const codec = session.activeCodec;
       if (!active() || !codec) return;

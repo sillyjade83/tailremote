@@ -130,7 +130,7 @@ export function installVideoDebug(video, getZoom, getPolicy, getCurrent) {
         width: rect.width, height: rect.height, dpr: window.devicePixelRatio,
         scale: getZoom()?.scale ?? 1, fit: getComputedStyle(video).objectFit, videoWidth: video.videoWidth, videoHeight: video.videoHeight,
       }, getPolicy(), host?.session === session ? host.record : null, inbound);
-      text.textContent += '\n' + [session.codecNotice, capabilityText(session.videoCapabilities)].filter(Boolean).join('\n');
+      text.textContent += '\n' + [session.codecNotice, capabilityText(session.videoCapabilities, session.hevcChecks)].filter(Boolean).join('\n');
       previous = inbound;
       owner = session;
     },

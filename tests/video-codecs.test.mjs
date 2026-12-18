@@ -96,3 +96,52 @@ test('serialized changes retain the peer, roll back rejected offers and show sta
   await control.change('AV1');
   assert.equal(events.length, count);
 });
+
+test('switching quality reprobes HEVC and upgrades once on the existing peer', async () => {
+  const pc = { localDescription: { sdp: 'offer' }, async setRemoteDescription() {} };
+  const session = {
+    pc, audio: true, negotiate: negotiationQueue(pc, () => true),
+    videoCapabilities: await detectVideo(host, receiver, screen, 60), sendRaw() {},
+  };
+  const sent = [];
+  const checks = [{ level: 120, width: 1920, height: 1080, fps: 30, supported: true, smooth: true }];
+  const controller = liveVideo(session, {
+    active: () => true, release() {}, check() {}, notify() {},
+    detect: () => detectVideo(host, receiver, screen, 30),
+    probe: async () => ({ level: 120, checks }),
+    offer: async (_, result) => ({ hevcLevel: result.level, checks: result.checks }),
+    post: async body => { sent.push(body); return answer('H265'); },
+  });
+  controller.start('H265', 'H265', answer('H265'), { hevcLevel: 93 });
+  await controller.refresh();
+  await controller.refresh();
+  assert.equal(session.pc, pc);
+  assert.equal(session.hevcLevel, 120);
+  assert.equal(session.videoCapabilities[1].framerate, 30);
+  assert.match(capabilityText(session.videoCapabilities, session.hevcChecks), /level-id 120 · 1920×1080 @ 30 fps · supported yes · smooth yes/);
+  assert.deepEqual(sent, [{ codec: 'H265', sdp: 'offer', audio: true, hevcLevel: 120 }]);
+});
+
+test('a stale HEVC check cannot switch back after choosing H264', async () => {
+  const pc = { localDescription: { sdp: 'offer' }, async setRemoteDescription() {} };
+  const rows = await detectVideo(host, receiver, screen, 30);
+  const session = { pc, videoCapabilities: rows, negotiate: negotiationQueue(pc, () => true), sendRaw() {} };
+  let resolveProbe;
+  const sent = [];
+  const controller = liveVideo(session, {
+    active: () => true, release() {}, check() {}, notify() {},
+    detect: async () => rows,
+    probe: () => new Promise(resolve => { resolveProbe = resolve; }),
+    offer: async () => ({}),
+    post: async body => { sent.push(body.codec); return answer(body.codec); },
+  });
+  controller.start('H265', 'H265', answer('H265'), { hevcLevel: 93 });
+  const pending = controller.refresh();
+  await Promise.resolve();
+  await controller.change('H264');
+  resolveProbe({ level: 120, checks: [] });
+  await pending;
+  assert.deepEqual(sent, ['H264']);
+  assert.equal(session.activeCodec, 'H264');
+  assert.equal(session.hevcChecks, undefined);
+});

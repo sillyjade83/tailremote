@@ -1,7 +1,7 @@
 import { codecChoices, detectVideo, preferCodec, liveVideo, negotiationQueue } from './video-codecs.js';
 import { videoPolicy, inboundVideo } from './video-quality.js';
 import { inputProtocol } from './input-protocol.js';
-import { createJitterBufferController, setViewerOffer, supportsEfficientHEVC } from './codec.js';
+import { createJitterBufferController, probeHEVCLevel, setViewerOffer, supportsEfficientHEVC } from './codec.js';
 import { api } from './api.js';
 import { t } from './i18n.js';
 import { inputSender } from './input.js';
@@ -649,10 +649,23 @@ export function initSession({
       const requested = modern || prefs.codec !== 'auto' ? prefs.codec : legacyHEVC ? 'H265' : 'H264';
       const effectiveCodec = codecChoices(rows, requested)[0];
       if (!effectiveCodec) throw new Error('No compatible video codec detected');
-      preferCodec(transceiver, localCodecs, effectiveCodec);
+      async function probe() {
+        const checks = [];
+        const settings = getPrefs();
+        const level = await probeHEVCLevel(getDisplay(), settings.fps, false, settings.videoQuality !== 'smooth', checks);
+        return { level, checks };
+      }
+      async function offer(codec, verified) {
+        const geometry = getDisplay();
+        const { fps, videoQuality } = getPrefs();
+        const result = modern && codec === 'H265' ? verified ?? await probe() : null;
+        if (current !== session) throw new Error('Session closed');
+        preferCodec(transceiver, localCodecs, codec);
+        const meta = await setViewerOffer(pc, geometry, fps, codec, modern && videoQuality !== 'smooth', result);
+        return { ...meta, checks: result?.checks };
+      }
       if (prefs.audio) pc.addTransceiver('audio', { direction: 'recvonly' });
-      const offerMeta = await setViewerOffer(pc, streamGeometry, prefs.fps, effectiveCodec,
-        modern && prefs.videoQuality !== 'smooth');
+      const offerMeta = await offer(effectiveCodec);
       // The browser connects to the private UDP candidate in the host answer.
       if (generation !== version) return;
       const request = {
@@ -710,10 +723,8 @@ export function initSession({
             clearFirstFrameWatchdog(session);
             clearTimeout(session.codecTimer);
           },
-          offer(codec) {
-            preferCodec(transceiver, localCodecs, codec);
-            return setViewerOffer(pc, getDisplay(), getPrefs().fps, codec, getPrefs().videoQuality !== 'smooth');
-          },
+          offer, probe,
+          detect: () => detectVideo(getHost(), localCodecs, getDisplay(), getPrefs().fps, navigator.mediaCapabilities),
           post: body => api('/api/sessions/' + encodeURIComponent(session.id) + '/codec', 'POST', body),
           async check(codec, active) {
             const before = await readInboundVideoDiag(pc, codec);
@@ -733,7 +744,7 @@ export function initSession({
             session.codecTimer = setTimeout(verify, 5500);
           },
         });
-        session.liveVideo.start(prefs.codec, effectiveCodec, answer);
+        session.liveVideo.start(prefs.codec, effectiveCodec, answer, offerMeta);
       } else if (prefs.codec !== 'auto' && prefs.codec !== effectiveCodec) {
         notify(prefs.codec + ' unavailable → ' + effectiveCodec);
       }

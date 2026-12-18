@@ -414,13 +414,23 @@ export function installPanels({
     if (current?.id) {
       try {
         await api('/api/sessions/' + encodeURIComponent(current.id) + '/stream', 'POST', payload);
-        if (current === getCurrent() && payload.videoQuality) current.sendRaw?.('request-keyframe');
-        return;
       } catch {
+        if (current === getCurrent()) connect();
+        return;
       }
+      if (current !== getCurrent() || !payload.videoQuality) return;
+      current.sendRaw?.('request-keyframe');
+      const latest = getPrefs();
+      if (latest?.fps === payload.fps && latest.videoQuality === payload.videoQuality) {
+        try {
+          await current.liveVideo?.refresh();
+        } catch {
+          if (current === getCurrent()) showToast?.('Could not refresh decoder capabilities', 5000);
+        }
+      }
+    } else if (current === getCurrent()) {
+      connect();
     }
-    if (current !== getCurrent()) return;
-    connect();
   }
 
   function setDataSaver(enabled) {
@@ -505,13 +515,12 @@ export function installPanels({
     const details = el('details');
     const summary = el('summary', t('panel.advanced'));
     details.append(summary);
-    const rows = getCurrent()?.videoCapabilities || [];
-    const options = codecOptions.map(codec => {
-      const row = rows.find(r => r.codec === codec);
+    function codecTitle(codec, row) {
       const hint = !row?.server ? 'host unavailable' : !row.available ? 'decoder unavailable' :
         row.software ? 'software · higher CPU' : '';
-      return [codec, codecLabel(codec) + (hint ? ' · ' + hint : '')];
-    });
+      return codecLabel(codec) + (hint ? ' · ' + hint : '');
+    }
+    const options = codecOptions.map(codec => [codec, codecLabel(codec)]);
     const codecRow = selectField(
       details,
       t('panel.codec'),
@@ -520,12 +529,24 @@ export function installPanels({
       (v) => preference('codec', v),
     );
     const codecSelect = codecRow.querySelector('select');
-    for (const option of codecSelect.options) {
-      if (option.value !== 'auto') option.disabled = !rows.some(r => r.codec === option.value && r.available);
-    }
     const notice = el('div', getCurrent()?.codecNotice || '');
     notice.setAttribute('role', 'status');
-    const capabilities = el('div', capabilityText(rows));
+    const capabilities = el('div');
+    let displayedRows, displayedChecks;
+    function showCapabilities(session) {
+      const currentRows = session?.videoCapabilities || [];
+      if (displayedRows === currentRows && displayedChecks === session?.hevcChecks) return;
+      displayedRows = currentRows;
+      displayedChecks = session?.hevcChecks;
+      capabilities.textContent = capabilityText(currentRows, session?.hevcChecks);
+      for (const option of codecSelect.options) {
+        if (option.value === 'auto') continue;
+        const row = currentRows.find(r => r.codec === option.value);
+        option.disabled = !row?.available;
+        option.text = codecTitle(option.value, row);
+      }
+    }
+    showCapabilities(getCurrent());
     capabilities.style.cssText = 'white-space:pre-line;font-size:12px;overflow-wrap:anywhere';
     details.append(notice, capabilities);
     const readings = el('dl', null, 'readings');
@@ -645,6 +666,7 @@ export function installPanels({
     async function readSender(session) {
       const record = await api('/api/sessions/' + encodeURIComponent(session.id) + '/stats');
       if (!isVisible(session)) return;
+      showCapabilities(session);
       notice.textContent = session.codecNotice || '';
       if (record.encoderImplementation !== previousSender?.encoderImplementation) previousSender = null;
       sender.textContent = join(

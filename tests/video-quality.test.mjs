@@ -128,3 +128,24 @@ test('Windows HEVC can verify native 1080p30 when 1080p60 is unsupported', async
     else delete globalThis.navigator;
   }
 });
+
+test('HEVC level 120 requires a fresh smooth prediction at 1080p30', async () => {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  let nativeSmooth = false;
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
+    mediaCapabilities: { async decodingInfo({ video }) {
+      return { supported: true, smooth: nativeSmooth || video.width < 1920, powerEfficient: true };
+    } },
+  } });
+  try {
+    const display = { pixelWidth: 1920, pixelHeight: 1080 };
+    const checks = [];
+    assert.equal(await probeHEVCLevel(display, 30, false, true, checks), 93);
+    assert.deepEqual(checks.map(c => [c.level, c.smooth]), [[120, false], [93, true]]);
+    nativeSmooth = true;
+    assert.equal(await probeHEVCLevel(display, 30, false, true), 120);
+  } finally {
+    if (saved) Object.defineProperty(globalThis, 'navigator', saved);
+    else delete globalThis.navigator;
+  }
+});
