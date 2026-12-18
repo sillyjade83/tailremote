@@ -71,6 +71,8 @@ const DEFAULTS = {
   dataSaver: false,
   audio: true,
   touch: 'trackpad',
+  dragHoldMs: 350,
+  tapDrag: true,
   view: 'fit',
   hud: false,
 };
@@ -569,6 +571,7 @@ function startViewer() {
     touchViewer,
     stage,
     touchCursor: $('touchCursor'),
+    getPrefs,
     mode: () => prefs?.touch || 'trackpad',
     getProtocol: () => current?.protocol,
     getHost,

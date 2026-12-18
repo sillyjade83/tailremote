@@ -153,6 +153,7 @@ test('inputSender flushes pending drag move before key and JSON control boundari
   assert.equal(beforeKeyView.getUint16(2, true), Math.round(0.3 * 65535));
   const beforeJsonView = new DataView(relFrames[4].buffer, relFrames[4].byteOffset, relFrames[4].byteLength);
   assert.equal(beforeJsonView.getUint16(2, true), Math.round(0.4 * 65535));
+  send.cancelPending();
 });
 
 test('inputSender cancels hover tail-settle schedule on key and JSON control boundaries', async () => {

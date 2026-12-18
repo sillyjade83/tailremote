@@ -17,9 +17,17 @@ The [design reference](design/keyboard%20design.pdf) has two physical layouts an
 
 - **Touch** sends a native contact immediately. A swipe in a Windows app can pan a document, draw, select, or do something else the app chooses. Windows may promote touch to mouse input for legacy apps.
 - A second finger cancels the contact before local pan and pinch. No remote contact resumes until all fingers lift. Immediate down avoids a gesture delay, but cancellation cannot undo work an app already did on down.
-- **Trackpad** uses relative cursor movement. Tap with one, two or three fingers for left, right or middle click. Tap then hold or drag the second tap for a left drag. Two fingers scroll or pinch. Three fingers pan locally.
+- **Trackpad** uses relative cursor movement. Tap with one, two or three fingers for left, right or middle click. Hold one finger still until the green outline appears, drag, then lift to release. A quick second touch after a tap can also start a drag. Two fingers scroll or pinch. Three fingers pan locally.
 - **Fallback — Mouse emulation** is a separate, explicitly confirmed option when native touch is unavailable. Selection is logged in the browser console and labeled in the toolbar. A swipe holds the left mouse button, a long press right-clicks, and a tap left-clicks. This cannot provide application-native touch scrolling. A saved Touch preference stays unavailable if the host lacks touch. Switch to Trackpad to move the cursor or choose the fallback. A rejected native contact disables touch for that connection.
 - The viewer uses the last contact or pointer position to pan the video above the keyboard. It has no host caret coordinates. Pan manually if focus moved. The device keyboard edits only the local draft. Tap outside the bar or use the iOS accessory check mark to dismiss it.
+
+## Trackpad dragging
+
+Position the cursor first. Keep one finger within 8 CSS pixels of its starting point for 350 ms to press the left button. In **Stream → Trackpad**, change **Hold to drag** from 200 to 600 ms. A shorter timer starts drags sooner but makes accidental drags more likely. Movement before the threshold cancels the hold once it reaches 8 pixels. Smaller drift never moves the cursor. After the hold, relative motion and acceleration work as usual. The green outline and cursor ring indicate a drag, with a brief vibration on supported devices.
+
+**Tap then drag** is enabled by default. Tap, then touch within 32 pixels and 300 ms. Move 8 pixels or hold the second touch for 150 ms to press the button. Two quick taps still double-click. Turn this option off to keep only the single long press. Both preferences are saved locally per display. A second finger cancels a pending hold or releases an active drag before two-finger gestures. Add `?debug=1` to show gesture state, left-button state and the armed timer.
+
+The client sends ordered button events and a `PointerHold` message every second while a button is down and the channel is writable. This refreshes the Windows watchdog without injecting motion. Older hosts ignore it. Windows releases the session's buttons on teardown, display or input-desktop change, or after five seconds without an update (checked about once a second). This allows brief stalls while bounding a lost release. A closed channel cannot carry an up event. The host then handles release. After a long outage, lift and start a new drag.
 
 ## Transport and ordering
 

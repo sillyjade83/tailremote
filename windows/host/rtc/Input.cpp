@@ -11,15 +11,15 @@ namespace tv {
 namespace {
 constexpr uint8_t kPauseSlot = 0x45u;
 
-void syncDesktop(bool force = false) {
+bool syncDesktop(bool force = false) {
     thread_local auto lastSync = std::chrono::steady_clock::time_point{};
     const auto now = std::chrono::steady_clock::now();
     if (!force && lastSync.time_since_epoch().count() != 0 &&
         now - lastSync < std::chrono::milliseconds(500)) {
-        return;
+        return false;
     }
     lastSync = now;
-    syncThreadInputDesktop();
+    return syncThreadInputDesktop();
 }
 
 // Encodes an IBM PC AT Set-1 physical scan code in 1 byte (0 = unmapped):
@@ -119,20 +119,25 @@ bool Input::sendInputs(UINT count, INPUT* events) {
     }
     return sent == count;
 }
-void Input::mouse(DWORD flags, LONG x, LONG y, DWORD data) {
+bool Input::mouse(DWORD flags, LONG x, LONG y, DWORD data) {
     INPUT e{};
     e.type = INPUT_MOUSE;
     e.mi = {x, y, data, flags, 0, 0};
-    sendInputs(1, &e);
+    return sendInputs(1, &e);
 }
 void Input::mouseButton(uint8_t button, bool down) {
     const uint8_t mask = static_cast<uint8_t>(1u << button);
     if (down && !(buttons_ & mask)) {
+        if (!mouse(downFlags[button], 0, 0, buttonData[button])) return;
+        if (!buttons_ && !sink_) buttonDesktop_ = desktopObjectName(GetThreadDesktop(GetCurrentThreadId()));
+        lastButtonUpdate_ = GetTickCount64();
         buttons_ |= mask;
-        mouse(downFlags[button], 0, 0, buttonData[button]);
     } else if (!down && (buttons_ & mask)) {
-        buttons_ &= static_cast<uint8_t>(~mask);
-        mouse(upFlags[button], 0, 0, buttonData[button]);
+        // Keep ownership on injection failure so maintenance can retry.
+        if (mouse(upFlags[button], 0, 0, buttonData[button])) {
+            buttons_ &= static_cast<uint8_t>(~mask);
+            if (!buttons_) buttonDesktop_.clear();
+        }
     }
 }
 void Input::sendKey(uint8_t encoded, bool up) {
@@ -166,7 +171,7 @@ void Input::receiveBinary(const uint8_t* data, size_t len) {
     if (!data || len == 0) return;
     const uint8_t tag = data[0];
     std::lock_guard lock(mutex_);
-    if (!sink_) syncDesktop();
+    if (!sink_ && syncDesktop() && buttons_) releaseButtons();
     switch (tag) {
     case 0x01: { // mousemove: type(u8=1), mods(u8), x(u16), y(u16), seq(u32)
         if (len != 10) return;
@@ -178,6 +183,7 @@ void Input::receiveBinary(const uint8_t* data, size_t len) {
             lastPointerSeq_ = seq;
             hasPointerSeq_ = true;
         }
+        if (buttons_) lastButtonUpdate_ = GetTickCount64();
         mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
             normCoord(static_cast<double>(xRaw) / 65535.0, bounds_.left, bounds_.right, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN),
             normCoord(static_cast<double>(yRaw) / 65535.0, bounds_.top, bounds_.bottom, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN));
@@ -342,8 +348,19 @@ bool Input::cancelTouch() {
     contact_ = -1;
     return ok;
 }
-void Input::expireTouch(uint64_t now) {
+void Input::expireInput(uint64_t now) {
     std::lock_guard lock(mutex_);
+    if (buttons_) {
+        // The maintenance thread can be on a different desktop from the
+        // injector. Compare against the desktop recorded on the first DOWN.
+        bool expired = now >= lastButtonUpdate_ && now - lastButtonUpdate_ >= 5000;
+        if (!expired && !sink_) {
+            HDESK active = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+            expired = !active || buttonDesktop_.empty() || desktopObjectName(active) != buttonDesktop_;
+            if (active) CloseDesktop(active);
+        }
+        if (expired) releaseButtons();
+    }
     if (contact_ < 0) return;
     if ((now >= lastUpdate_ && now - lastUpdate_ >= 2000) || !touchAvailable()) cancelTouch();
 }
@@ -354,6 +371,7 @@ std::string Input::setBounds(RECT bounds, bool displayChanged) {
     std::lock_guard lock(mutex_);
     if (!displayChanged && EqualRect(&bounds, &bounds_)) return {};
     cancelTouch();
+    releaseButtons();
     bounds_ = bounds;
     ++epoch_;
     return negotiated_ ? geometryMessage() : std::string{};
@@ -395,6 +413,10 @@ std::string Input::receive(std::string_view message) {
     auto type = e.str("type");
     auto action = e.str("action");
     const bool v2 = e["v"].isInt() && e.i64("v") == 2;
+    if (type == "PointerHold" && v2) {
+        if (buttons_) lastButtonUpdate_ = GetTickCount64();
+        return {};
+    }
     if (type == "InputHello" && v2) {
         negotiated_ = true;
         touchDebug_ = e.boolean("touchDebug");
@@ -467,7 +489,7 @@ std::string Input::receive(std::string_view message) {
         return std::string(R"({"type":"TextResult","v":2,"seq":)") + std::to_string(seq)
             + (ok ? R"(,"ok":true})" : R"(,"ok":false,"error":"invalid sequence, text or injection failure"})");
     }
-    if (!sink_) syncDesktop();
+    if (!sink_ && syncDesktop() && buttons_) releaseButtons();
     if (type == "key") {
         if (action == "down" || action == "up") {
             handleKey(e.str("code"), action == "down");
@@ -494,6 +516,7 @@ std::string Input::receive(std::string_view message) {
                 }
             }
         }
+        if (buttons_ && type == "pointer" && action == "move") lastButtonUpdate_ = GetTickCount64();
         auto coord = [&](JsonVal v, LONG lo, LONG hi, int origin, int extent) {
             const double pixel = lo + std::clamp(v.num(), 0., 1.) * (hi - lo - 1);
             return LONG(std::clamp((pixel - GetSystemMetrics(origin)) * 65535. / std::max(1, GetSystemMetrics(extent)-1), 0., 65535.));
@@ -523,9 +546,10 @@ void Input::release() {
             if (bits & 1ULL) sendKey(static_cast<uint8_t>(w * 64u + b), true);
         }
     }
-    for (unsigned btn = 0; btn < kMouseButtonCount; ++btn) {
-        if (buttons_ & (1u << btn)) mouse(upFlags[btn], 0, 0, buttonData[btn]);
-    }
-    buttons_ = 0;
+    releaseButtons();
+}
+// Called with mutex_ held. Only release buttons owned by this session.
+void Input::releaseButtons() {
+    for (uint8_t btn = 0; buttons_ && btn < kMouseButtonCount; ++btn) mouseButton(btn, false);
 }
 }

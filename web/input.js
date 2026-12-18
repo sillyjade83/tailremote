@@ -16,7 +16,7 @@ const modifierBits = {
 const buttonBits = [1, 4, 2, 8, 16];
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
-export function installInput({ stage, zoom, touchViewer, touchCursor, send, cancelPending, mode, getHost, getProtocol, onBeforePaste, onRemoteClipboardAction }) {
+export function installInput({ stage, zoom, touchViewer, touchCursor, send, cancelPending, mode, getPrefs, getHost, getProtocol, onBeforePaste, onRemoteClipboardAction }) {
   let features = null;
   const capabilityListeners = new Set();
   const rawTransmit = send;
@@ -475,6 +475,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
     touchViewer,
     touchCursor,
     mode,
+    getPrefs,
     state,
     modifiers,
     pointAt,

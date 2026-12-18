@@ -468,6 +468,31 @@ export function installPanels({
         refreshHud();
       },
     );
+    if (touchViewer) {
+      content.append(el('h3', t('toolbar.trackpad')));
+      const row = el('label', null, 'field');
+      const delay = el('input');
+      delay.type = 'range';
+      delay.min = '200';
+      delay.max = '600';
+      delay.step = '10';
+      delay.value = prefs.dragHoldMs;
+      const value = el('span');
+      const showDelay = () => { value.textContent = delay.value + ' ms'; };
+      showDelay();
+      delay.oninput = showDelay;
+      delay.onchange = () => {
+        prefs.dragHoldMs = delay.valueAsNumber;
+        save();
+      };
+      row.append(el('span', t('panel.dragHold')), delay, value);
+      content.append(row);
+      segmentedField(content, t('panel.tapDrag'), [['off', t('panel.off')], ['on', t('panel.on')]],
+        prefs.tapDrag ? 'on' : 'off', v => {
+          prefs.tapDrag = v === 'on';
+          save();
+        });
+    }
     if (getHost()?.platform === 'windows') {
       const cadBtn = el('button', t('panel.sendCad'), 'panelActionBtn');
       cadBtn.type = 'button';
