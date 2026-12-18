@@ -5,6 +5,7 @@ on:
     branches: [custom-ui]
     paths:
       - 'web/**'
+      - 'tailrtc/**'
       - 'tests/*.test.mjs'
       - 'tests/web_smoke.py'
       - 'tests/web_update.py'
@@ -74,7 +75,6 @@ jobs:
           swift test --package-path macos --filter UpdaterMenuTests/testCustomHostHasNoUpstreamApplicationFeed
 
   tailrtc-tests:
-    if: github.event_name != 'pull_request'
     name: TailRTC C Unit Tests (ASan/UBSan)
     runs-on: ubuntu-latest
     steps:

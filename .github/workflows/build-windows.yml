@@ -5,6 +5,8 @@ on:
     branches: [custom-ui]
     paths:
       - 'windows/host/media/**'
+      - 'tailrtc/**'
+      - 'windows/CMakeLists.txt'
       - 'windows/host/rtc/**'
       - 'windows/host/HostSessionRoutes.cpp'
       - 'windows/tests/**'
@@ -64,6 +66,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Cache static video encoders
+        uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/vcpkg/archives
+          key: codecs-x64-static-${{ hashFiles('windows/CMakeLists.txt') }}
+
+      - name: Install libvpx and libaom
+        shell: pwsh
+        run: |
+          vcpkg install libvpx:x64-windows-static aom:x64-windows-static *> codecs.log
+          if ($LASTEXITCODE) {
+            Get-Content codecs.log -Tail 18 | ForEach-Object { Write-Host "::error::$_" }
+            exit 1
+          }
+          "TAILREMOTE_CODEC_ROOT=$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows-static" >> $env:GITHUB_ENV
+          "VP9 and AV1 hardware encoding, Safari and device performance: not verified." >> $env:GITHUB_STEP_SUMMARY
+
       - name: Cache Mbed TLS (Windows x64)
         uses: actions/cache@v4
         with:
@@ -101,7 +120,12 @@ jobs:
         id: build
         shell: pwsh
         run: |
-          $out = (& ./windows/build.ps1 -Architecture x64 -Version "${{ steps.meta.outputs.version }}" -Cache "${{ steps.meta.outputs.cache }}" -UnitTests -HttpTests | Select-Object -Last 1)
+          try {
+            $out = (& ./windows/build.ps1 -Architecture x64 -Version "${{ steps.meta.outputs.version }}" -Cache "${{ steps.meta.outputs.cache }}" -UnitTests -HttpTests 6> build.log | Select-Object -Last 1)
+          } catch {
+            Get-Content build.log | Select-String 'error |CMake Error' | Select-Object -First 10 | ForEach-Object { Write-Host "::error::$_" }
+            throw
+          }
           if (-not (Test-Path -LiteralPath (Join-Path $out 'TailRemote.exe'))) {
             throw "TailRemote.exe not found in $out"
           }
@@ -142,6 +166,9 @@ jobs:
           ./windows/tests/swipe.ps1 -TestInput (Join-Path "${{ steps.build.outputs.out_dir }}" 'test_input.exe')
 
       - name: Package unsigned Windows x64 release artifacts
+        env:
+          # The static software encoders exceed the minimal MF-only size budget.
+          TAILREMOTE_ALLOW_OVER_500KB: '1'
         shell: pwsh
         run: |
           ./windows/release.ps1 -Architecture x64 -Version "${{ steps.meta.outputs.version }}" -Cache "${{ steps.meta.outputs.cache }}" -SkipBuild
