@@ -1,3 +1,4 @@
+import { isTapModifier } from './input.js';
 import { onLanguageChange, t } from './i18n.js';
 
 // Coordinates in key widths. Half-width offsets preserve the stagger and
@@ -45,7 +46,7 @@ export function keyboardLayout(fn, shifted = false) {
     const symbol = shifted && !fn ? shiftedSymbols[name] : undefined;
     const legend = symbol ?? legends[code] ?? code.replace(/^(Digit|Numpad)(\d)$/, '$2')
       .replace(/^Key([A-Z])$/, (_, c) => shifted ? c : c.toLowerCase());
-    // Keep stable slots while Shift is pressed, including the hidden ISO key.
+    // Keep stable slots while Shift is active, including the hidden ISO key.
     if (shifted && !fn && name === 'ShiftLeft') key.width = 2;
     if (shifted && !fn && name === 'IntlBackslash') key.width = 0;
     return { ...key, code, legend };
@@ -127,7 +128,7 @@ function drawKey(button, name, platform, legend, keypadNavigation = false) {
   button.classList.toggle('compactLegend', button.textContent.length > 2);
 }
 
-function bindKeys(deck, input) {
+export function bindKeys(deck, input) {
   const pointers = new Map();
   function reset() {
     for (const { key } of pointers.values()) key.classList.remove('pressed');
@@ -145,7 +146,7 @@ function bindKeys(deck, input) {
     if ([...pointers.values()].some(press => press.code === code)) return;
     key.setPointerCapture(event.pointerId);
     pointers.set(event.pointerId, { key, code });
-    key.classList.add('pressed');
+    if (!isTapModifier(code)) key.classList.add('pressed');
     input.pressKey(code, event.timeStamp);
   });
   function finish(event) {
@@ -154,14 +155,17 @@ function bindKeys(deck, input) {
     pointers.delete(event.pointerId);
     press.key.classList.remove('pressed');
     // Shift can change the visible key's code while this finger is down.
-    input.releaseKey(press.code, event.type !== 'pointerup', event.timeStamp);
+    // Pointer capture retargets UP to the button even after a slide-off.
+    const cancelled = event.type !== 'pointerup' || (isTapModifier(press.code) &&
+      document.elementFromPoint(event.clientX, event.clientY)?.closest('button') !== press.key);
+    input.releaseKey(press.code, cancelled, event.timeStamp);
   }
   for (const type of ['pointerup', 'lostpointercapture', 'pointercancel'])
     deck.addEventListener(type, finish);
   deck.addEventListener('click', event => {
     const key = event.target.closest('button[data-code]');
     // Keyboard and assistive activation produce a click without pointer events.
-    if (event.detail === 0 && key && !key.disabled) {
+    if (event.detail === 0 && !event.pointerType && key && !key.disabled) {
       const code = key.dataset.code;
       input.pressKey(code, event.timeStamp);
       input.releaseKey(code, false, event.timeStamp);
@@ -400,7 +404,11 @@ export function installKeyboard({ input, zoom, getHost, closePanel }) {
     for (const key of grid.querySelectorAll('[data-code][aria-pressed]')) {
       const code = key.dataset.code;
       key.setAttribute('aria-pressed', String(input.hasModifier(code)));
-      key.classList.toggle('latched', input.isLatched(code));
+      if (!isTapModifier(code)) continue;
+      const state = input.modifierState(code);
+      key.dataset.modifier = state;
+      const label = state === 'off' ? key.title : key.title + ', ' + t('keyboard.' + state);
+      key.setAttribute('aria-label', label);
     }
   }
   input.onModifiersChange = modifiers;

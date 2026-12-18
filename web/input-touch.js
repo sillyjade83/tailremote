@@ -208,7 +208,7 @@ export function installTouchInput({
     movementFrame = null;
     if (send && remote) contact({ ...remote, action: 'update' });
   }
-  function endContact(action = 'cancel') {
+  function endContact(action = 'cancel', tap = false) {
     clearInterval(heartbeat);
     // UP follows the final motion. A second finger cancels immediately,
     // before any queued movement can be injected as part of a pinch.
@@ -216,7 +216,7 @@ export function installTouchInput({
     if (!remote) return;
     const point = remote;
     remote = null;
-    contact({ ...point, action });
+    contact({ ...point, action }, tap);
   }
 
   function endDrag() {
@@ -313,6 +313,7 @@ export function installTouchInput({
       const dx = p.x - g.last.x,
         dy = p.y - g.last.y;
       if (g.native && g.count === 1) {
+        if (Math.hypot(p.x - g.start.x, p.y - g.start.y) >= 8) g.moved = true;
         if (remote && remote.id === (touches[0].identifier >>> 0)) {
           state.pos = pointAt(p.x, p.y, true);
           remote = { id: remote.id, ...state.pos };
@@ -383,7 +384,8 @@ export function installTouchInput({
           state.pos = pointAt(last.clientX, last.clientY, true);
           remote = { id: remote.id, ...state.pos };
         }
-        endContact(zoom.frame ? 'up' : 'cancel');
+        const tap = !g.moved && (!last || Math.hypot(last.clientX - g.start.x, last.clientY - g.start.y) < 8);
+        endContact(zoom.frame ? 'up' : 'cancel', tap);
       } else if (g.drag) endDrag();
       else if (!g.moved && !g.held && zoom.frame) {
         if (g.count === 1) {

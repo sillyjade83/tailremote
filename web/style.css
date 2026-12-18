@@ -1749,22 +1749,20 @@ body.touch-mode #mouseButton {
   pointer-events: none;
 }
 #physicalKeys [data-action] { background: #757575; }
-#physicalKeys button[aria-pressed="true"] {
+#physicalKeys button[aria-pressed="true"]:not([data-modifier]) {
   background: #b8d7ff;
   color: #0a294e;
   box-shadow: inset 0 -3px #569afa;
 }
-#physicalKeys button.pressed, #physicalKeys button:active:not(:disabled) {
+#physicalKeys button.pressed, #physicalKeys button:active:not(:disabled):not([data-modifier]) {
   background: #3466aa;
   color: white;
 }
-#physicalKeys button.pressed[aria-pressed]:not([data-code^="Meta"]) {
-  background: #484848;
-  color: white;
-  box-shadow: none;
+#physicalKeys button[data-modifier="one-shot"] {
+  box-shadow: inset 0 0 0 2px #60a9ff;
 }
-#physicalKeys button.latched[aria-pressed="true"] {
-  background: #3579cf;
+#physicalKeys button[data-modifier="latched"] {
+  background: #236ac2;
   color: white;
   box-shadow: none;
 }
