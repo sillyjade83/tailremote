@@ -38,7 +38,6 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     if (disp_count < 0) disp_count = 0;
 
     bool local = tr_host_is_local_request(host, req, is_direct_req);
-    bool hevc = tr_encoder_supports_hevc();
 
     tr_jb_t jb;
     tr_jb_init(&jb, 2048);
@@ -54,7 +53,6 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     tr_jb_kv_bool(&jb, "accessibility", true);
 
     tr_jb_kv_arr_begin(&jb, "codecs");
-    if (hevc) tr_jb_str(&jb, "H265");
     tr_jb_str(&jb, "H264");
     tr_jb_arr_end(&jb);
 

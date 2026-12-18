@@ -1,3 +1,4 @@
+import { h264Offer } from './codec.js';
 import { videoPolicy } from './video-quality.js';
 import { running } from './build.js';
 import { verifyViewer, watchViewer } from './version.js';
@@ -22,7 +23,6 @@ import {
 import {
   claimTab,
   clearConnectOverlay,
-  codecName,
   connect,
   current,
   initSession,
@@ -68,7 +68,7 @@ function measureViewerHz() {
 }
 
 const DEFAULTS = {
-  codec: 'auto',
+  codec: 'H264',
   dataSaver: false,
   videoQuality: 'auto',
   audio: true,
@@ -198,7 +198,7 @@ function startViewer() {
         session.pc.addTransceiver('audio', { direction: 'recvonly' });
         await session.pc.setLocalDescription(await session.pc.createOffer());
         const answer = await api('/api/sessions/' + encodeURIComponent(session.id) + '/audio', 'POST', {
-          sdp: session.pc.localDescription.sdp,
+          sdp: h264Offer(session.pc.localDescription.sdp),
         });
         if (current !== session) return;
         await session.pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
@@ -384,8 +384,8 @@ function startViewer() {
     }
     prefs.videoQuality = streamMode(prefs).videoQuality;
     prefs.fps = streamMode(prefs).fps;
-    const hostCodecs = Array.isArray(host.codecs) ? host.codecs : [];
-    if (prefs.codec !== 'auto' && !hostCodecs.includes(prefs.codec)) prefs.codec = 'auto';
+
+    prefs.codec = 'H264'; // Ignore older per-host codec preferences.
     localStorage.setItem('tailremote.lastDisplay', display.id);
     const path = '/display/' + encodeURIComponent(display.id);
     if (push) history.pushState(null, '', path);
@@ -603,7 +603,6 @@ function startViewer() {
     getCurrent,
     save,
     streamMode,
-    codecName,
     selectDisplay,
     beginSelection,
     getSelectionGeneration,
@@ -614,7 +613,6 @@ function startViewer() {
     refreshHud,
     scheduleHide,
     clearHideTimer: () => clearTimeout(hideTimer),
-    onCodecChange: resetHevcAutoFallback,
     showToast: (msg, ms) => transfer.showToast(msg, ms),
   });
   const reportHost = watchViewer(running, message => transfer.showToast(message, 8000), () => {
