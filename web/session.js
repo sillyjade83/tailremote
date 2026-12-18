@@ -1,3 +1,4 @@
+import { videoPolicy } from './video-quality.js';
 import { inputProtocol } from './input-protocol.js';
 import { createJitterBufferController, setViewerOffer, supportsEfficientHEVC } from './codec.js';
 import { api } from './api.js';
@@ -175,6 +176,7 @@ export let connect;
 export let retireOnPageHide;
 
 export function initSession({
+  debugVideo,
   touchViewer,
   touchDebug,
   getHost,
@@ -658,7 +660,12 @@ export function initSession({
         audio: prefs.audio,
         showCursor: false,
       };
-      if (prefs.dataSaver) request.maxBitrateMbps = 3;
+      const policy = videoPolicy(prefs, prefs.fps);
+      if (host.platform === 'windows') {
+        request.videoQuality = policy.videoQuality;
+        if (debugVideo) request.videoDebug = true;
+      }
+      if (prefs.dataSaver) request.maxBitrateMbps = policy.maxBitrateMbps;
       if (prefs.codec !== 'auto') request.codec = prefs.codec;
       if (autoHEVC) request.preferredCodec = 'H265';
       else if (hevcAutoFallback && prefs.codec === 'auto') request.preferredCodec = 'H264';

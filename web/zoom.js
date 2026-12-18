@@ -1,6 +1,7 @@
 // Only the video moves. The same cached rectangle maps local input to the remote desktop.
 export function createZoom(stage, video) {
   let viewport, frame, baseWidth, baseHeight, savedZoom = null;
+  let pixelPerfect = false;
   let scale = 1,
     maxScale = 1,
     dpr = 1,
@@ -26,9 +27,11 @@ export function createZoom(stage, video) {
   let onChange = null;
 
   function place(requested, u, v, point) {
-    scale = Math.max(1, Math.min(maxScale, requested));
-    const width = baseWidth * scale;
-    const height = baseHeight * scale;
+    // Snap the video origin after keyboard focus panning. Use the same
+    // device-aligned rectangle for cursor motion and input coordinates.
+    scale = pixelPerfect ? sourceWidth / (baseWidth * dpr) : Math.max(1, Math.min(maxScale, requested));
+    const width = pixelPerfect ? sourceWidth / dpr : baseWidth * scale;
+    const height = pixelPerfect ? sourceHeight / dpr : baseHeight * scale;
     let x = offset(point.x - viewport.left - u * width, viewport.width, width);
     let y = offset(point.y - viewport.top - v * height, viewport.height, height);
     if (keyboard?.text && height < viewport.height) y = viewport.height - height;
@@ -37,8 +40,12 @@ export function createZoom(stage, video) {
       x = reveal(x, anchor?.x, width, viewport.width);
       y = reveal(y, anchor?.y, height, viewport.height);
     }
+    if (pixelPerfect) {
+      x = Math.round((viewport.left + x) * dpr) / dpr - viewport.left;
+      y = Math.round((viewport.top + y) * dpr) / dpr - viewport.top;
+    }
     frame = { left: viewport.left + x, top: viewport.top + y, width, height };
-    video.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0) scale(' + scale + ')';
+    video.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0) scale(' + (pixelPerfect ? 1 : scale) + ')';
     if (scale > 1) {
       const mid = center(viewport);
       savedZoom = {
@@ -99,12 +106,20 @@ export function createZoom(stage, video) {
     maxScale = Math.max(5, 2 / (fit * dpr));
     baseWidth = sourceWidth * fit;
     baseHeight = sourceHeight * fit;
-    video.style.width = baseWidth + 'px';
-    video.style.height = baseHeight + 'px';
+    sizeLayer();
     place(pixelRatio ? pixelRatio / (fit * dpr) : 1, u, v, center(next));
   }
 
+  function sizeLayer() {
+    video.style.width = (pixelPerfect ? sourceWidth / dpr : baseWidth) + 'px';
+    video.style.height = (pixelPerfect ? sourceHeight / dpr : baseHeight) + 'px';
+  }
+
   function zoomAt(requested, anchor, target = anchor) {
+    if (pixelPerfect) {
+      pixelPerfect = false;
+      if (frame) sizeLayer();
+    }
     if (!frame) return;
     manualPan();
     place(
@@ -162,6 +177,15 @@ export function createZoom(stage, video) {
     },
     zoomAt,
     layoutKeyboard,
+    get pixelPerfect() { return pixelPerfect; },
+    setPixelPerfect(enabled) {
+      pixelPerfect = enabled;
+      if (!frame) return;
+      manualPan();
+      sizeLayer();
+      const mid = center(viewport);
+      place(1, (mid.x - frame.left) / frame.width, (mid.y - frame.top) / frame.height, mid);
+    },
     panBy(dx, dy) {
       if (frame && scale > 1) {
         manualPan();

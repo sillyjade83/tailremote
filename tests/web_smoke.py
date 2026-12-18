@@ -647,7 +647,7 @@ def main() -> int:
               };
               RTCPeerConnection.prototype.setRemoteDescription = () => Promise.resolve();
             """}, session_id=session_id)
-            if cdp.evaluate("!!document.querySelector('#touchDebug,#viewportDebug,#trackpadDebug')", session_id):
+            if cdp.evaluate("!!document.querySelector('#touchDebug,#viewportDebug,#trackpadDebug,#videoDebug')", session_id):
                 raise RuntimeError("Viewer diagnostics enabled by default")
             cdp.evaluate("history.replaceState(null, '', location.pathname + '?touchDebug=1&debug=1')", session_id)
             cdp.call("Page.reload", session_id=session_id)
@@ -678,7 +678,17 @@ def main() -> int:
               video.dispatchEvent(new Event('resize'));
               reply({type:'InputCapabilities', keys:true, nativeTouch:true, maxContacts:1, text:true, maxBytes:768, epoch:3, touchDebug:true});
             """)
+            wait_until(lambda: offer_requests[-1].get("videoDebug") is True, "Missing Windows debug flag")
+            if not mobile("!!document.querySelector('#videoDebug button')"):
+                raise RuntimeError("Missing decoded frame control")
             about = mobile("qualityButton.click(); viewerVersion.hidden ? '' : viewerVersion.textContent")
+            initial_offers = len(offer_requests)
+            mobile("""const selector = document.querySelector('option[value="sharp"]').parentElement;
+              selector.value = 'sharp'; selector.dispatchEvent(new Event('change'))""")
+            wait_until(lambda: race_hooks.get("stream_update", {}).get("videoQuality") == "sharp", "No live quality update")
+            if (len(offer_requests) != initial_offers or race_hooks["stream_update"]["fps"] != 30 or
+                    race_hooks["stream_update"]["maxBitrateMbps"] != 50):
+                raise RuntimeError("Wrong live Sharp text settings")
             mobile("panel.close()")
             if version not in about or identity['build'] not in about:
                 raise RuntimeError(f"Viewer build mismatch {about!r}")

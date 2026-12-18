@@ -56,6 +56,8 @@ public:
     ID3D11Texture2D* texture() const { return surface_.Get(); }
     const uint8_t* nv12Data() const { return softwareGdiFallback_ ? nv12Buffer_.data() : nullptr; }
     bool isSoftwareCapture() const { return softwareGdiFallback_; }
+    UINT captureWidth() const { return captureWidth_; }
+    UINT captureHeight() const { return captureHeight_; }
     int width() const { return width_; }
     int height() const { return height_; }
     bool cursorEmbedded() const { return cursorEmbedded_; }
@@ -149,6 +151,7 @@ private:
     ComPtr<ID3D11Texture2D> composited_;
     ComPtr<IDXGISurface1> compositedSurface_;
     ComPtr<ID3D11RenderTargetView> compositedRtv_;
+    UINT captureWidth_ = 0, captureHeight_ = 0;
     int width_, height_;
 };
 }

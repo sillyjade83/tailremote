@@ -224,3 +224,44 @@ test('a short landscape viewport pans a previously fitted video to the last touc
   h.setStageRect(full);
   assert.equal(h.view.scale, 1);
 });
+
+test('1:1 maps source to device pixels through rotation, pan, resize and return to fit', () => {
+  const h = createHarness({ dpr: 3, stageRect: { left: 0, top: 0, width: 430, height: 932 } });
+  h.view.setPixelPerfect(true);
+  assert.equal(h.view.frame.width * 3, 1920);
+  assert.equal(h.view.frame.height * 3, 1080);
+  assert.equal(h.video.style.width, '640px');
+  assert.match(h.video.style.transform, /scale\(1\)/);
+  h.view.panBy(3.14, 0);
+  assert.ok(Number.isInteger(h.view.frame.left * 3));
+  h.setStageRect({ left: 0, top: 0, width: 932, height: 430 });
+  assert.equal(h.view.frame.width * 3, 1920);
+  assert.ok(h.view.scale < 1);
+  h.setVideoSize(1280, 720);
+  assert.equal(h.view.frame.width * 3, 1280);
+  h.view.setPixelPerfect(false);
+  assert.equal(h.view.scale, 1);
+  assert.ok(h.view.frame.width > 1280 / 3);
+  h.view.setPixelPerfect(true);
+  h.view.zoomAt(2, { x: 466, y: 215 });
+  assert.equal(h.view.pixelPerfect, false);
+  assert.equal(h.view.scale, 2);
+});
+
+test('1:1 holds the cursor target above Send Text and restores the previous pan on close', () => {
+  const full = { left: 0, top: 0, width: 430, height: 932 };
+  const h = createHarness({ dpr: 3, stageRect: full });
+  h.view.setPixelPerfect(true);
+  h.view.panBy(20, 0);
+  const original = h.view.frame;
+  const target = { x: 0.95, y: 0.95 };
+  h.view.layoutKeyboard(true, true, () => target, true);
+  h.setStageRect({ left: 0, top: 110, width: 430, height: 280 });
+  const f = h.view.frame;
+  assert.deepEqual([f.width * 3, f.height * 3], [1920, 1080]);
+  assert.ok(f.left + f.width * target.x <= 430);
+  assert.ok(f.top + f.height * target.y <= 390);
+  h.view.layoutKeyboard(false, false, () => target);
+  h.setStageRect(full);
+  assert.deepEqual(h.view.frame, original);
+});

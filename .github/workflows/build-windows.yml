@@ -7,10 +7,11 @@ on:
       - "VERSION"
       - "windows/installer/**"
       - "windows/host/Firewall.cpp"
-      - "windows/host/rtc/Input.*"
-      - "windows/host/rtc/Session.*"
       - "windows/host/Host.cpp"
-      - "windows/tests/test_input.cpp"
+      - "windows/host/HostSessionRoutes.cpp"
+      - "windows/host/media/**"
+      - "windows/host/rtc/**"
+      - "windows/tests/**"
       - "windows/CMakeLists.txt"
       - "windows/*.ps1"
       - "tools/release.ps1"
@@ -180,6 +181,9 @@ jobs:
     name: Windows installer upgrade and rollback
     if: github.event_name == 'pull_request'
     needs: build-windows
+    permissions:
+      contents: read
+      actions: read
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -190,12 +194,21 @@ jobs:
         with:
           name: windows-x64-unsigned-packages
           path: candidate
+      # Use the exact combined package previously distributed for this upgrade.
+      - name: Retrieve the published 2.1.7 installer from PR 3
+        if: github.head_ref == 'release/combined-2.1.8'
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50022924757
+          name: windows-x64-unsigned-packages
+          path: previous
       - name: Cache Mbed TLS (Windows x64)
         uses: actions/cache@v4
         with:
           path: tailrtc/.deps/mbedtls-min
           key: mbedtls-win-x64-${{ hashFiles('tailrtc/scripts/build_mbedtls_min.ps1', 'tailrtc/third_party/mbedtls_tailrtc_config.h', 'tailrtc/third_party/cng_alt/**') }}
-      - name: Build lower-version fixture and exercise the published installer
+      - name: Exercise the published installer against the previous package or a lower-version fixture
         shell: pwsh
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -206,6 +219,13 @@ jobs:
           if ([version]$version -le [version]$base) { throw 'Bump VERSION before shipping installer changes.' }
           $candidate = "candidate/TailRemote-$version-windows-x64-setup.exe"
           if (!(Test-Path $candidate)) { throw "Missing $candidate" }
+          Get-FileHash -Algorithm SHA256 $candidate | Format-List
+          if ($env:GITHUB_HEAD_REF -eq 'release/combined-2.1.8') {
+            $previous = 'previous/TailRemote-2.1.7-windows-x64-setup.exe'
+            if (!(Test-Path $previous)) { throw "Missing $previous" }
+            ./tests/windows/test_upgrade.ps1 -N $previous -N1 $candidate -SkipConnection -Uninstall
+            return
+          }
           # Both packages need the downgrade guard. Build the fixture from PR
           # sources at the base version and never publish it.
           $log = Join-Path $env:RUNNER_TEMP fixture.log
