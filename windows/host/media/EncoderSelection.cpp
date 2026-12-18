@@ -58,6 +58,12 @@ bool measure(Encoder& enc, ID3D11Texture2D* sample, int fps, bool onCaptureGpu, 
 }
 } // namespace
 
+static const char* softwareLabel(VideoCodec codec) {
+    if (codec == VideoCodec::VP9) return "vp9_software";
+    if (codec == VideoCodec::AV1) return "av1_software";
+    return "h264_mf_software";
+}
+
 std::unique_ptr<Encoder> selectEncoder(ID3D11Texture2D* sample, UINT vendor, VideoCodec codec, int fps, int bitrate,
                                       std::string& implementation, const std::vector<std::string>& failed,
                                       std::string* err, H264Profile h264Profile, EncoderPolicy policy) {
@@ -143,7 +149,7 @@ std::unique_ptr<Encoder> selectEncoder(ID3D11Texture2D* sample, UINT vendor, Vid
         if (err) *err = "No hardware HEVC encoder available";
         return nullptr;
     }
-    Candidate software{"h264_mf_software", "h264_mf_software", source};
+    Candidate software{softwareLabel(codec), softwareLabel(codec), source};
     if (std::find(failed.begin(), failed.end(), software.label) != failed.end()) {
         if (err) *err = "All encoders failed on this output";
         return nullptr;
@@ -161,7 +167,7 @@ std::unique_ptr<Encoder> selectSoftwareEncoder(int width, int height, VideoCodec
         if (err) *err = "No hardware HEVC encoder available";
         return nullptr;
     }
-    static constexpr const char* kSoftwareLabel = "h264_mf_software";
+    const char* kSoftwareLabel = softwareLabel(codec);
     if (std::find(failed.begin(), failed.end(), kSoftwareLabel) != failed.end()) {
         if (err) *err = "All encoders failed on this output";
         return nullptr;

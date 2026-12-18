@@ -2,6 +2,7 @@
 #include "media/CaptureFit.h"
 #include "media/Encoder.h"
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
@@ -13,6 +14,7 @@
 
 namespace tv {
 struct StreamStats {
+    const std::chrono::steady_clock::time_point videoEpoch = std::chrono::steady_clock::now();
     std::mutex mutex;
     std::string backend;
     std::string capture;

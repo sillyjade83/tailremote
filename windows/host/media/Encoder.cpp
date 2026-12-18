@@ -1,4 +1,7 @@
 #include "Encoder.h"
+#ifdef TAILREMOTE_SOFTWARE_VIDEO
+#include "SoftwareVideo.h"
+#endif
 #include <codecapi.h>
 #include <d3d10.h>
 #include <d3d11.h>
@@ -64,9 +67,53 @@ bool adapterInfo(ID3D11Device* device, LUID& outLuid, UINT& outVendorId, std::st
     return true;
 }
 
+GUID subtype(const std::string& backend) {
+    if (backend == "vp9_mf") return MFVideoFormat_VP90;
+    if (backend == "av1_mf") return MFVideoFormat_AV1;
+    return backend == "hevc_mf" ? MFVideoFormat_HEVC : MFVideoFormat_H264;
+}
 } // namespace
 
+const std::vector<EncoderInfo>& encoderInventory() {
+    // Enumerating an MFT does not prove it can encode this display/profile.
+    static const auto inventory = [] {
+        std::vector<EncoderInfo> result;
+#ifdef TAILREMOTE_SOFTWARE_VIDEO
+        result.push_back({"VP9", "libvpx", false});
+        result.push_back({"AV1", "libaom", false});
+#endif
+        const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        if (SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) {
+            for (const auto& spec : {EncoderInfo{"H264","h264_mf",true}, {"H265","hevc_mf",true},
+                                     {"VP9","vp9_mf",true}, {"AV1","av1_mf",true}, {"H264","h264_mf",false}}) {
+                MFT_REGISTER_TYPE_INFO in{MFMediaType_Video, MFVideoFormat_NV12};
+                MFT_REGISTER_TYPE_INFO out{MFMediaType_Video, subtype(spec.name)};
+                IMFActivate** list = nullptr;
+                UINT32 count = 0;
+                DWORD flags = spec.hardware ? MFT_ENUM_FLAG_HARDWARE : MFT_ENUM_FLAG_SYNCMFT;
+                if (FAILED(MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER, flags | MFT_ENUM_FLAG_SORTANDFILTER,
+                                     &in, &out, &list, &count))) continue;
+                for (UINT32 i = 0; i < count; ++i) {
+                    wchar_t* name = nullptr;
+                    UINT32 length = 0;
+                    list[i]->GetAllocatedString(MFT_FRIENDLY_NAME_Attribute, &name, &length);
+                    result.push_back({spec.codec, name ? wideToUtf8(name) : spec.name, spec.hardware});
+                    CoTaskMemFree(name);
+                    list[i]->Release();
+                }
+                CoTaskMemFree(list);
+            }
+            MFShutdown();
+        }
+        if (SUCCEEDED(co)) CoUninitialize();
+        return result;
+    }();
+    return inventory;
+}
+
 std::vector<std::string> encoders(UINT /*vendor*/, VideoCodec codec) {
+    if (codec == VideoCodec::VP9) return {"vp9_mf"};
+    if (codec == VideoCodec::AV1) return {"av1_mf"};
     return {codec == VideoCodec::H265 ? "hevc_mf" : "h264_mf"};
 }
 
@@ -96,7 +143,7 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
     if (!requireHr(MFStartup(MF_VERSION, MFSTARTUP_LITE), "MFStartup", err)) return false;
     mfStarted_ = true;
 
-    software_ = (backend == "h264_mf_software");
+    software_ = isSoftwareBackend(backend);
     vbrRateControl_ = false;
     nvencVbr_ = false;
     const bool hevc = backend.starts_with("hevc_");
@@ -133,7 +180,16 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
             return false;
     }
 
-    const GUID outSubtype = hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264;
+    if (software_ && backend != "h264_mf_software") {
+#ifdef TAILREMOTE_SOFTWARE_VIDEO
+        cpu_ = std::make_unique<SoftwareVideo>();
+        friendlyName_ = backend == "av1_software" ? "libaom" : "libvpx";
+        if (cpu_->open(backend == "av1_software", w, h, fps_, bitrate, policy.quality)) return true;
+#endif
+        if (err) *err = "Software encoder unavailable: " + backend;
+        return false;
+    }
+    const GUID outSubtype = subtype(backend);
     MFT_REGISTER_TYPE_INFO inInfo{MFMediaType_Video, MFVideoFormat_NV12};
     MFT_REGISTER_TYPE_INFO outInfo{MFMediaType_Video, outSubtype};
 
@@ -279,7 +335,11 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
     outType->SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_sRGB);
     outType->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
     HRESULT hr = E_FAIL;
-    if (hevc) {
+    const bool profileZero = backend == "av1_mf" || backend == "vp9_mf";
+    if (profileZero) {
+        outType->SetUINT32(MF_MT_MPEG2_PROFILE, 0);
+        hr = mft_->SetOutputType(outStreamId_, outType.Get(), 0);
+    } else if (hevc) {
         outType->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH265VProfile_Main_420_8);
         hr = mft_->SetOutputType(outStreamId_, outType.Get(), 0);
     } else {
@@ -297,7 +357,7 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
             if (SUCCEEDED(hr)) break;
         }
     }
-    if (FAILED(hr)) {
+    if (FAILED(hr) && !profileZero) {
         outType->DeleteItem(MF_MT_MPEG2_PROFILE);
         hr = mft_->SetOutputType(outStreamId_, outType.Get(), 0);
     }
@@ -346,6 +406,10 @@ std::string Encoder::settings() const {
     };
     const char* preset = policy_.quality == VideoQuality::Sharp ? "sharp" :
         policy_.quality == VideoQuality::Smooth ? "smooth" : "auto";
+#ifdef TAILREMOTE_SOFTWARE_VIDEO
+    if (cpu_) return std::string("rc=CBR mean=") + std::to_string(appliedBitrate_) +
+        " preset=" + preset + " gopFrames=" + std::to_string(fps_ * 4);
+#endif
     return std::string("rc=") + ((vbrRateControl_ || nvencVbr_) ? "peakVBR" : "CBR") +
         (rcAccepted_ ? "" : "?") + " mean=" + value(appliedBitrate_, meanAccepted_) +
         " peak=" + value(vbrRateControl_ ? policy_.ceiling : appliedBitrate_, peakAccepted_) +
@@ -365,6 +429,12 @@ void Encoder::applyBitrate(int bitrate) {
 void Encoder::setBitrate(int bitrate) {
     if (bitrate <= 0) return;
     targetBitrate_ = std::min(bitrate, policy_.ceiling);
+#ifdef TAILREMOTE_SOFTWARE_VIDEO
+    if (cpu_) {
+        if (cpu_->setRate(targetBitrate_)) appliedBitrate_ = targetBitrate_;
+        return;
+    }
+#endif
     applyBitrate(targetBitrate_);
 }
 
@@ -441,6 +511,13 @@ bool Encoder::encode(ID3D11Texture2D* texture, int64_t pts, bool key, const Pack
         D3D11_MAPPED_SUBRESOURCE src{};
         if (!setHrError(captureContext_->Map(staging_.Get(), 0, D3D11_MAP_READ, 0, &src), "Read fallback frame", err))
             return false;
+#ifdef TAILREMOTE_SOFTWARE_VIDEO
+        if (cpu_) {
+            bool ok = cpu_->encode(static_cast<const uint8_t*>(src.pData), src.RowPitch, pts, key, callback);
+            captureContext_->Unmap(staging_.Get(), 0);
+            return ok;
+        }
+#endif
         const DWORD nv12Size = static_cast<DWORD>(width_ * height_ * 3 / 2);
         HRESULT hr = MFCreateMemoryBuffer(nv12Size, &buffer);
         if (FAILED(hr)) {
@@ -489,6 +566,9 @@ bool Encoder::encode(ID3D11Texture2D* texture, int64_t pts, bool key, const Pack
 
 bool Encoder::encodeNv12(const uint8_t* nv12, int64_t pts, bool key, const Packet& callback,
                          std::string* err, bool isStaticSettle) {
+#ifdef TAILREMOTE_SOFTWARE_VIDEO
+    if (nv12 && cpu_) return cpu_->encode(nv12, width_, pts, key, callback);
+#endif
     if (!nv12 || !software_) {
         if (err) *err = "Software NV12 input requires software encoder";
         return false;

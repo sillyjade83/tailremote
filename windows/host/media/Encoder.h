@@ -21,7 +21,14 @@ struct EncoderPolicy {
     bool operator==(const EncoderPolicy&) const = default;
 };
 
-enum class VideoCodec { H264, H265 };
+enum class VideoCodec { H264, H265, VP9, AV1 };
+struct EncoderInfo {
+    std::string codec, name;
+    bool hardware;
+};
+const std::vector<EncoderInfo>& encoderInventory();
+inline bool isSoftwareBackend(const std::string& name) { return name.ends_with("_software"); }
+class SoftwareVideo;
 
 struct EncodedPacket {
     const uint8_t* data = nullptr;
@@ -54,6 +61,9 @@ private:
     bool drainOutput(const Packet& callback, std::string* err);
     void applyBitrate(int bitrate);
 
+#ifdef TAILREMOTE_SOFTWARE_VIDEO
+    std::unique_ptr<SoftwareVideo> cpu_;
+#endif
     ComPtr<IMFTransform> mft_;
     ComPtr<IMFMediaEventGenerator> events_;
     ComPtr<IMFDXGIDeviceManager> dxgiManager_;

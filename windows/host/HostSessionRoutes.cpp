@@ -328,7 +328,12 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
             if (!bodyDoc) return replyError(res, "Invalid JSON body", 400);
             if (!bodyDoc["sdp"].isString()) return replyError(res, "Missing sdp", 400);
             std::string sdp, ansErr;
-            if (!session->answer(bodyDoc.root().str("sdp"), ip, true, sdp, ansErr, "", "", sessDirect)) {
+            const bool switching = r.path.ends_with("/codec");
+            const auto body = bodyDoc.root();
+            if (switching && !body["codec"].isString()) return replyError(res, "Missing codec", 400);
+            const int level = body["hevcLevel"].isInt() ? static_cast<int>(body["hevcLevel"].i64()) : 0;
+            if (!session->answer(body.str("sdp"), ip, !switching || body.boolean("audio", false), sdp, ansErr,
+                                 switching ? body.str("codec") : "", "", sessDirect, isValidHevcLevel(level) ? level : 0)) {
                 return replyError(res, ansErr, 400);
             }
             auto outDoc = MutJsonDoc::object();
@@ -339,7 +344,8 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
         std::lock_guard lock(s.mutex);
         auto doc = MutJsonDoc::object();
         doc.root().set("encoderImplementation", s.backend)
-                  .set("powerEfficientEncoder", !s.backend.empty() && s.backend != "h264_mf_software")
+                  .set("powerEfficientEncoder", !s.backend.empty() && !isSoftwareBackend(s.backend))
+                  .set("encoderKind", s.backend.empty() ? "unverified" : isSoftwareBackend(s.backend) ? "software" : "hardware")
                   .set("framesEncoded", s.frames)
                   .set("frameWidth", s.width)
                   .set("frameHeight", s.height)
@@ -541,6 +547,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
     });
     srv.Get("/api/sessions/{session}/stats", sessionRoute);
     srv.Post("/api/sessions/{session}/audio", sessionRoute);
+    srv.Post("/api/sessions/{session}/codec", sessionRoute);
     srv.Post("/api/sessions/{session}/stream", sessionRoute);
     srv.Post("/api/sessions/{session}/display", sessionRoute);
     srv.Delete("/api/sessions/{session}", sessionRoute);
