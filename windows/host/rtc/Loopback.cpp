@@ -1,12 +1,26 @@
 #include "Loopback.h"
 #include "media/Desktop.h"
 #include <audioclient.h>
-#include <mmdeviceapi.h>
+#include "AudioEndpointWatch.h"
+#include "MuteGate.h"
+#include <cwchar>
 #include "TailOpus.h"
 #include <cstdio>
 #include <vector>
 
 namespace tv {
+// Fallback for systems that reject device notification registration.
+static bool defaultChanged(IMMDeviceEnumerator* devices, IMMDevice* speaker) {
+    ComPtr<IMMDevice> current;
+    if (FAILED(devices->GetDefaultAudioEndpoint(eRender, eConsole, &current))) return true;
+    LPWSTR before = nullptr, after = nullptr;
+    const bool changed = FAILED(speaker->GetId(&before)) || FAILED(current->GetId(&after)) ||
+                         std::wcscmp(before, after) != 0;
+    CoTaskMemFree(before);
+    CoTaskMemFree(after);
+    return changed;
+}
+
 bool Loopback::start(PacketCallback onPacket) {
     if (running_.load(std::memory_order_relaxed)) return true;
     HANDLE readyEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -62,8 +76,14 @@ bool Loopback::start(PacketCallback onPacket) {
                     ComPtr<IAudioClient> audio;
                     ComPtr<IAudioCaptureClient> capture;
 
-                    if (checkAudio(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&endpoints)), "Audio endpoints") &&
-                        checkAudio(endpoints->GetDefaultAudioEndpoint(eRender, eConsole, &speaker), "Default speaker") &&
+                    ComPtr<IAudioEndpointVolume> volume;
+                    if (!checkAudio(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&endpoints)), "Audio endpoints")) {
+                        signalReady(true);
+                        Sleep(500);
+                        continue;
+                    }
+                    AudioEndpointWatch<IMMDeviceEnumerator> watch(endpoints.Get());
+                    if (checkAudio(endpoints->GetDefaultAudioEndpoint(eRender, eConsole, &speaker), "Default speaker") &&
                         checkAudio(speaker->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)audio.GetAddressOf()), "Activate loopback") &&
                         checkAudio(audio->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK |
                             AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
@@ -73,7 +93,17 @@ bool Loopback::start(PacketCallback onPacket) {
                         signalReady(true);
                         pending.clear();
 
-                        while (!stop.stop_requested()) {
+                        MuteGate gate;
+                        ULONGLONG nextCheck = 0;
+                        while (!stop.stop_requested() && !watch.changed()) {
+                            const auto now = GetTickCount64();
+                            if (now >= nextCheck) {
+                                nextCheck = now + 1000;
+                                if (!watch.listening() && defaultChanged(endpoints.Get(), speaker.Get())) break;
+                                if (!volume && SUCCEEDED(speaker->Activate(__uuidof(IAudioEndpointVolume),
+                                        CLSCTX_ALL, nullptr, reinterpret_cast<void**>(volume.GetAddressOf()))))
+                                    watch.attach(volume.Get());
+                            }
                             UINT32 size = 0;
                             if (!checkAudio(capture->GetNextPacketSize(&size), "Read audio endpoint")) break;
                             if (!size) { Sleep(3); continue; }
@@ -100,6 +130,9 @@ bool Loopback::start(PacketCallback onPacket) {
                                     /* Re-sync forward on capture gaps (> 200 ms) while keeping steady 960-tick steps normally */
                                     if (drift > 9600) rtpTs48k = wallTs;
                                 }
+                                // Loopback can deliver the pre-mute mix. Preserve Opus/RTP cadence
+                                // and gate even the partial PCM packet buffered before a transition.
+                                gate.apply(pending.data() + used, kFrameSamples, followMute_.load(), watch);
                                 int encoded = tailopus_encode_i16(encoder, pending.data() + used, int(kFrameSamples),
                                                                   opusBuf, int(sizeof(opusBuf)));
                                 if (encoded > 0 && onPacket) {
@@ -113,6 +146,7 @@ bool Loopback::start(PacketCallback onPacket) {
                             }
                         }
                         audio->Stop();
+                        if (watch.changed()) continue;
                     } else {
                         signalReady(true);
                     }

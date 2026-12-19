@@ -1,3 +1,4 @@
+import { audioOptions } from './audio.js';
 import { videoPolicy } from './video-quality.js';
 import { inputProtocol } from './input-protocol.js';
 import { createJitterBufferController, setViewerOffer, h264Preferences, h264Offer } from './codec.js';
@@ -358,7 +359,9 @@ export function initSession({
       const pc = new RTCPeerConnection({ iceServers: [] });
       const channel = pc.createDataChannel('input');
       const mouseChannel = pc.createDataChannel('mouse', { ordered: false, maxRetransmits: 0 });
+      const audioSettings = audioOptions(host);
       const session = {
+        ...audioSettings,
         pc,
         sendInput: inputSender(channel, mouseChannel),
         sendRaw: (text) => {
@@ -653,6 +656,7 @@ export function initSession({
         displayID: display.id,
         fps: prefs.fps,
         audio: prefs.audio,
+        ...audioSettings,
         showCursor: false,
       };
       const policy = videoPolicy(prefs, prefs.fps);

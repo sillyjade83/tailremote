@@ -115,6 +115,8 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
         auto offer = offerDoc.root();
         if (!offer.isObject()) return replyError(res, "Expected an offer object", 400);
         std::string parseErr;
+        if (offer.contains("followHostMute") && !offer["followHostMute"].isBool())
+            return replyError(res, "Expected boolean followHostMute", 400);
         std::optional<VideoQuality> quality;
         if (!parseVideoQuality(offer, quality)) return replyError(res, "Invalid video quality", 400);
         int fps = 60, cap = 50000000;
@@ -152,6 +154,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
         }
         // Construct Session outside `mutex`.
         std::shared_ptr<Session> session = std::make_shared<Session>(rtc, targetDisplay, fps, cap, showCursor);
+        session->followHostMute(offer.boolean("followHostMute", true));
         session->stats->quality = quality.value_or(VideoQuality::Auto);
         session->stats->videoDebug = offer.boolean("videoDebug", false);
         if (!session->valid()) {
@@ -256,6 +259,13 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
             if (r.method == "DELETE") sessions.erase(i);
         }
         if (r.method == "DELETE") return replyEmpty(res);
+        if (r.method == "POST" && r.path.ends_with("/audio-mute")) {
+            const auto body = parseBody(r.body);
+            if (!body || !body["followHostMute"].isBool())
+                return replyError(res, "Expected boolean followHostMute", 400);
+            session->followHostMute(body["followHostMute"].boolean());
+            return replyEmpty(res);
+        }
         if (r.method == "POST" && r.path.ends_with("/stream")) {
             const auto bodyDoc = parseBody(r.body);
             if (!bodyDoc) return replyError(res, "Invalid JSON body", 400);
@@ -541,6 +551,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
     });
     srv.Get("/api/sessions/{session}/stats", sessionRoute);
     srv.Post("/api/sessions/{session}/audio", sessionRoute);
+    srv.Post("/api/sessions/{session}/audio-mute", sessionRoute);
     srv.Post("/api/sessions/{session}/stream", sessionRoute);
     srv.Post("/api/sessions/{session}/display", sessionRoute);
     srv.Delete("/api/sessions/{session}", sessionRoute);

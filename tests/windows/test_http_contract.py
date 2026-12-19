@@ -143,6 +143,16 @@ class HTTPContract(unittest.TestCase):
         r = self.request('/api/files/upload', 'POST', h, body, **kw)
         self.assertEqual(r[0], 200, r)
         return json.loads(r[2])
+    def test_audio_mute_capability_and_validation(self):
+        status = self.request('/api/status')
+        self.assertEqual(status[0], 200)
+        self.assertIs(json.loads(status[2])['supportsFollowHostMute'], True)
+        for bad in [1, 'false', None, [], {}]:
+            r = self.post('/api/offer', json.dumps({'followHostMute':bad}).encode())
+            self.assertEqual(r[0], 400)
+            self.assertIn(b'followHostMute', r[2])
+        self.assertEqual(self.post('/api/sessions/absent/audio-mute', b'{"followHostMute":false}')[0], 404)
+
     def test_fragmented_headers_sequential_keepalive(self):
         with Wire(self.port) as c:
             for b in self.header(): c.send(bytes([b]))

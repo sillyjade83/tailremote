@@ -71,7 +71,7 @@ jobs:
     name: Build Windows x64
     runs-on: windows-latest
     env:
-      INPUT_ACCEPTANCE: ${{ github.head_ref == 'fix/218-h264-touch' || github.head_ref == 'feature/keyboard-219' || github.head_ref == 'feature/keyboard-220' || github.head_ref == 'feature/quick-key-bar' }}
+      INPUT_ACCEPTANCE: ${{ github.head_ref == 'fix/218-h264-touch' || github.head_ref == 'feature/keyboard-219' || github.head_ref == 'feature/keyboard-220' || github.head_ref == 'feature/quick-key-bar' || github.head_ref == 'fix/follow-host-mute' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -139,8 +139,12 @@ jobs:
           if (-not (Test-Path -LiteralPath $httpHost)) {
             throw "tailremote-http-test.exe not found at $httpHost"
           }
-          python tests/windows/test_http_contract.py --host "$httpHost"
-          if ($LASTEXITCODE -ne 0) { throw 'Windows HTTP contract tests failed' }
+          python tests/windows/test_http_contract.py --host "$httpHost" *> http.log
+          if ($LASTEXITCODE -ne 0) {
+            Select-String -Path http.log -Pattern '^(FAIL|ERROR): test_|^AssertionError: [0-9]+ != [0-9]+$' | Select-Object -First 6 | ForEach-Object { Write-Host "::error::$_" }
+            throw 'Windows HTTP contract tests failed'
+          }
+          Get-Content http.log -Tail 3
 
       - name: Check live text delivery on the hosted Windows desktop
         if: github.event_name == 'workflow_dispatch' || env.INPUT_ACCEPTANCE == 'true'
@@ -210,6 +214,14 @@ jobs:
         with:
           name: windows-x64-unsigned-packages
           path: candidate
+      - name: Retrieve the published Quick key bar installer from PR 11
+        if: github.head_ref == 'fix/follow-host-mute'
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50318549211
+          name: windows-x64-unsigned-packages
+          path: previous
       - name: Retrieve the published tap-only installer from PR 10
         if: github.head_ref == 'feature/quick-key-bar'
         uses: actions/download-artifact@v4
@@ -263,7 +275,7 @@ jobs:
           if ((Get-Item $candidate).VersionInfo.FileVersion -notmatch ('^' + [regex]::Escape($version) + '(\.|$)')) {
             throw 'Setup resource version and filename disagree'
           }
-          if ($env:GITHUB_HEAD_REF -in 'feature/keyboard-219','feature/keyboard-220','feature/quick-key-bar') {
+          if ($env:GITHUB_HEAD_REF -in 'feature/keyboard-219','feature/keyboard-220','feature/quick-key-bar','fix/follow-host-mute') {
             $previous = "previous/TailRemote-$base-windows-x64-setup.exe"
             if (!(Test-Path $previous)) { throw "Missing $previous" }
             ./tests/windows/test_upgrade.ps1 -N $previous -N1 $candidate -SkipConnection -Uninstall
