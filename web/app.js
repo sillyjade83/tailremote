@@ -1,4 +1,4 @@
-import { h264Offer } from './codec.js';
+import { videoOffer, hasAv1Main } from './codec.js';
 import { videoPolicy } from './video-quality.js';
 import { running } from './build.js';
 import { verifyViewer, watchViewer } from './version.js';
@@ -123,7 +123,7 @@ function startViewer() {
     return [30, 60, 90, 120].filter((f) => f <= cap);
   }
   function streamMode(p = prefs) {
-    const policy = videoPolicy(p, availableFps().at(-1));
+    const policy = videoPolicy(p, availableFps().at(-1), display);
     if (host?.platform !== 'windows' && !p?.dataSaver) policy.maxBitrateMbps = null;
     return policy;
   }
@@ -199,9 +199,10 @@ function startViewer() {
         session.pc.addTransceiver('audio', { direction: 'recvonly' });
         await session.pc.setLocalDescription(await session.pc.createOffer());
         const answer = await api('/api/sessions/' + encodeURIComponent(session.id) + '/audio', 'POST', {
-          sdp: h264Offer(session.pc.localDescription.sdp),
+          sdp: videoOffer(session.pc.localDescription.sdp, session.codec, session.av1LevelIdx),
         });
         if (current !== session) return;
+        if (session.codec === 'AV1' && !hasAv1Main(answer.sdp)) throw new Error('AV1 unavailable');
         await session.pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
         session.audio = true;
       }
@@ -384,10 +385,10 @@ function startViewer() {
     } else {
       prefs.dataSaver = Boolean(prefs.dataSaver);
     }
+    prefs.codec = host.platform === 'windows' && saved.codec === 'AV1' ? 'AV1' : 'H264';
     prefs.videoQuality = streamMode(prefs).videoQuality;
     prefs.fps = streamMode(prefs).fps;
 
-    prefs.codec = 'H264'; // Ignore older per-host codec preferences.
     localStorage.setItem('tailremote.lastDisplay', display.id);
     const path = '/display/' + encodeURIComponent(display.id);
     if (push) history.pushState(null, '', path);
@@ -499,6 +500,13 @@ function startViewer() {
     load,
   });
   initSession({
+    onAv1Fallback(reason) {
+      prefs.codec = 'H264';
+      prefs.fps = streamMode(prefs).fps;
+      save();
+      refreshBadges();
+      transfer?.showToast('AV1 → H.264 · ' + reason, 10000);
+    },
     debugVideo,
     touchViewer,
     touchDebug: installTouchDebug(stage, running),

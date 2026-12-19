@@ -1,7 +1,7 @@
 import { audioOptions } from './audio.js';
 import { videoPolicy } from './video-quality.js';
 import { inputProtocol } from './input-protocol.js';
-import { createJitterBufferController, setViewerOffer, h264Preferences, h264Offer } from './codec.js';
+import { createJitterBufferController, setViewerOffer, h264Preferences, av1Available, preferAv1, hasAv1Main, videoOffer } from './codec.js';
 import { api } from './api.js';
 import { t } from './i18n.js';
 import { inputSender } from './input.js';
@@ -143,6 +143,23 @@ export function createHevcFallbackTracker() {
   };
 }
 
+export function tryAv1Compatibility(session, diag) {
+  if (session.codec !== 'AV1' || session.av1Retry || !(diag?.packetsReceived > 0) ||
+      (diag.framesDecoded != null && diag.framesDecoded !== 0)) return false;
+  if (!session.sendRaw('av1-compatibility')) return false;
+  session.av1Retry = av1StartupStats(diag);
+  return true;
+}
+
+export function av1StartupStats(diag) {
+  if (!diag) return 'no RTP stats';
+  const count = n => Number.isFinite(n) ? n : '?';
+  return 'packets ' + count(diag.packetsReceived) + ' lost ' + count(diag.packetsLost)
+    + ' frames ' + count(diag.framesReceived) + ' decoded ' + count(diag.framesDecoded)
+    + ' keys ' + count(diag.keyFramesDecoded) + ' PLI ' + count(diag.pliCount)
+    + ' NACK ' + count(diag.nackCount);
+}
+
 export async function readInboundVideoDiag(pc) {
   try {
     const stats = await pc.getStats();
@@ -151,10 +168,13 @@ export async function readInboundVideoDiag(pc) {
       if (report.type === 'inbound-rtp' && (report.kind === 'video' || report.mediaType === 'video')) {
         const codec = report.codecId ? stats.get?.(report.codecId)?.mimeType || '' : '';
         return {
-          framesDecoded: Number(report.framesDecoded || 0),
-          framesReceived: Number(report.framesReceived || 0),
-          packetsReceived: Number(report.packetsReceived || 0),
-          packetsLost: Number(report.packetsLost || 0),
+          framesDecoded: report.framesDecoded,
+          framesReceived: report.framesReceived,
+          packetsReceived: report.packetsReceived,
+          packetsLost: report.packetsLost,
+          keyFramesDecoded: report.keyFramesDecoded,
+          pliCount: report.pliCount,
+          nackCount: report.nackCount,
           codec,
         };
       }
@@ -177,6 +197,7 @@ export let connect;
 export let retireOnPageHide;
 
 export function initSession({
+  onAv1Fallback,
   debugVideo,
   touchViewer,
   touchDebug,
@@ -194,6 +215,7 @@ export function initSession({
   const stage = $('stage');
   const panel = $('panel');
   let version = 0;
+  let lastAv1Failure = '';
   let connectOverlayTimer;
   let autoReconnectTimer = null;
   let disconnectTimer = null;
@@ -346,6 +368,22 @@ export function initSession({
     const display = getDisplay();
     const prefs = getPrefs();
     if (!display || !prefs) return;
+    if (prefs.codec === 'AV1') {
+      lastAv1Failure = '';
+      if (!av1Available(host)) {
+        lastAv1Failure = 'capabilities';
+        onAv1Fallback(lastAv1Failure);
+      }
+    }
+    let av1Stage = '';
+    const codec = prefs.codec === 'AV1' ? 'AV1' : 'H264';
+    const fallback = reason => {
+      if (generation !== version || suppressAutoReconnect || codec !== 'AV1') return;
+      lastAv1Failure = reason;
+      onAv1Fallback(reason);
+      resetStartupRecovery();
+      connect(switchDirection);
+    };
     claimTab(display.id);
     if (hadPicture) {
       connectOverlayTimer = setTimeout(() => {
@@ -361,6 +399,8 @@ export function initSession({
       const mouseChannel = pc.createDataChannel('mouse', { ordered: false, maxRetransmits: 0 });
       const audioSettings = audioOptions(host);
       const session = {
+        codec,
+        lastAv1Failure,
         ...audioSettings,
         pc,
         sendInput: inputSender(channel, mouseChannel),
@@ -480,9 +520,9 @@ export function initSession({
           }
           const diagBefore = await readInboundVideoDiag(pc);
           if (current !== session || firstFrameReady || document.visibilityState !== 'visible' || suppressAutoReconnect) return;
-          const keyframeRequested = (!diagBefore || diagBefore.framesDecoded === 0) &&
+          const keyframeRequested = (!diagBefore?.framesDecoded) &&
             Boolean(session.sendRaw('request-keyframe'));
-          if (!keyframeRequested && (!diagBefore || diagBefore.framesDecoded === 0) && channel.readyState !== 'open') {
+          if (!keyframeRequested && (!diagBefore?.framesDecoded) && channel.readyState !== 'open') {
             channel.addEventListener('open', () => {
               if (current === session && !firstFrameReady) session.sendRaw('request-keyframe');
             }, { once: true });
@@ -501,6 +541,20 @@ export function initSession({
             if (current !== session || firstFrameReady || document.visibilityState !== 'visible' || suppressAutoReconnect) return;
             const hostCodecs = Array.isArray(getHost()?.codecs) ? getHost().codecs : [];
             const hostSupportsH264 = hostCodecs.length === 0 || hostCodecs.includes('H264');
+            if (codec === 'AV1' && !isStreamReady()) {
+              // One in-place restart after the normal keyframe request. Reuse
+              // this session's guarded watchdog so retirement cancels it.
+              if (tryAv1Compatibility(session, diagAfter)) {
+                getTransfer()?.showToast('AV1 · compat · ≤720p', 3500);
+                scheduleFirstFrameWatchdog();
+                return;
+              }
+              if (hostSupportsH264) {
+                const reason = session.av1Retry ? 'first-frame (compat)' : 'first-frame';
+                fallback(reason + ' · ' + av1StartupStats(diagAfter));
+                return;
+              }
+            }
             if (hevcTracker.record({
               diagBefore,
               diagAfter,
@@ -643,32 +697,38 @@ export function initSession({
         pixelWidth: Math.max(2, Math.floor(Math.round(display.pixelWidth) / 2) * 2),
         pixelHeight: Math.max(2, Math.floor(Math.round(display.pixelHeight) / 2) * 2),
       };
-      if (localCodecs.length && transceiver.setCodecPreferences) {
+      if (codec === 'AV1') preferAv1(transceiver, localCodecs);
+      else if (localCodecs.length && transceiver.setCodecPreferences) {
         transceiver.setCodecPreferences(h264Preferences(localCodecs));
       }
       if (prefs.audio) pc.addTransceiver('audio', { direction: 'recvonly' });
-      await setViewerOffer(pc, streamGeometry, prefs.fps, 'H264');
+      av1Stage = 'local-offer';
+      const offerInfo = await setViewerOffer(pc, streamGeometry, prefs.fps, codec);
+      session.av1LevelIdx = offerInfo?.av1LevelIdx;
       // The browser connects to the private UDP candidate in the host answer.
       if (generation !== version) return;
+      av1Stage = 'no-AV1-Main';
+      const sdp = videoOffer(pc.localDescription.sdp, codec, session.av1LevelIdx);
+      av1Stage = '';
       const request = {
-        sdp: h264Offer(pc.localDescription.sdp),
-        codec: 'H264',
+        sdp,
+        codec,
         displayID: display.id,
         fps: prefs.fps,
         audio: prefs.audio,
         ...audioSettings,
         showCursor: false,
       };
-      const policy = videoPolicy(prefs, prefs.fps);
+      const policy = videoPolicy(prefs, prefs.fps, streamGeometry);
       if (host.platform === 'windows') {
         request.videoQuality = policy.videoQuality;
         if (debugVideo) request.videoDebug = true;
       }
-      if (prefs.dataSaver) request.maxBitrateMbps = policy.maxBitrateMbps;
+      if (prefs.dataSaver || codec === 'AV1') request.maxBitrateMbps = policy.maxBitrateMbps;
       if (switchDirection) request.switchDirection = true;
       if (touchViewer) {
         request.maxWidth = 3840;
-        request.maxHeight = 2160;
+        request.maxHeight = codec === 'AV1' ? 3840 : 2160;
       } else {
         const dpr = window.devicePixelRatio || 1;
         const maxW = Math.floor(Math.round((screen?.width || 0) * dpr) / 2) * 2;
@@ -678,13 +738,23 @@ export function initSession({
           request.maxHeight = maxH;
         }
       }
+      av1Stage = 'host-offer';
       const answer = await api('/api/offer', 'POST', request);
       session.id = answer.sessionID;
       if (generation !== version) {
         retire(session);
         return;
       }
+      if (codec === 'AV1' && !hasAv1Main(answer.sdp)) {
+        fallback('host-no-AV1');
+        return;
+      }
+      if (codec === 'AV1') {
+        session.av1AcceptedIdx = /\blevel-idx=(12|8)\b/i.exec(answer.sdp)?.[1];
+      }
+      av1Stage = 'remote-answer';
       await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
+      av1Stage = '';
       if (generation !== version) return;
       $('sound').disabled = false;
       ensureVideoPlaying();
@@ -703,6 +773,12 @@ export function initSession({
         showConnection(t('conn.reverseControl', { name: host.name }), true);
         $('reconnect').hidden = $('addVirtualButton').hidden = true;
         $('switchDirection').hidden = $('keepDirection').hidden = false;
+      } else if (codec === 'AV1' && av1Stage && (av1Stage !== 'host-offer' || error.status === 400)) {
+        // Never display raw SDP, server errors or arbitrary exception text.
+        const detail = error.status === 400 ? 'HTTP 400'
+          : ['InvalidAccessError', 'InvalidStateError', 'OperationError', 'NotSupportedError',
+            'InvalidModificationError', 'TypeError', 'RTCError'].includes(error.name) ? error.name : '';
+        fallback(detail ? av1Stage + ' · ' + detail : av1Stage);
       } else if (error.status && error.status >= 400 && error.status < 500) {
         suppressAutoReconnect = true;
         clearAutoReconnect(true);

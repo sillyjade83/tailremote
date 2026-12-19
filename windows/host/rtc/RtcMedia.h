@@ -22,6 +22,7 @@ struct StreamStats {
     std::atomic_int captureFps{60};
     std::atomic_bool showCursor{false};
     std::atomic_bool forceKeyFrame{false};
+    std::atomic_bool av1Compatibility{false};
     std::atomic_int maxBitrate{50000000};
     std::atomic<VideoQuality> quality{VideoQuality::Auto};
     bool videoDebug = false; // Set before the capture worker starts.

@@ -80,6 +80,9 @@ typedef struct tailrtc_sdp_msection_s {
     tailrtc_sdp_dir_t direction;
 } tailrtc_sdp_msection_t;
 
+#define TAILRTC_AV1_LEVEL5_FMTP "profile=0;level-idx=12;tier=0"
+#define TAILRTC_AV1_LEVEL4_FMTP "profile=0;level-idx=8;tier=0"
+
 typedef struct tailrtc_sdp_offer_s {
     char remote_ufrag[257];
     char remote_pwd[257];
@@ -94,7 +97,7 @@ typedef struct tailrtc_sdp_offer_s {
     uint8_t rtx_pt;  /* 0 if RTX not offered for selected video_pt */
     char h264_profile_level_id[16];
     int h264_packetization_mode;
-    char video_fmtp[128]; /* raw fmtp for H.265 (or H.264) */
+    char video_fmtp[128]; /* selected video format parameters */
 
     int rtcp_mux;
     int fb_nack;
@@ -289,6 +292,9 @@ uint8_t tailrtc_rtp_sender_twcc_offset(const tailrtc_rtp_sender_t *sender);
 
 typedef uint8_t *(*tailrtc_rtp_acquire_buf_t)(void *ctx, size_t *out_cap);
 typedef int (*tailrtc_rtp_commit_buf_t)(void *ctx, size_t pkt_len);
+
+int tailrtc_av1_packetize_frame(tailrtc_rtp_sender_t *sender, const tailrtc_video_frame_t *frame,
+                              tailrtc_rtp_acquire_buf_t acquire, tailrtc_rtp_commit_buf_t commit, void *ctx);
 
 int tailrtc_h264_packetize_frame(tailrtc_rtp_sender_t *sender,
                                  const uint8_t *frame,

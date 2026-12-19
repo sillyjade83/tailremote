@@ -252,6 +252,21 @@ static void testSoftwareBgraToNv12Scaled() {
 }
 
 int main() {
+    const auto av1 = resolveAv1Limits("profile=0;level-idx=8;tier=0");
+    CHECK((fittedPixelSize(1440, 900, 30, av1) == PixelSize{1440, 900}));
+    CHECK((fittedPixelSize(1920, 1080, 30, av1) == PixelSize{1920, 1080}));
+    CHECK((fittedPixelSize(3840, 2160, 30, av1) == PixelSize{1920, 1080}));
+    const auto level5 = resolveAv1Limits("profile=0;level-idx=12;tier=0");
+    CHECK((fittedPixelSize(1440, 900, 30, level5) == PixelSize{1440, 900}));
+    CHECK((fittedPixelSize(2560, 1440, 30, level5) == PixelSize{2560, 1440}));
+    CHECK((fittedPixelSize(3840, 2160, 30, level5) == PixelSize{3840, 2160}));
+    CHECK((fittedPixelSize(2160, 3840, 30, level5, 3840, 3840) == PixelSize{2160, 3840}));
+    CHECK((fittedPixelSize(7680, 4320, 30, level5) == PixelSize{3840, 2160}));
+    CHECK((fittedPixelSize(3840, 2160, 30, level5, 1920, 1080) == PixelSize{1920, 1080}));
+    const auto legacy = resolveAv1Limits("profile=0;level-idx=5;tier=0");
+    CHECK((fittedPixelSize(1440, 900, 30, legacy) == PixelSize{1296, 810}));
+    CHECK(fittedPixelSize(1080, 1920, 30, av1).height == 1920);
+    CHECK(fittedPixelSize(1920, 1080, 30, resolveAv1Limits("profile=0")).width < 1920);
     testApple5kH264();
     testApple5kAnd6kHevc();
     testUltrawideAndStandardResolutions();

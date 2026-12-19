@@ -243,7 +243,8 @@ class SmokeHTTPHandler(http.server.SimpleHTTPRequestHandler):
             return
         if path == "/api/offer":
             self.offer_requests.append(body)
-            self._send_json({"sessionID": "smoke-1", "sdp": ""})
+            answer = "m=video 9 UDP/TLS/RTP/SAVPF 35\r\na=rtpmap:35 AV1/90000\r\n" if body.get("codec") == "AV1" else ""
+            self._send_json({"sessionID": "smoke-1", "sdp": answer})
             return
         if path.startswith("/api/displays/") and path.endswith("/mode"):
             post_gate = self.race_hooks.get("mode_post_gate")
