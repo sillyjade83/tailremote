@@ -1,3 +1,4 @@
+import { setFollowHostMute } from './audio.js';
 import { api } from './api.js';
 import { displayModeControls, getDisplayModeVersion, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
 import { t } from './i18n.js';
@@ -443,6 +444,34 @@ export function installPanels({
     };
     content.append(el('p', t('panel.streamModeDesc'), 'sub'));
     if (getHost()?.platform === 'windows') {
+      const supported = getHost().supportsFollowHostMute === true;
+      const row = selectField(content, t('panel.followHostMute'), supported
+        ? [['on', t('panel.on')], ['off', t('panel.off')]]
+        : [['na', t('panel.muteUnavailable')]], supported ? 'on' : 'na', async value => {
+          select.disabled = true;
+          error.hidden = true;
+          try {
+            await setFollowHostMute(getCurrent(), value === 'on', getCurrent);
+          } catch {
+            error.hidden = false;
+          } finally {
+            syncMute();
+          }
+        });
+      const error = el('p', t('panel.muteFailed'), 'sub');
+      error.hidden = true;
+      error.setAttribute('role', 'alert');
+      content.append(error);
+      const select = row.querySelector('select');
+      select.id = 'followHostMute';
+      function syncMute() {
+        const session = getCurrent();
+        select.disabled = !supported || !session?.id || Boolean(session.mutePending);
+        if (supported) select.value = session?.followHostMute === false ? 'off' : 'on';
+      }
+      syncMute();
+      // A previous panel may have closed before its POST completed.
+      getCurrent()?.mutePending?.then(syncMute, syncMute);
       selectField(content, t('panel.videoQuality'), [
         ['auto', t('panel.auto')], ['sharp', t('panel.sharp')], ['smooth', t('panel.smooth')],
       ], prefs.videoQuality, value => {

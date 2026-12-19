@@ -13,10 +13,12 @@ public:
     ~Loopback() { stop(); }
     bool start(PacketCallback onPacket);
     void stop();
+    void followHostMute(bool value) { followMute_.store(value); }
     bool running() const { return running_.load(std::memory_order_relaxed); }
 
 private:
     std::jthread thread_;
+    std::atomic_bool followMute_{true};
     std::atomic_bool running_{false};
 };
 } // namespace tv
