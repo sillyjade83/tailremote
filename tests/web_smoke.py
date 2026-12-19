@@ -1141,17 +1141,24 @@ def main() -> int:
             mobile("connection.style.display='none'; qualityButton.click()")
             if mobile("!videoCodec.options[1].disabled"):
                 previous = len(offer_requests)
-                mobile("""RTCPeerConnection.prototype.setRemoteDescription = function() {
+                mobile("""const originalPrefs = RTCRtpTransceiver.prototype.setCodecPreferences;
+                  RTCRtpTransceiver.prototype.setCodecPreferences = function(list) {
+                    if (list.some(c => c.mimeType === 'video/AV1')) throw new DOMException('', 'InvalidModificationError');
+                    return originalPrefs.call(this, list);
+                  };
+                  RTCPeerConnection.prototype.setRemoteDescription = function() {
                     if (this.localDescription.sdp.includes('AV1/90000')) return Promise.reject(Error('mock AV1 refusal'));
                     return Promise.resolve();
                   };
                   videoCodec.value='AV1'; videoCodec.dispatchEvent(new Event('change'))""")
                 wait_until(lambda: len(offer_requests) >= previous + 2, "No AV1 fallback")
                 first, second = offer_requests[previous:previous+2]
-                if (first["codec"] != "AV1" or "AV1/90000" not in first["sdp"] or "H264/90000" in first["sdp"]
+                if (first["codec"] != "AV1" or "AV1/90000" not in first["sdp"] or "H264/90000" not in first["sdp"]
                         or first["fps"] != 30 or second["codec"] != "H264" or "AV1/90000" in second["sdp"]):
                     raise RuntimeError("Wrong AV1 offer or H264 recovery")
-                print("PASS: Chromium AV1 offer and H264 fallback")
+                if not mobile("document.body.textContent.includes('AV1 → H.264 · remote-answer')"):
+                    raise RuntimeError("Missing AV1 negotiation diagnostic")
+                print("PASS: Chromium native AV1 offer after preference refusal and labelled H264 fallback")
             elif mobile("RTCRtpReceiver.getCapabilities('video').codecs.some(c=>c.mimeType==='video/AV1' && !c.sdpFmtpLine?.includes('profile=1'))"):
                 raise RuntimeError("AV1 unexpectedly disabled")
 

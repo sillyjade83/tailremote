@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { av1Available, av1Codecs, videoOffer, setViewerOffer } from '../web/codec.js';
+import { av1Available, av1Codecs, preferAv1, hasAv1Main, videoOffer, setViewerOffer } from '../web/codec.js';
 import { videoPolicy, videoReadout } from '../web/video-quality.js';
 
 const main = { mimeType: 'video/AV1', sdpFmtpLine: 'profile=0;level-idx=5;tier=0' };
@@ -22,39 +22,55 @@ test('AV1 requires a Windows host and WebRTC Main receiver', () => {
   assert.deepEqual(av1Codecs([main, high, { ...main, sdpFmtpLine: 'profile=0;bit-depth=10' }]), [main]);
 });
 
-test('AV1-only SDP retains RTX and unrelated media on initial and audio offers', () => {
+test('AV1 preserves the complete native SDP on initial and audio offers', () => {
   const audio = 'm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\n';
   const data = 'm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n';
   for (const suffix of [data, data + audio]) {
-    assert.equal(videoOffer(sdp + suffix, 'AV1'), video + '96 97\r\n' + streams + suffix);
+    assert.equal(videoOffer(sdp + suffix, 'AV1'), sdp + suffix);
     assert.doesNotMatch(videoOffer(sdp + suffix, 'H264'), /AV1/);
   }
   assert.throws(() => videoOffer(sdp.replace('profile=0', 'profile=2'), 'AV1'), /unavailable/);
 });
 
-test('higher AV1 receive level needs a smooth decoder and accepted local description', async () => {
+test('AV1 prioritizes Main without excluding sender codecs, even on decode-only receivers', () => {
+  const h264 = { mimeType: 'video/H264' }, rtx = { mimeType: 'video/rtx' };
+  const codecs = [h264, high, main, rtx];
+  let seen;
+  preferAv1({ setCodecPreferences(list) { seen = list; } }, codecs);
+  assert.deepEqual(seen, [main, h264, high, rtx]);
+  assert.equal(seen[0], main);
+  assert.equal(codecs[0], h264);
+  preferAv1({}, codecs);
+  preferAv1({ setCodecPreferences() { throw new DOMException('unsupported', 'InvalidModificationError'); } }, codecs);
+});
+
+test('AV1 keeps the advertised level even if MediaCapabilities reports smooth decode', async () => {
+  const offer = { type: 'offer', sdp };
+  let local;
+  const pc = { createOffer: async () => offer, setLocalDescription: async d => { local = d; } };
   const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
-  const display = { pixelWidth: 1920, pixelHeight: 1080 };
   try {
-    for (const smooth of [false, true]) {
-      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
-        mediaCapabilities: { decodingInfo: async () => ({ smooth, supported: true }) },
-      } });
-      const pc = { createOffer: async () => ({ type: 'offer', sdp }),
-        setLocalDescription: async d => { pc.sdp = d.sdp; } };
-      await setViewerOffer(pc, display, 30, 'AV1');
-      assert.equal(pc.sdp, smooth ? sdp.replace('idx=5', 'idx=8') : sdp);
-      pc.setLocalDescription = async d => {
-        if (d.sdp !== sdp) throw Error('unsupported');
-        pc.sdp = d.sdp;
-      };
-      await setViewerOffer(pc, display, 30, 'AV1');
-      assert.equal(pc.sdp, sdp);
-    }
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
+      mediaCapabilities: { decodingInfo: async () => ({ smooth: true, supported: true }) },
+    } });
+    await setViewerOffer(pc, { pixelWidth: 1920, pixelHeight: 1080 }, 30, 'AV1');
+    assert.equal(local, offer);
+    assert.equal(local.sdp, sdp);
   } finally {
     if (original) Object.defineProperty(globalThis, 'navigator', original);
     else delete globalThis.navigator;
   }
+});
+
+test('only active AV1 Main payloads count in the video section of an offer or answer', () => {
+  assert.ok(hasAv1Main('v=0\r\n' + sdp));
+  assert.ok(hasAv1Main(video + '35\n' + 'a=rtpmap:35 av1/90000\n'));
+  assert.ok(!hasAv1Main(sdp.replace('profile=0', 'bit-depth=10')));
+  assert.ok(!hasAv1Main(sdp.replace('video 9 ', 'video 0 ')));
+  assert.ok(!hasAv1Main(sdp.replace('96 97 98 99', '99')));
+  assert.ok(!hasAv1Main(sdp.replace('video', 'audio')));
+  assert.ok(!hasAv1Main(videoOffer(sdp, 'H264')));
+  assert.ok(!hasAv1Main(''));
 });
 
 test('AV1 presets bound CPU and bandwidth and report actual decoded frames', () => {
