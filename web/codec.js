@@ -178,16 +178,41 @@ export function preferAv1(transceiver, codecs) {
   }
 }
 
-export function hasAv1Main(sdp) {
+function av1MainPayloads(sdp) {
   const section = sdp?.split(/(?=^m=)/m).find(s => s.startsWith('m=video '));
-  if (!section || /^m=video\s+0\b|^a=inactive\b/m.test(section)) return false;
+  const main = new Map();
+  if (!section || /^m=video\s+0\b|^a=inactive\b/m.test(section)) return main;
   const pts = section.split(/\r?\n/, 1)[0].split(/\s+/).slice(3);
   const params = new Map();
   for (const [, pt, fmtp] of section.matchAll(/^a=fmtp:(\d+)[ \t]+(.+)$/gim)) params.set(pt, fmtp);
   for (const [, pt] of section.matchAll(/^a=rtpmap:(\d+)[ \t]+AV1\/90000\b/gim)) {
-    if (pts.includes(pt) && compatibleAv1(params.get(pt))) return true;
+    if (pts.includes(pt) && compatibleAv1(params.get(pt))) main.set(pt, params.get(pt));
   }
-  return false;
+  return main;
+}
+
+export function hasAv1Main(sdp) {
+  return av1MainPayloads(sdp).size > 0;
+}
+
+// Only change the AV1 Main receive ceiling in the signaled video section.
+// WebKit can omit fmtp entirely. Other browsers often use the default 3.1
+// (index 5). Keep lower explicit limits, higher levels and unrelated PTs.
+function offerAv1Level4(sdp, main) {
+  const sections = sdp.split(/(?=^m=)/m);
+  const index = sections.findIndex(section => section.startsWith('m=video '));
+  const eol = sdp.includes('\r\n') ? '\r\n' : '\n';
+  sections[index] = sections[index].split(eol).map(line => {
+    const match = /^a=(fmtp|rtpmap):(\d+)[ \t]+/i.exec(line);
+    if (!match || !main.has(match[2])) return line;
+    if (match[1].toLowerCase() === 'rtpmap') {
+      return main.get(match[2]) === undefined
+        ? line + eol + 'a=fmtp:' + match[2] + ' profile=0;level-idx=8;tier=0' : line;
+    }
+    if (!/\blevel-idx\s*=/i.test(line)) return line.replace(/;?$/, ';level-idx=8');
+    return line.replace(/\blevel-idx\s*=\s*5(?=\s*(?:;|$))/i, 'level-idx=8');
+  }).join(eol);
+  return sections.join('');
 }
 
 export function av1Available(host, receiver = globalThis.RTCRtpReceiver) {
@@ -215,7 +240,13 @@ export async function av1DecodeInfo(display) {
 export async function setViewerOffer(pc, display, fps, codec) {
   const offer = await pc.createOffer();
   const normalizedCodec = String(codec || 'auto').toUpperCase();
-  // AV1 uses the browser's native offer, including its actual receive level.
+  if (normalizedCodec === 'AV1') {
+    // Keep native local SDP for receive-only WebKit. An unavailable probe
+    // uses the existing first-frame compatibility retry as a safety net.
+    await pc.setLocalDescription(offer);
+    const info = await av1DecodeInfo(display);
+    return { av1Level4: info?.supported !== false };
+  }
   const wantH264 = normalizedCodec === 'AUTO' || normalizedCodec === 'H264';
   const wantH265 = normalizedCodec === 'AUTO' || normalizedCodec === 'H265' || normalizedCodec === 'HEVC';
   if ((!wantH264 && !wantH265) || !navigator.mediaCapabilities?.decodingInfo) {
@@ -363,10 +394,11 @@ export function h264Offer(sdp) {
   return videoOffer(sdp, 'H264');
 }
 
-export function videoOffer(sdp, codec) {
+export function videoOffer(sdp, codec, av1Level4 = false) {
   if (codec === 'AV1') {
-    if (!hasAv1Main(sdp)) throw new Error('AV1 Main unavailable');
-    return sdp;
+    const main = av1MainPayloads(sdp);
+    if (!main.size) throw new Error('AV1 Main unavailable');
+    return av1Level4 ? offerAv1Level4(sdp, main) : sdp;
   }
   return sdp.split(/(?=^m=)/m).map(section => {
     if (!section.startsWith('m=video ')) return section;

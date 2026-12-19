@@ -8,11 +8,11 @@
 int main() {
     std::string error;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "AV1 line %d: %s\n", __LINE__, error.c_str()); return 1; } } while (false)
-    for (int speed : {10, 11, 0}) {
+    struct Case { int w, h, speed; bool compatibility; };
+    const Case cases[] = {{1440, 900, 10, false}, {1920, 1080, 10, false},
+                          {360, 640, 11, false}, {1280, 720, 10, true}};
+    for (const auto& [w, h, speed, compatibility] : cases) {
         tv::Av1Encoder encoder;
-        const bool compatibility = speed == 0;
-        int w = compatibility ? 1280 : speed == 10 ? 1920 : 360;
-        int h = compatibility ? 720 : speed == 10 ? 1080 : 640;
         CHECK(encoder.open(w, h, 30, 4000000, speed, &error, compatibility));
         CHECK(encoder.settings().find(compatibility ? "mode=compat" : "mode=normal") != std::string::npos);
         aom_codec_ctx_t decoder{};

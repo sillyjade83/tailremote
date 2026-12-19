@@ -703,11 +703,12 @@ export function initSession({
       }
       if (prefs.audio) pc.addTransceiver('audio', { direction: 'recvonly' });
       av1Stage = 'local-offer';
-      await setViewerOffer(pc, streamGeometry, prefs.fps, codec);
+      const offerInfo = await setViewerOffer(pc, streamGeometry, prefs.fps, codec);
+      session.av1Level4 = offerInfo?.av1Level4;
       // The browser connects to the private UDP candidate in the host answer.
       if (generation !== version) return;
       av1Stage = 'no-AV1-Main';
-      const sdp = videoOffer(pc.localDescription.sdp, codec);
+      const sdp = videoOffer(pc.localDescription.sdp, codec, session.av1Level4);
       av1Stage = '';
       const request = {
         sdp,
@@ -748,6 +749,7 @@ export function initSession({
         fallback('host-no-AV1');
         return;
       }
+      session.av1Level4Accepted = codec === 'AV1' && /\blevel-idx=8\b/i.test(answer.sdp);
       av1Stage = 'remote-answer';
       await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
       av1Stage = '';

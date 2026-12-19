@@ -93,6 +93,18 @@ int main(void)
     CHECK(tailrtc_sdp_generate_answer(&ap, answer, sizeof(answer)) == 0);
     CHECK(strstr(answer, "a=rtpmap:96 AV1/90000\r\n") != NULL);
     CHECK(strstr(answer, "a=fmtp:96 profile=0\r\n") != NULL);
+    char level4[1024];
+    CHECK(strlen(av1) < sizeof(level4));
+    memcpy(level4, av1, strlen(av1) + 1);
+    char *idx = strstr(level4, "level-idx=5");
+    CHECK(idx != NULL);
+    for (char level = '8'; level <= '9'; ++level) {
+        idx[10] = level;
+        CHECK(tailrtc_sdp_parse_offer_ex(level4, "AV1", &offer) == 0);
+        CHECK(strcmp(offer.video_fmtp, "profile=0;level-idx=8;tier=0") == 0);
+        CHECK(tailrtc_sdp_generate_answer(&ap, answer, sizeof(answer)) == 0);
+        CHECK(strstr(answer, "a=fmtp:96 profile=0;level-idx=8;tier=0\r\n") != NULL);
+    }
     CHECK(tailrtc_sdp_parse_offer_ex(av1, "H264", &offer) == -2);
     CHECK(tailrtc_sdp_parse_offer_ex(k_sample_offer, "AV1", &offer) == 0);
     CHECK(offer.video_codec == TAILRTC_CODEC_H264);

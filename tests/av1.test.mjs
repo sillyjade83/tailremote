@@ -44,7 +44,7 @@ test('AV1 prioritizes Main without excluding sender codecs, even on decode-only 
   preferAv1({ setCodecPreferences() { throw new DOMException('unsupported', 'InvalidModificationError'); } }, codecs);
 });
 
-test('AV1 keeps the advertised level even if MediaCapabilities reports smooth decode', async () => {
+test('AV1 keeps local SDP native and requests Level 4.0 in signaling unless decoding is unsupported', async () => {
   const offer = { type: 'offer', sdp };
   let local;
   const pc = { createOffer: async () => offer, setLocalDescription: async d => { local = d; } };
@@ -53,12 +53,34 @@ test('AV1 keeps the advertised level even if MediaCapabilities reports smooth de
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
       mediaCapabilities: { decodingInfo: async () => ({ smooth: true, supported: true }) },
     } });
-    await setViewerOffer(pc, { pixelWidth: 1920, pixelHeight: 1080 }, 30, 'AV1');
+    const display = { pixelWidth: 1440, pixelHeight: 900 };
+    const settings = await setViewerOffer(pc, display, 30, 'AV1');
+    assert.equal(settings.av1Level4, true);
+    assert.equal(videoOffer(local.sdp, 'AV1', settings.av1Level4), sdp.replace('idx=5', 'idx=8'));
+    navigator.mediaCapabilities.decodingInfo = async () => ({ supported: false });
+    const unsupported = await setViewerOffer(pc, display, 30, 'AV1');
+    assert.equal(videoOffer(local.sdp, 'AV1', unsupported.av1Level4), sdp);
+    navigator.mediaCapabilities.decodingInfo = undefined;
+    assert.equal((await setViewerOffer(pc, display, 30, 'AV1')).av1Level4, true);
     assert.equal(local, offer);
     assert.equal(local.sdp, sdp);
   } finally {
     if (original) Object.defineProperty(globalThis, 'navigator', original);
     else delete globalThis.navigator;
+  }
+});
+
+test('Level 4.0 handles missing WebKit parameters and preserves other profiles and audio', () => {
+  const audio = 'm=audio 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 opus/48000/2\r\na=fmtp:96 stereo=1\r\n';
+  const bare = video + '35\r\na=rtpmap:35 AV1/90000\r\n';
+  const expected = bare + 'a=fmtp:35 profile=0;level-idx=8;tier=0\r\n';
+  assert.equal(videoOffer(bare + audio, 'AV1', true), expected + audio);
+  assert.equal(videoOffer(expected + audio, 'AV1', true), expected + audio);
+  assert.equal(videoOffer(sdp.replace(';level-idx=5', ''), 'AV1', true),
+    sdp.replace('level-idx=5;tier=0', 'tier=0;level-idx=8'));
+  for (const level of [0, 4, 8, 9, 12]) {
+    const native = sdp.replace('idx=5', 'idx=' + level);
+    assert.equal(videoOffer(native, 'AV1', true), native);
   }
 });
 
@@ -77,11 +99,12 @@ test('AV1 presets bound CPU and bandwidth and report actual decoded frames', () 
   const policy = videoPolicy({ codec: 'AV1' }, 120);
   assert.equal(policy.fps, 30);
   assert.equal(policy.maxBitrateMbps, 12);
-  assert.equal(videoPolicy({ codec: 'AV1', videoQuality: 'sharp' }).maxBitrateMbps, 16);
+  assert.equal(videoPolicy({ codec: 'AV1', videoQuality: 'sharp' }).maxBitrateMbps, 12);
   assert.equal(videoPolicy({ codec: 'AV1', dataSaver: true }).maxBitrateMbps, 3);
-  const report = new Map([['codec', { mimeType: 'video/AV1' }], ['video', { type: 'inbound-rtp', kind: 'video',
+  const report = new Map([['codec', { mimeType: 'video/AV1', sdpFmtpLine: 'profile=0;level-idx=8;tier=0' }], ['video', { type: 'inbound-rtp', kind: 'video',
     frameWidth: 1920, frameHeight: 1080, framesDecoded: 45, codecId: 'codec' }]]);
   const stats = videoReadout(report, null, {}, policy, { videoDebug: '[video] AV1 q64=21' });
   assert.match(stats, /AV1 1920×1080/);
+  assert.match(stats, /level 4\.0/);
   assert.match(stats, /q64=21/);
 });

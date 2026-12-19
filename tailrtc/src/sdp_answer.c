@@ -249,7 +249,8 @@ int tailrtc_sdp_generate_answer(const tailrtc_sdp_answer_params_t *params,
                 }
             } else if (offer->video_codec == TAILRTC_CODEC_AV1) {
                 if (append_fmt(out_buf, out_cap, &pos, "a=fmtp:%u %s\r\n", (unsigned)vpt,
-                               "profile=0") != 0)
+                               strcmp(offer->video_fmtp, TAILRTC_AV1_LEVEL4_FMTP) == 0
+                                   ? TAILRTC_AV1_LEVEL4_FMTP : "profile=0") != 0)
                     return -1;
             } else if (offer->video_fmtp[0] != '\0') {
                 char sanitized_fmtp[sizeof(offer->video_fmtp) + 16];
