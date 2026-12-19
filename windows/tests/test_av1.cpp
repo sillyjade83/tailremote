@@ -8,10 +8,13 @@
 int main() {
     std::string error;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "AV1 line %d: %s\n", __LINE__, error.c_str()); return 1; } } while (false)
-    for (int speed : {10, 11}) {
+    for (int speed : {10, 11, 0}) {
         tv::Av1Encoder encoder;
-        int w = speed == 10 ? 1920 : 360, h = speed == 10 ? 1080 : 640;
-        CHECK(encoder.open(w, h, 30, 4000000, speed, &error));
+        const bool compatibility = speed == 0;
+        int w = compatibility ? 1280 : speed == 10 ? 1920 : 360;
+        int h = compatibility ? 720 : speed == 10 ? 1080 : 640;
+        CHECK(encoder.open(w, h, 30, 4000000, speed, &error, compatibility));
+        CHECK(encoder.settings().find(compatibility ? "mode=compat" : "mode=normal") != std::string::npos);
         aom_codec_ctx_t decoder{};
         CHECK(aom_codec_dec_init(&decoder, aom_codec_av1_dx(), nullptr, 0) == AOM_CODEC_OK);
         const int pitch = w + 32;

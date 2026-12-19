@@ -38,13 +38,22 @@ VideoPipeline::VideoPipeline(Display display,
         auto sampleStart = epoch;
         uint64_t sampleBytes = 0;
         auto readPolicy = [&]() {
-            return EncoderPolicy{stats->quality.load(), stats->maxBitrate.load()};
+            EncoderPolicy policy{stats->quality.load(), stats->maxBitrate.load()};
+            policy.av1Compatibility = codec == VideoCodec::AV1 && stats->av1Compatibility.load();
+            if (policy.av1Compatibility) policy.ceiling = std::min(policy.ceiling, 5000000);
+            return policy;
         };
 
         auto targetSizeFor = [&](const Display& d, int fps) -> PixelSize {
             const int nativeW = std::max(2, static_cast<int>(std::max<LONG>(0, d.bounds.right - d.bounds.left)));
             const int nativeH = std::max(2, static_cast<int>(std::max<LONG>(0, d.bounds.bottom - d.bounds.top)));
-            return fittedPixelSize(nativeW, nativeH, fps, fitPolicy.limits, fitPolicy.maxWidth, fitPolicy.maxHeight);
+            auto limits = fitPolicy.limits;
+            if (codec == VideoCodec::AV1 && stats->av1Compatibility.load()) {
+                // Respect smaller negotiated levels and portrait displays.
+                limits.maxDimension = std::min(limits.maxDimension, 1280);
+                limits.maxBlocksPerFrame = std::min<int64_t>(limits.maxBlocksPerFrame, 1280 * 720);
+            }
+            return fittedPixelSize(nativeW, nativeH, fps, limits, fitPolicy.maxWidth, fitPolicy.maxHeight);
         };
 
         auto refreshDisplay = [&]() -> bool {
@@ -146,7 +155,8 @@ VideoPipeline::VideoPipeline(Display display,
 
                 if (pendingSwitch) {
                     const int initFps = std::max(1, stats->captureFps.load(std::memory_order_relaxed));
-                    const int initRate = std::max(300000, targetBitrate_.load(std::memory_order_relaxed));
+                    int initRate = std::max(300000, targetBitrate_.load(std::memory_order_relaxed));
+                    if (openedPolicy.av1Compatibility) initRate = std::min(initRate, openedPolicy.ceiling);
                     const auto targetSize = targetSizeFor(*pendingSwitch, initFps);
                     std::string switchErr;
                     desktop = Desktop::create(*pendingSwitch, &switchErr, targetSize.width, targetSize.height);

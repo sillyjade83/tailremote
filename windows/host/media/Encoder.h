@@ -18,6 +18,7 @@ enum class VideoQuality { Auto, Sharp, Smooth };
 struct EncoderPolicy {
     VideoQuality quality = VideoQuality::Auto;
     int ceiling = 50000000;
+    bool av1Compatibility = false;
     bool operator==(const EncoderPolicy&) const = default;
 };
 

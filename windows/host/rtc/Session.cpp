@@ -145,6 +145,11 @@ void Session::onDataChannelMessageCb(void* ud, const uint8_t* data, size_t len) 
             return;
         }
         std::string_view msg(reinterpret_cast<const char*>(data), len);
+        if (msg == "av1-compatibility") {
+            // One-way for this connection. Only the AV1 pipeline observes it.
+            self->stats->av1Compatibility.store(true, std::memory_order_release);
+            return;
+        }
         if (msg == "request-keyframe") {
             const uint64_t now = GetTickCount64();
             uint64_t prev = self->lastKeyframeReqMs_.load(std::memory_order_relaxed);

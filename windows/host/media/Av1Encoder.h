@@ -14,7 +14,7 @@ public:
     Av1Encoder(const Av1Encoder&) = delete;
     ~Av1Encoder();
 
-    bool open(int width, int height, int fps, int bps, int speed, std::string* error);
+    bool open(int width, int height, int fps, int bps, int speed, std::string* error, bool compatibility = false);
     bool encode(const uint8_t* nv12, size_t pitch, uint32_t timestamp90k, bool forceKey,
                 int bps, std::string* error);
     std::string settings() const;
@@ -27,6 +27,7 @@ private:
     aom_codec_ctx_t ctx_{};
     aom_codec_enc_cfg_t config_{};
     aom_image_t* image_ = nullptr;
+    bool compatibility_ = false;
     int speed_ = 10;
     unsigned frameMs_ = 0;
     int64_t timeMs_ = 0;

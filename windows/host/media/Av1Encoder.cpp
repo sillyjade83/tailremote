@@ -21,7 +21,7 @@ bool Av1Encoder::fail(const char* operation, aom_codec_err_t code, std::string* 
     return false;
 }
 
-bool Av1Encoder::open(int w, int h, int fps, int bps, int speed, std::string* error) {
+bool Av1Encoder::open(int w, int h, int fps, int bps, int speed, std::string* error, bool compatibility) {
     if (ctx_.iface || w <= 0 || h <= 0 || ((w | h) & 1) || fps <= 0 || bps <= 0)
         return fail("configuration", AOM_CODEC_INVALID_PARAM, error);
     auto* codec = aom_codec_av1_cx();
@@ -54,7 +54,8 @@ bool Av1Encoder::open(int w, int h, int fps, int bps, int speed, std::string* er
     rc = aom_codec_enc_init(&ctx_, codec, &c, 0);
     if (rc != AOM_CODEC_OK) return fail("init", rc, error);
 
-    speed_ = std::clamp(speed, 7, 11);
+    compatibility_ = compatibility;
+    speed_ = compatibility ? 10 : std::clamp(speed, 7, 11);
     const unsigned logThreads = std::bit_width(c.g_threads) - 1;
     unsigned cols = (logThreads + 1) / 2, rows = logThreads / 2;
     if (h > w) std::swap(cols, rows);
@@ -63,38 +64,41 @@ bool Av1Encoder::open(int w, int h, int fps, int bps, int speed, std::string* er
     if (rc != AOM_CODEC_OK) return fail(#id, rc, error); \
 } while (false)
     SET_AV1(AOME_SET_CPUUSED, speed_);
-    SET_AV1(AV1E_SET_TILE_COLUMNS, cols);
-    SET_AV1(AV1E_SET_TILE_ROWS, rows);
     SET_AV1(AV1E_SET_ROW_MT, c.g_threads > 1);
-    if (c.g_threads > 4) SET_AV1(AV1E_SET_SUPERBLOCK_SIZE, AOM_SUPERBLOCK_SIZE_64X64);
     SET_AV1(AV1E_SET_MATRIX_COEFFICIENTS, AOM_CICP_MC_BT_709);
     SET_AV1(AV1E_SET_COLOR_RANGE, AOM_CR_STUDIO_RANGE);
     SET_AV1(AV1E_SET_TUNE_CONTENT, AOM_CONTENT_SCREEN);
-    SET_AV1(AV1E_SET_AQ_MODE, 3);
-    SET_AV1(AV1E_SET_ENABLE_PALETTE, 1);
-    SET_AV1(AV1E_SET_ENABLE_INTRABC, 0);
-    SET_AV1(AV1E_SET_ENABLE_TPL_MODEL, 0);
-    SET_AV1(AV1E_SET_DELTAQ_MODE, 0);
-    SET_AV1(AV1E_SET_ENABLE_ORDER_HINT, 0);
-    SET_AV1(AV1E_SET_ENABLE_OBMC, 0);
-    SET_AV1(AV1E_SET_ENABLE_WARPED_MOTION, 0);
-    SET_AV1(AV1E_SET_ENABLE_GLOBAL_MOTION, 0);
-    SET_AV1(AV1E_SET_ENABLE_REF_FRAME_MVS, 0);
-    SET_AV1(AV1E_SET_ENABLE_CFL_INTRA, 0);
-    SET_AV1(AV1E_SET_ENABLE_SMOOTH_INTRA, 0);
-    SET_AV1(AV1E_SET_ENABLE_ANGLE_DELTA, 0);
-    SET_AV1(AV1E_SET_ENABLE_FILTER_INTRA, 0);
-    SET_AV1(AV1E_SET_INTRA_DEFAULT_TX_ONLY, 1);
-    SET_AV1(AV1E_SET_ENABLE_CDEF, 1);
-    SET_AV1(AV1E_SET_NOISE_SENSITIVITY, 0);
-    SET_AV1(AV1E_SET_ENABLE_PAETH_INTRA, 0);
-    SET_AV1(AV1E_SET_ENABLE_QM, 0);
-    SET_AV1(AV1E_SET_ENABLE_RECT_PARTITIONS, 0);
-    SET_AV1(AV1E_SET_ENABLE_RESTORATION, 0);
-    SET_AV1(AV1E_SET_ENABLE_SMOOTH_INTERINTRA, 0);
-    SET_AV1(AV1E_SET_ENABLE_TX64, 0);
-    SET_AV1(AV1E_SET_MAX_REFERENCE_FRAMES, 3);
-    SET_AV1(AV1E_SET_CDF_UPDATE_MODE, 2);
+    // Recovery keeps libaom's default coding tools and a single tile.
+    if (!compatibility) {
+        SET_AV1(AV1E_SET_TILE_COLUMNS, cols);
+        SET_AV1(AV1E_SET_TILE_ROWS, rows);
+        if (c.g_threads > 4) SET_AV1(AV1E_SET_SUPERBLOCK_SIZE, AOM_SUPERBLOCK_SIZE_64X64);
+        SET_AV1(AV1E_SET_AQ_MODE, 3);
+        SET_AV1(AV1E_SET_ENABLE_PALETTE, 1);
+        SET_AV1(AV1E_SET_ENABLE_INTRABC, 0);
+        SET_AV1(AV1E_SET_ENABLE_TPL_MODEL, 0);
+        SET_AV1(AV1E_SET_DELTAQ_MODE, 0);
+        SET_AV1(AV1E_SET_ENABLE_ORDER_HINT, 0);
+        SET_AV1(AV1E_SET_ENABLE_OBMC, 0);
+        SET_AV1(AV1E_SET_ENABLE_WARPED_MOTION, 0);
+        SET_AV1(AV1E_SET_ENABLE_GLOBAL_MOTION, 0);
+        SET_AV1(AV1E_SET_ENABLE_REF_FRAME_MVS, 0);
+        SET_AV1(AV1E_SET_ENABLE_CFL_INTRA, 0);
+        SET_AV1(AV1E_SET_ENABLE_SMOOTH_INTRA, 0);
+        SET_AV1(AV1E_SET_ENABLE_ANGLE_DELTA, 0);
+        SET_AV1(AV1E_SET_ENABLE_FILTER_INTRA, 0);
+        SET_AV1(AV1E_SET_INTRA_DEFAULT_TX_ONLY, 1);
+        SET_AV1(AV1E_SET_ENABLE_CDEF, 1);
+        SET_AV1(AV1E_SET_NOISE_SENSITIVITY, 0);
+        SET_AV1(AV1E_SET_ENABLE_PAETH_INTRA, 0);
+        SET_AV1(AV1E_SET_ENABLE_QM, 0);
+        SET_AV1(AV1E_SET_ENABLE_RECT_PARTITIONS, 0);
+        SET_AV1(AV1E_SET_ENABLE_RESTORATION, 0);
+        SET_AV1(AV1E_SET_ENABLE_SMOOTH_INTERINTRA, 0);
+        SET_AV1(AV1E_SET_ENABLE_TX64, 0);
+        SET_AV1(AV1E_SET_MAX_REFERENCE_FRAMES, 3);
+        SET_AV1(AV1E_SET_CDF_UPDATE_MODE, 2);
+    }
 #undef SET_AV1
     image_ = aom_img_alloc(nullptr, AOM_IMG_FMT_I420, w, h, 32);
     return image_ || fail("image", AOM_CODEC_MEM_ERROR, error);
@@ -147,6 +151,7 @@ bool Av1Encoder::encode(const uint8_t* nv12, size_t pitch, uint32_t timestamp90k
 
 std::string Av1Encoder::settings() const {
     return "rc=CBR kbps=" + std::to_string(config_.rc_target_bitrate) + " speed=" + std::to_string(speed_) +
-        " threads=" + std::to_string(config_.g_threads) + " q64=" + std::to_string(quantizer) + " range=10-50";
+        " threads=" + std::to_string(config_.g_threads) + " q64=" + std::to_string(quantizer) + " range=10-50" +
+        (compatibility_ ? " mode=compat" : " mode=normal");
 }
 }

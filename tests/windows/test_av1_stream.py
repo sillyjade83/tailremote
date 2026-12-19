@@ -18,6 +18,11 @@ from e2e.smoke.web_harness import find_chrome, launch_chrome
 WATCH = """
 window.RTCPeerConnection = class extends RTCPeerConnection {
   constructor(...args) { super(...args); window.peer = this; }
+  createDataChannel(label, options) {
+    const channel = super.createDataChannel(label, options);
+    if (label === 'input') this.control = channel;
+    return channel;
+  }
 };
 window.sampleVideo = async () => {
   const pc = window.peer;
@@ -66,7 +71,21 @@ def probe(cdp, origin):
                 break
         else:
             raise RuntimeError(f'{codec} playback failed {stats}')
-    return f'PASS - packaged H264 to AV1 stream {stats}'
+    # Exercise the same in-place recovery request a stalled receiver sends.
+    decoded = stats['decoded']
+    for _ in range(40):
+        if js("peer.control?.readyState === 'open'"):
+            break
+        time.sleep(0.1)
+    js("window.initialPeer = peer; peer.control.send('av1-compatibility')")
+    for _ in range(60):
+        time.sleep(0.25)
+        stats = js('window.sampleVideo()')
+        if (stats.get('decoded', 0) >= decoded + 3 and stats.get('codec') == 'video/AV1'
+                and js("peer === initialPeer && peer.control.readyState === 'open' && "
+                       "document.querySelector('#videoDebug')?.textContent.includes('mode=compat')")):
+            return f'PASS - packaged H264 to AV1 and in-place compatibility stream {stats}'
+    raise RuntimeError(f'AV1 compatibility stream failed {stats}')
 
 
 def check(host):

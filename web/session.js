@@ -143,6 +143,23 @@ export function createHevcFallbackTracker() {
   };
 }
 
+export function tryAv1Compatibility(session, diag) {
+  if (session.codec !== 'AV1' || session.av1Retry || !(diag?.packetsReceived > 0) ||
+      (diag.framesDecoded != null && diag.framesDecoded !== 0)) return false;
+  if (!session.sendRaw('av1-compatibility')) return false;
+  session.av1Retry = av1StartupStats(diag);
+  return true;
+}
+
+export function av1StartupStats(diag) {
+  if (!diag) return 'no RTP stats';
+  const count = n => Number.isFinite(n) ? n : '?';
+  return 'packets ' + count(diag.packetsReceived) + ' lost ' + count(diag.packetsLost)
+    + ' frames ' + count(diag.framesReceived) + ' decoded ' + count(diag.framesDecoded)
+    + ' keys ' + count(diag.keyFramesDecoded) + ' PLI ' + count(diag.pliCount)
+    + ' NACK ' + count(diag.nackCount);
+}
+
 export async function readInboundVideoDiag(pc) {
   try {
     const stats = await pc.getStats();
@@ -151,10 +168,13 @@ export async function readInboundVideoDiag(pc) {
       if (report.type === 'inbound-rtp' && (report.kind === 'video' || report.mediaType === 'video')) {
         const codec = report.codecId ? stats.get?.(report.codecId)?.mimeType || '' : '';
         return {
-          framesDecoded: Number(report.framesDecoded || 0),
-          framesReceived: Number(report.framesReceived || 0),
-          packetsReceived: Number(report.packetsReceived || 0),
-          packetsLost: Number(report.packetsLost || 0),
+          framesDecoded: report.framesDecoded,
+          framesReceived: report.framesReceived,
+          packetsReceived: report.packetsReceived,
+          packetsLost: report.packetsLost,
+          keyFramesDecoded: report.keyFramesDecoded,
+          pliCount: report.pliCount,
+          nackCount: report.nackCount,
           codec,
         };
       }
@@ -500,9 +520,9 @@ export function initSession({
           }
           const diagBefore = await readInboundVideoDiag(pc);
           if (current !== session || firstFrameReady || document.visibilityState !== 'visible' || suppressAutoReconnect) return;
-          const keyframeRequested = (!diagBefore || diagBefore.framesDecoded === 0) &&
+          const keyframeRequested = (!diagBefore?.framesDecoded) &&
             Boolean(session.sendRaw('request-keyframe'));
-          if (!keyframeRequested && (!diagBefore || diagBefore.framesDecoded === 0) && channel.readyState !== 'open') {
+          if (!keyframeRequested && (!diagBefore?.framesDecoded) && channel.readyState !== 'open') {
             channel.addEventListener('open', () => {
               if (current === session && !firstFrameReady) session.sendRaw('request-keyframe');
             }, { once: true });
@@ -521,11 +541,19 @@ export function initSession({
             if (current !== session || firstFrameReady || document.visibilityState !== 'visible' || suppressAutoReconnect) return;
             const hostCodecs = Array.isArray(getHost()?.codecs) ? getHost().codecs : [];
             const hostSupportsH264 = hostCodecs.length === 0 || hostCodecs.includes('H264');
-            if (codec === 'AV1' && hostSupportsH264 && !isStreamReady()) {
-              fallback('first-frame' + (diagAfter
-                ? ' · packets ' + diagAfter.packetsReceived + ' · decoded ' + diagAfter.framesDecoded
-                : ' · no RTP stats'));
-              return;
+            if (codec === 'AV1' && !isStreamReady()) {
+              // One in-place restart after the normal keyframe request. Reuse
+              // this session's guarded watchdog so retirement cancels it.
+              if (tryAv1Compatibility(session, diagAfter)) {
+                getTransfer()?.showToast('AV1 · compat · ≤720p', 3500);
+                scheduleFirstFrameWatchdog();
+                return;
+              }
+              if (hostSupportsH264) {
+                const reason = session.av1Retry ? 'first-frame (compat)' : 'first-frame';
+                fallback(reason + ' · ' + av1StartupStats(diagAfter));
+                return;
+              }
             }
             if (hevcTracker.record({
               diagBefore,
