@@ -65,6 +65,9 @@ def main() -> int:
             raise RuntimeError("Viewer endpoint and VERSION disagree")
         subprocess.run([sys.executable, str(MINIFY_SCRIPT), str(web_dir)], check=True)
 
+        if json.loads((web_dir / "version.json").read_text()) != identity:
+            raise RuntimeError("Minification changed the stamped version")
+
         status_state = dict(MOCK_STATUS)
         mode_requests: list[tuple[str, dict[str, Any]]] = []
         offer_requests: list[dict[str, Any]] = []
@@ -631,6 +634,18 @@ def main() -> int:
             }, session_id=session_id)
             cdp.call("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 5}, session_id=session_id)
             cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source": """
+              // Deny the first preference read. The next reload uses actual storage.
+              if (!sessionStorage.getItem('deniedQuickRead')) {
+                const read = Storage.prototype.getItem;
+                Storage.prototype.getItem = function(key) {
+                  if (key === 'tailremote.quickKeyBar') {
+                    sessionStorage.setItem('deniedQuickRead', '1');
+                    Storage.prototype.getItem = read;
+                    throw new Error('storage unavailable');
+                  }
+                  return read.call(this, key);
+                };
+              }
               window.framesSent = [];
               const create = RTCPeerConnection.prototype.createDataChannel;
               RTCPeerConnection.prototype.createDataChannel = function(label, options) {
@@ -678,6 +693,8 @@ def main() -> int:
                 touch("End")
 
             wait_until(lambda: mobile("window.framesSent?.some(m => m.type === 'InputHello')"), "Missing input hello")
+            if not mobile("quickHandle.disabled && quickKeys.hidden && quickHandle.getAttribute('aria-label')"):
+                raise RuntimeError("Quick keys enabled before capability negotiation")
             mobile("""connection.style.display = 'none';
               const video = document.querySelector('#screen');
               Object.defineProperties(video, {videoWidth:{value:1440}, videoHeight:{value:900}});
@@ -698,6 +715,52 @@ def main() -> int:
             mobile("panel.close()")
             if version not in about or identity['build'] not in about:
                 raise RuntimeError(f"Viewer build mismatch {about!r}")
+            if not mobile("sessionStorage.getItem('deniedQuickRead') && quickKeys.hidden"):
+                raise RuntimeError("Storage read failure did not default to collapsed")
+
+            def check_quick_bounds(opened=True):
+                wait_until(lambda: mobile("""(() => {
+                  const row = quickKeyBar.getBoundingClientRect();
+                  const handle = quickHandle.getBoundingClientRect();
+                  const toggle = keyboardSwitch.getBoundingClientRect();
+                  const bottom = (keyboardDeck.hidden ? viewer.getBoundingClientRect().bottom
+                    : keyboardDeck.getBoundingClientRect().top);
+                  const clear = toggle.bottom <= handle.top || toggle.right <= handle.left ||
+                    toggle.left >= handle.right || toggle.top >= handle.bottom;
+                  return quickKeys.hidden === """ + ('false' if opened else 'true') + """ &&
+                    Math.abs(row.bottom - bottom) < 1 &&
+                    Math.abs(stage.getBoundingClientRect().bottom - (quickKeys.hidden ? bottom : row.top)) < 1 &&
+                    handle.width >= 44 && handle.height >= 44 && clear &&
+                    (quickKeys.hidden || (toggle.bottom <= row.top && [...quickKeys.children].every(key => {
+                      const r = key.getBoundingClientRect();
+                      return r.height >= 44 && r.right <= handle.left && r.left >= 0 &&
+                        key.getAttribute('aria-label') && key.scrollWidth <= key.clientWidth;
+                    })));
+                })()"""), "Quick key bar stacking or hit area incorrect")
+
+            check_quick_bounds(False)
+            if not mobile("""quickKeys.children.length === 5 && quickKeys.querySelectorAll('svg').length === 3 &&
+                [...quickKeys.children].map(k => k.dataset.code).join() === 'ArrowLeft,ArrowRight,Space,PageUp,PageDown' &&
+                document.elementFromPoint(100, innerHeight - 25) === stage"""):
+                raise RuntimeError("Quick key row or collapsed touch target incorrect")
+            tap("#quickHandle")
+            check_quick_bounds()
+            if not mobile("""quickKeys.children[2].offsetWidth >= 1.9 * quickKeys.children[0].offsetWidth &&
+                localStorage.getItem('tailremote.quickKeyBar') === '1'"""):
+                raise RuntimeError("Quick key widths or preference incorrect")
+            touch("Start", center("#quickKeys button:last-child"))
+            if not mobile("quickKeys.lastChild.classList.contains('pressed') && framesSent.at(-1).op === 5"):
+                raise RuntimeError("Quick key did not activate on contact")
+            mobile("quickHandle.click()")
+            touch("End")
+            check_quick_bounds(False)
+            if not mobile("!quickKeys.querySelector('.pressed') && framesSent.at(-1).op === 6"):
+                raise RuntimeError("Quick key survived collapse")
+            mobile("""const save = Storage.prototype.setItem;
+              Storage.prototype.setItem = () => { throw new Error('storage unavailable') };
+              quickHandle.click(); Storage.prototype.setItem = save""")
+            check_quick_bounds()
+            tap("#quickHandle")
             # Keep the real keyboard and mode controls in the cleanup path.
             if not mobile("""getComputedStyle(trackpadDebug).pointerEvents === 'none' &&
                 getComputedStyle(stage).userSelect === 'none' &&
@@ -766,6 +829,15 @@ def main() -> int:
             touch("End")
             if not mobile("!keyboardDeck.hidden && framesSent.at(-1).action === 'cancel'"):
                 raise RuntimeError("Opening keyboard did not cancel active touch")
+            tap("#quickHandle")
+            check_quick_bounds()
+            tap("#physicalKeys [data-code=ShiftLeft]")
+            tap("#quickKeys button")
+            if not mobile("""framesSent.slice(-4).every((m,i) =>
+                m.op === (i < 2 ? 5 : 6) && m.code === (i === 0 || i === 3 ? 'ShiftLeft' : 'ArrowLeft')) &&
+                !physicalKeys.querySelector('[data-modifier=one-shot]')"""):
+                raise RuntimeError("Shared quick key chord incorrect")
+            tap("#quickHandle")
             before_chord = mobile("framesSent.filter(m => m.type === 'TouchInput').length")
             ctrl = '#physicalKeys [data-code="ControlLeft"]'
             mod = '[data-code="ShiftLeft"]'
@@ -866,6 +938,7 @@ def main() -> int:
             tap(right)
             if not mobile("!!physicalKeys.querySelector('[data-code=Numpad5]')"):
                 raise RuntimeError("Unshifted keypad did not return")
+            tap("#quickHandle")
             for width, height in [(320, 568), (568, 320), (360, 780)]:
                 cdp.call("Emulation.setDeviceMetricsOverride", {
                     "width": width, "height": height, "deviceScaleFactor": 1, "mobile": True,
@@ -881,6 +954,19 @@ def main() -> int:
                         r.bottom <= innerHeight && key.title && key.getAttribute('aria-label');
                     });
                 })()"""), "Keyboard or toggle out of bounds after rotation")
+                check_quick_bounds(height > 320)
+                if not mobile("localStorage.getItem('tailremote.quickKeyBar') === '1'"):
+                    raise RuntimeError("Rotation overwrote quick key preference")
+            # Reduce the usable viewport while a repeatable key is captured.
+            touch("Start", center("#quickKeys button:last-child"))
+            mobile("""Object.defineProperty(visualViewport, 'height', {configurable:true,value:470});
+              visualViewport.dispatchEvent(new Event('resize'))""")
+            check_quick_bounds(False)
+            if not mobile("quickHandle.disabled && framesSent.at(-1).op === 6 && !quickKeys.querySelector('.pressed')"):
+                raise RuntimeError("Automatic collapse left a key down")
+            touch("End")
+            mobile("delete visualViewport.height; visualViewport.dispatchEvent(new Event('resize'))")
+            check_quick_bounds()
             tap('[data-code="NumpadEnter"]')
             if not mobile("framesSent.at(-1).op === 6 && framesSent.at(-1).code === 'NumpadEnter'"):
                 raise RuntimeError("Numpad Enter was not a physical key")
@@ -893,13 +979,14 @@ def main() -> int:
                   const root = viewer.getBoundingClientRect();
                   const bar = keyboardDeck.getBoundingClientRect();
                   const surface = stage.getBoundingClientRect();
+                  const quick = quickKeyBar.getBoundingClientRect();
                   const video = document.getElementById('screen').getBoundingClientRect();
                   return viewportDebug.textContent.includes('offsetTop') &&
                     getComputedStyle(viewportDebug).pointerEvents === 'none' &&
                     Math.abs(root.top - visualViewport.offsetTop) < 1 &&
                     Math.abs(root.height - visualViewport.height) < 1 &&
                     Math.abs(bar.bottom - root.bottom) < 1 &&
-                    Math.abs(surface.bottom - bar.top) < 1 && video.bottom >= surface.bottom - 1;
+                    Math.abs(surface.bottom - quick.top) < 1 && Math.abs(quick.bottom - bar.top) < 1 && video.bottom >= surface.bottom - 1;
                 })()"""), "Viewport, video, stage and text bar do not meet")
 
             check_text_bounds()
@@ -928,6 +1015,16 @@ def main() -> int:
                 && document.activeElement === localDraft"""):
                 raise RuntimeError("Empty draft must send one complete remote return")
             cdp.call("Input.imeSetComposition", {"text": "中文", "selectionStart": 2, "selectionEnd": 2}, session_id=session_id)
+            mobile("""window.quickTest = { draft: localDraft.value, count: framesSent.length, ends: 0 };
+              localDraft.addEventListener('compositionend', () => quickTest.ends++, {once:true})""")
+            tap("#quickHandle")
+            tap("#quickHandle")
+            tap("#quickKeys button")
+            if not mobile("""document.activeElement === localDraft && localDraft.value === quickTest.draft &&
+                !quickTest.ends && framesSent.length === quickTest.count + 2 &&
+                framesSent.slice(-2).every((m,i) => m.op === 5+i)"""):
+                raise RuntimeError("Quick key disturbed composition or leaked a pointer event")
+            tap("#quickHandle")
             mobile("draftEnter.click()")
             if not mobile("!keyboardStatus.hidden && !framesSent.some(m => m.type === 'TextInput')"):
                 raise RuntimeError("IME composition must stay local")
@@ -986,11 +1083,14 @@ def main() -> int:
                 raise RuntimeError("Dragging the switch toggled the keyboard")
             tap("#keyboardSwitch")
             wait_until(lambda: mobile("!keyboardDeck.hidden"), "Keyboard did not reopen")
+            tap("#quickHandle")
+            check_quick_bounds()
             mobile("framesSent.length = 0")
             cdp.call("Page.reload", session_id=session_id)
             wait_until(lambda: mobile("window.framesSent?.some(m => m.type === 'InputHello')"), "No hello after reload")
             wait_until(lambda: mobile("!keyboardDeck.hidden") and center("#keyboardSwitch")[0] < 80,
                        "Lost keyboard visibility or session position on reload")
+            check_quick_bounds()
             mobile("connection.style.display='none'; reply({type:'InputCapabilities',keys:true,text:false})")
             if not mobile("""!keyboardStatus.hidden && physicalKeys.querySelector('[data-action=compose]').disabled &&
                 !physicalKeys.querySelector('[data-code=KeyA]').disabled"""):
@@ -1008,7 +1108,8 @@ def main() -> int:
             if mobile("physicalKeys.querySelector('[data-modifier][aria-pressed=true]') !== null"):
                 raise RuntimeError("Modifier survived input channel loss")
             mobile("connection.style.display='none'; reply({type:'InputCapabilities',keys:false,text:true,maxBytes:768})")
-            if not mobile("""!keyboardStatus.hidden && !physicalKeys.querySelector('[data-action=compose]').disabled &&
+            if not mobile("""quickHandle.disabled && [...quickKeys.children].every(k => k.disabled) &&
+                !keyboardStatus.hidden && !physicalKeys.querySelector('[data-action=compose]').disabled &&
                 physicalKeys.querySelector('[data-code=KeyA]').disabled"""):
                 raise RuntimeError("Text-only host controls incorrectly enabled")
             tap('[data-action="compose"]')

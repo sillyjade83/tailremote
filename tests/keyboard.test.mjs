@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { draftAction, keyboardLayout, viewerLayout } from '../web/keyboard.js';
+import { createHash } from 'node:crypto';
+import { draftAction, keyboardLayout, quickKeyLayout, viewerLayout } from '../web/keyboard.js';
 
 // One cell per half-key. Check the physical positions as well as the codes,
 // including the empty areas and the lower halves of the tall keypad keys.
@@ -232,4 +233,26 @@ test('Fn faces switch exactly eleven keypad codes to dedicated navigation', () =
     assert.equal(code, before === 'NumpadDecimal' ? 'Delete' : /^Numpad\d$/.test(before)
       ? map[Number(before.slice(6))] : before);
   });
+});
+
+test('original normal, shifted and function layouts match the previous release', () => {
+  const layouts = [false, true].flatMap(fn => [false, true].map(shift => keyboardLayout(fn, shift)));
+  assert.equal(createHash('sha256').update(JSON.stringify(layouts)).digest('hex'),
+    'f1f4dd753a4af950fbd06661d10dd830ddd7230f897cbb8a1192fccb5e321c15');
+});
+
+test('Quick key bar shares one visual inset across rotation, layers, IME and dismissal', () => {
+  for (const [height, offsetTop, deck, row, open] of [
+    [812, 0, 0, 81, true], [812, 0, 282, 50, true], [812, 0, 300, 50, true],
+    [356.5, 91.5, 52, 50, true], [320, 0, 168, 50, false], [150, 64, 52, 50, false],
+    [500, 10, 250, 50, true], [499, 10, 250, 50, false], [812, 0, 52, 50, true],
+  ]) {
+    const vv = viewerLayout({ innerHeight: 812, visualViewport: { height, offsetTop, pageTop: 150 } });
+    const state = quickKeyLayout(vv.height, deck, row, true);
+    assert.equal(state.open, open);
+    const stageBottom = vv.top + vv.height - state.inset;
+    assert.equal(stageBottom + (open ? row : 0), offsetTop + height - deck);
+    assert.equal(quickKeyLayout(height, deck, row, false).inset, deck);
+  }
+  assert.equal(quickKeyLayout(180, 52, 50, true, 100).open, false);
 });

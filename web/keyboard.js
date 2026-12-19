@@ -1,3 +1,4 @@
+import { legacyInput } from './input-protocol.js';
 import { isTapModifier } from './input.js';
 import { onLanguageChange, t } from './i18n.js';
 
@@ -128,28 +129,42 @@ function drawKey(button, name, platform, legend, keypadNavigation = false) {
   button.classList.toggle('compactLegend', button.textContent.length > 2);
 }
 
-export function bindKeys(deck, input) {
+export function bindKeys(deck, input, quickBar) {
   const pointers = new Map();
   function reset() {
     for (const { key } of pointers.values()) key.classList.remove('pressed');
     pointers.clear();
   }
   input.onKeysReleased = reset;
-  deck.addEventListener('pointerdown', event => {
+  function start(event) {
+    const quick = event.currentTarget === quickBar;
+    if (quick) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
     const key = event.target.closest('button');
     if (!key || event.button !== 0) return;
     // Even a second tap while awaiting an ACK must leave the draft focused.
-    event.preventDefault();
+    if (!quick) event.preventDefault();
     if (key.disabled || !key.dataset.code || key.classList.contains('pressed')) return;
     const code = key.dataset.code;
     // The shifted keypad and the navigation block can have the same code.
     if ([...pointers.values()].some(press => press.code === code)) return;
     key.setPointerCapture(event.pointerId);
-    pointers.set(event.pointerId, { key, code });
+    pointers.set(event.pointerId, { key, code, quick });
     if (!isTapModifier(code)) key.classList.add('pressed');
-    input.pressKey(code, event.timeStamp);
-  });
+    input.pressKey(code, event.timeStamp, quick);
+  }
+  function releaseQuickKeys() {
+    for (const [id, press] of pointers) {
+      if (!press.quick) continue;
+      pointers.delete(id);
+      press.key.classList.remove('pressed');
+      input.releaseKey(press.code, true);
+    }
+  }
   function finish(event) {
+    if (event.currentTarget === quickBar && event.type === 'pointercancel') return releaseQuickKeys();
     const press = pointers.get(event.pointerId);
     if (!press) return;
     pointers.delete(event.pointerId);
@@ -160,20 +175,27 @@ export function bindKeys(deck, input) {
       document.elementFromPoint(event.clientX, event.clientY)?.closest('button') !== press.key);
     input.releaseKey(press.code, cancelled, event.timeStamp);
   }
-  for (const type of ['pointerup', 'lostpointercapture', 'pointercancel'])
-    deck.addEventListener(type, finish);
-  deck.addEventListener('click', event => {
+  function activate(event) {
     const key = event.target.closest('button[data-code]');
     // Keyboard and assistive activation produce a click without pointer events.
     if (event.detail === 0 && !event.pointerType && key && !key.disabled) {
       const code = key.dataset.code;
+      if ([...pointers.values()].some(press => press.code === code)) return;
       input.pressKey(code, event.timeStamp);
       input.releaseKey(code, false, event.timeStamp);
     }
-  });
-  deck.addEventListener('contextmenu', event => {
-    if (event.target.tagName !== 'TEXTAREA') event.preventDefault();
-  });
+  }
+  for (const surface of [deck, quickBar]) {
+    if (!surface) continue;
+    surface.addEventListener('pointerdown', start);
+    for (const type of ['pointerup', 'lostpointercapture', 'pointercancel'])
+      surface.addEventListener(type, finish);
+    surface.addEventListener('click', activate);
+    surface.addEventListener('contextmenu', event => {
+      if (event.target.tagName !== 'TEXTAREA') event.preventDefault();
+    });
+  }
+  return releaseQuickKeys;
 }
 
 // Store fractions of the reachable area so rotation and the device keyboard
@@ -239,7 +261,72 @@ export function viewerLayout(win, unfocusedHeight = 0) {
   };
 }
 
-function bindViewport(viewer, deck, composer, draft, zoom, input) {
+// The Quick key bar shares the deck's input path and viewport measurement.
+// Its collapsed handle floats over the stage and reserves no space.
+export function quickKeyLayout(height, deck, row, preferred, switchSpace = 0) {
+  const fits = height - deck - row >= Math.max(height * 0.4, switchSpace);
+  const open = preferred && fits;
+  return { fits, open, inset: deck + (open ? row : 0) };
+}
+
+function installQuickKeyBar(deck, input, toggle, reposition) {
+  const bar = document.getElementById('quickKeyBar');
+  const keys = document.getElementById('quickKeys');
+  const handle = document.getElementById('quickHandle');
+  const release = bindKeys(deck, input, bar);
+  const preference = 'tailremote.quickKeyBar';
+  let preferred = false, available = false;
+  try { preferred = localStorage.getItem(preference) === '1'; } catch {}
+  for (const code of ['ArrowLeft', 'ArrowRight', 'Space', 'PageUp', 'PageDown']) {
+    const key = document.createElement('button');
+    key.type = 'button';
+    key.dataset.code = code;
+    key.disabled = true;
+    drawKey(key, code, undefined, { PageUp: 'PgUp', PageDown: 'PgDn' }[code]);
+    keys.append(key);
+  }
+  handle.onclick = () => {
+    preferred = !preferred;
+    try { localStorage.setItem(preference, preferred ? '1' : '0'); } catch {}
+    reposition();
+  };
+  input.onCapabilitiesChange(features => {
+    available = features !== legacyInput && features?.keys === true;
+    if (!available) release();
+    for (const key of keys.children) key.disabled = !available;
+    reposition();
+  });
+  onLanguageChange(reposition);
+
+  // The existing switch can be dragged to either corner. Only move our
+  // collapsed handle if the switch occupies its normal hit target.
+  function avoidSwitch() {
+    handle.style.transform = '';
+    if (!keys.hidden) return;
+    const a = handle.getBoundingClientRect(), b = toggle.getBoundingClientRect();
+    if (a.top < b.bottom && a.bottom > b.top && a.left < b.right && a.right > b.left)
+      handle.style.transform = 'translateX(' + (b.left - a.right - 4) + 'px)';
+  }
+  new MutationObserver(avoidSwitch).observe(toggle, { attributes: true, attributeFilter: ['style'] });
+  function layout(height, deckHeight) {
+    bar.style.bottom = deckHeight + 'px';
+    const switchSpace = toggle.parentElement.offsetTop + toggle.offsetHeight;
+    const { fits, open, inset } = quickKeyLayout(height, deckHeight, bar.getBoundingClientRect().height,
+      preferred, switchSpace);
+    if (!open && !keys.hidden) release();
+    keys.hidden = !open;
+    handle.disabled = !available || !fits;
+    handle.setAttribute('aria-expanded', String(open));
+    const reason = !available ? t('keyboard.noKeys') : !fits ? t('quick.space') : '';
+    handle.title = t(open ? 'quick.hide' : 'quick.show') + (reason ? ' · ' + reason : '');
+    handle.setAttribute('aria-label', handle.title);
+    return inset;
+  }
+  return { bar, layout, avoidSwitch };
+}
+
+function bindViewport(viewer, deck, composer, draft, zoom, input, toggle) {
+  const quick = installQuickKeyBar(deck, input, toggle, position);
   const vv = window.visualViewport;
   const debug = new URLSearchParams(location.search).get('debug') === '1'
     ? document.createElement('pre') : null;
@@ -261,7 +348,8 @@ function bindViewport(viewer, deck, composer, draft, zoom, input) {
     px('--visual-height', layout.height);
     viewer.classList.toggle('ime-open', layout.imeOpen);
     const bar = deck.hidden ? 0 : deck.getBoundingClientRect().height;
-    px('--deck-inset', bar);
+    px('--deck-inset', quick.layout(layout.height, bar));
+    quick.avoidSwitch();
     zoom.layoutKeyboard(!deck.hidden, !composer.hidden, input.getAnchor, focused);
     if (debug) {
       const rect = viewer.getBoundingClientRect();
@@ -291,7 +379,9 @@ function bindViewport(viewer, deck, composer, draft, zoom, input) {
     clearTimeout(settle);
     settle = setTimeout(schedule, 400);
   }
-  new ResizeObserver(position).observe(deck);
+  const sizes = new ResizeObserver(position);
+  sizes.observe(deck);
+  sizes.observe(quick.bar);
   for (const target of [window, vv]) {
     target?.addEventListener('resize', resync);
     target?.addEventListener('scroll', schedule, { passive: true });
@@ -303,7 +393,8 @@ function bindViewport(viewer, deck, composer, draft, zoom, input) {
   draft.addEventListener('blur', resync);
   // Touch input prevents the browser's default focusing behavior on stage.
   viewer.addEventListener('pointerdown', event => {
-    if (document.activeElement === draft && !deck.contains(event.target)) draft.blur();
+    if (document.activeElement === draft && !deck.contains(event.target) &&
+        !quick.bar.contains(event.target)) draft.blur();
   }, true);
   return position;
 }
@@ -394,7 +485,7 @@ export function installKeyboard({ input, zoom, getHost, closePanel }) {
   const visibleKey = 'tailremote.keyboard.visible';
   let features, fn = false;
   const action = draftAction(draft, input, refresh);
-  const position = bindViewport(viewer, deck, composer, draft, zoom, input);
+  const position = bindViewport(viewer, deck, composer, draft, zoom, input, toggle);
 
   let layout;
   function modifiers() {
@@ -412,7 +503,6 @@ export function installKeyboard({ input, zoom, getHost, closePanel }) {
     }
   }
   input.onModifiersChange = modifiers;
-  bindKeys(deck, input);
 
   // Relabel in place so held buttons retain pointer capture and focus.
   function paint(shifted) {

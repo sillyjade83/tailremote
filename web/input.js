@@ -239,7 +239,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
     for (const code of activeModifiers.keys())
       if (modifierBits[code] === 8 && !presses.has(code)) setModifier(code, null);
   }
-  function pressKey(code, time = performance.now()) {
+  function pressKey(code, time = performance.now(), repeatNavigation = false) {
     if (presses.has(code) || features?.keys === false) return;
     if (code === 'Delete' && getHost?.()?.platform === 'windows' && (wireModMask() & 14) === 6) {
       sendSas();
@@ -257,7 +257,8 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
     useWin();
     beginChord(code);
     key('down', code);
-    if (/^(Backspace|Arrow.+|Key[A-Z]|Digit\d|Numpad(?:\d|Add|Subtract|Multiply|Divide|Decimal)|IntlBackslash|Space|Comma|Period|Slash|Backslash|Semicolon|Quote|Minus|Equal|BracketLeft|BracketRight|Backquote)$/.test(code)) {
+    if ((repeatNavigation && (code === 'PageUp' || code === 'PageDown')) ||
+        /^(Backspace|Arrow.+|Key[A-Z]|Digit\d|Numpad(?:\d|Add|Subtract|Multiply|Divide|Decimal)|IntlBackslash|Space|Comma|Period|Slash|Backslash|Semicolon|Quote|Minus|Equal|BracketLeft|BracketRight|Backquote)$/.test(code)) {
       const repeat = () => {
         if (presses.get(code) !== press) return;
         key('down', code, 0, true);

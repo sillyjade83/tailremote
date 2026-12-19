@@ -851,3 +851,101 @@ test('a rejected swipe cancels motion and heartbeat, resets in order and accepts
   assert.deepEqual(errors, []);
   protocol.close();
 });
+
+function quickHarness(options) {
+  const h = createStageHarness(options);
+  h.input.setCapabilities({ keys: true });
+  const bar = new EventTarget();
+  let target;
+  bar.closest = () => target;
+  const hide = bindKeys(new EventTarget(), h.input, bar);
+  const pressed = new Set();
+  function fire(type, id, code) {
+    target = {
+      dataset: { code },
+      classList: {
+        contains: () => pressed.has(id),
+        add: () => pressed.add(id),
+        remove: () => pressed.delete(id),
+      },
+      setPointerCapture: captured => assert.equal(captured, id),
+    };
+    const event = Object.assign(new Event(type, { cancelable: true }), { button: 0, pointerId: id });
+    bar.dispatchEvent(event);
+    if (type === 'pointerdown') assert.ok(event.defaultPrevented);
+  }
+  return { ...h, hide, pressed, fire };
+}
+
+test('Quick key bar captures each pointer, repeats, and releases its original code', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const code of ['ArrowLeft', 'ArrowRight', 'Space', 'PageUp', 'PageDown']) {
+    const { fire, sent, pressed } = quickHarness();
+    fire('pointerdown', 1, code);
+    assert.ok(pressed.has(1));
+    t.mock.timers.tick(449);
+    assert.equal(sent.length, 1);
+    t.mock.timers.tick(1);
+    t.mock.timers.tick(55);
+    fire('pointerup', 1, 'Other');
+    t.mock.timers.tick(1000);
+    assert.equal(pressed.size, 0);
+    assert.ok(sent.every(m => m.type === 'key' && m.code === code));
+    assert.deepEqual(sent.map(m => [m.action, m.repeat]),
+      [['down', false], ['down', true], ['down', true], ['up', false]]);
+  }
+});
+
+test('Quick key bar uses one-shot and latched chords from the deck', () => {
+  const { input, sent, fire } = quickHarness();
+  tap(input, 'ShiftLeft', 0);
+  fire('pointerdown', 1, 'ArrowLeft');
+  fire('pointerup', 1);
+  const codes = ['ShiftLeft', 'ArrowLeft', 'ArrowLeft', 'ShiftLeft'];
+  assert.ok(sent.every((m, i) => m.code === codes[i]));
+  assert.deepEqual(sent.map(m => m.action), ['down', 'down', 'up', 'up']);
+  assert.equal(input.hasModifier('ShiftLeft'), false);
+  latch(input, 'ControlLeft');
+  fire('pointerdown', 1, 'Space');
+  fire('pointerdown', 2, 'PageDown');
+  fire('pointerup', 2);
+  fire('pointerup', 1);
+  assert.ok(sent.at(-2).code === 'PageDown' && sent.at(-1).code === 'Space');
+  assert.equal(input.modifierState('ControlLeft'), 'latched');
+  input.releaseAll();
+});
+
+test('Quick key bar cancellation, hiding and lifecycle cleanup stop all repeats', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const trigger of ['pointercancel', 'hide', 'disconnect', 'blur', 'pagehide', 'hidden', 'close']) {
+    const channel = new EventTarget();
+    channel.readyState = 'open';
+    channel.send = () => {};
+    if (trigger === 'close') inputSender(channel);
+    const h = quickHarness();
+    h.fire('pointerdown', 11, 'ArrowRight');
+    h.fire('pointerdown', 22, 'PageUp');
+    t.mock.timers.tick(450);
+    assert.equal(h.sent.length, 4);
+    if (trigger === 'pointercancel') h.fire('pointercancel', 22);
+    else if (trigger === 'hide') h.hide();
+    else if (trigger === 'disconnect') h.input.setCapabilities(null);
+    else if (trigger === 'hidden') {
+      document.hidden = true;
+      h.dispatchDocument('visibilitychange');
+    } else if (trigger === 'close') {
+      channel.readyState = 'closed';
+      channel.dispatchEvent(new Event('close'));
+    } else h.dispatchWindow(trigger);
+    assert.equal(h.pressed.size, 0);
+    // A closed transport cannot deliver UP. Session retirement releases the host.
+    if (trigger !== 'close') {
+      assert.deepEqual(h.sent.slice(4).map(m => m.action), ['up', 'up']);
+      assert.ok(h.sent[4].code === h.sent[0].code && h.sent[5].code === h.sent[1].code);
+    }
+    h.fire('pointerup', 11);
+    h.fire('pointerup', 22);
+    t.mock.timers.tick(3000);
+    assert.equal(h.sent.length, trigger === 'close' ? 4 : 6);
+  }
+});
