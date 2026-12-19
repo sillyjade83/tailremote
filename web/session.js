@@ -1,7 +1,7 @@
 import { audioOptions } from './audio.js';
 import { videoPolicy } from './video-quality.js';
 import { inputProtocol } from './input-protocol.js';
-import { createJitterBufferController, setViewerOffer, h264Preferences, h264Offer } from './codec.js';
+import { createJitterBufferController, setViewerOffer, h264Preferences, av1Available, av1Codecs, videoOffer } from './codec.js';
 import { api } from './api.js';
 import { t } from './i18n.js';
 import { inputSender } from './input.js';
@@ -177,6 +177,7 @@ export let connect;
 export let retireOnPageHide;
 
 export function initSession({
+  onAv1Fallback,
   debugVideo,
   touchViewer,
   touchDebug,
@@ -346,6 +347,14 @@ export function initSession({
     const display = getDisplay();
     const prefs = getPrefs();
     if (!display || !prefs) return;
+    if (prefs.codec === 'AV1' && !av1Available(host)) onAv1Fallback();
+    const codec = prefs.codec === 'AV1' ? 'AV1' : 'H264';
+    const fallback = () => {
+      if (generation !== version || suppressAutoReconnect || codec !== 'AV1') return;
+      onAv1Fallback();
+      resetStartupRecovery();
+      connect(switchDirection);
+    };
     claimTab(display.id);
     if (hadPicture) {
       connectOverlayTimer = setTimeout(() => {
@@ -361,6 +370,7 @@ export function initSession({
       const mouseChannel = pc.createDataChannel('mouse', { ordered: false, maxRetransmits: 0 });
       const audioSettings = audioOptions(host);
       const session = {
+        codec,
         ...audioSettings,
         pc,
         sendInput: inputSender(channel, mouseChannel),
@@ -501,6 +511,10 @@ export function initSession({
             if (current !== session || firstFrameReady || document.visibilityState !== 'visible' || suppressAutoReconnect) return;
             const hostCodecs = Array.isArray(getHost()?.codecs) ? getHost().codecs : [];
             const hostSupportsH264 = hostCodecs.length === 0 || hostCodecs.includes('H264');
+            if (codec === 'AV1' && hostSupportsH264 && !isStreamReady()) {
+              fallback();
+              return;
+            }
             if (hevcTracker.record({
               diagBefore,
               diagAfter,
@@ -644,15 +658,17 @@ export function initSession({
         pixelHeight: Math.max(2, Math.floor(Math.round(display.pixelHeight) / 2) * 2),
       };
       if (localCodecs.length && transceiver.setCodecPreferences) {
-        transceiver.setCodecPreferences(h264Preferences(localCodecs));
+        transceiver.setCodecPreferences(codec === 'AV1'
+          ? av1Codecs(localCodecs).concat(localCodecs.filter(c => /^video\/rtx$/i.test(c.mimeType)))
+          : h264Preferences(localCodecs));
       }
       if (prefs.audio) pc.addTransceiver('audio', { direction: 'recvonly' });
-      await setViewerOffer(pc, streamGeometry, prefs.fps, 'H264');
+      await setViewerOffer(pc, streamGeometry, prefs.fps, codec);
       // The browser connects to the private UDP candidate in the host answer.
       if (generation !== version) return;
       const request = {
-        sdp: h264Offer(pc.localDescription.sdp),
-        codec: 'H264',
+        sdp: videoOffer(pc.localDescription.sdp, codec),
+        codec,
         displayID: display.id,
         fps: prefs.fps,
         audio: prefs.audio,
@@ -664,7 +680,7 @@ export function initSession({
         request.videoQuality = policy.videoQuality;
         if (debugVideo) request.videoDebug = true;
       }
-      if (prefs.dataSaver) request.maxBitrateMbps = policy.maxBitrateMbps;
+      if (prefs.dataSaver || codec === 'AV1') request.maxBitrateMbps = policy.maxBitrateMbps;
       if (switchDirection) request.switchDirection = true;
       if (touchViewer) {
         request.maxWidth = 3840;
@@ -703,6 +719,8 @@ export function initSession({
         showConnection(t('conn.reverseControl', { name: host.name }), true);
         $('reconnect').hidden = $('addVirtualButton').hidden = true;
         $('switchDirection').hidden = $('keepDirection').hidden = false;
+      } else if (codec === 'AV1' && (!error.status || error.status === 400)) {
+        fallback();
       } else if (error.status && error.status >= 400 && error.status < 500) {
         suppressAutoReconnect = true;
         clearAutoReconnect(true);

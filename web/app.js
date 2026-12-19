@@ -1,4 +1,4 @@
-import { h264Offer } from './codec.js';
+import { videoOffer } from './codec.js';
 import { videoPolicy } from './video-quality.js';
 import { running } from './build.js';
 import { verifyViewer, watchViewer } from './version.js';
@@ -199,7 +199,7 @@ function startViewer() {
         session.pc.addTransceiver('audio', { direction: 'recvonly' });
         await session.pc.setLocalDescription(await session.pc.createOffer());
         const answer = await api('/api/sessions/' + encodeURIComponent(session.id) + '/audio', 'POST', {
-          sdp: h264Offer(session.pc.localDescription.sdp),
+          sdp: videoOffer(session.pc.localDescription.sdp, session.codec),
         });
         if (current !== session) return;
         await session.pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
@@ -384,10 +384,10 @@ function startViewer() {
     } else {
       prefs.dataSaver = Boolean(prefs.dataSaver);
     }
+    prefs.codec = host.platform === 'windows' && saved.codec === 'AV1' ? 'AV1' : 'H264';
     prefs.videoQuality = streamMode(prefs).videoQuality;
     prefs.fps = streamMode(prefs).fps;
 
-    prefs.codec = 'H264'; // Ignore older per-host codec preferences.
     localStorage.setItem('tailremote.lastDisplay', display.id);
     const path = '/display/' + encodeURIComponent(display.id);
     if (push) history.pushState(null, '', path);
@@ -499,6 +499,13 @@ function startViewer() {
     load,
   });
   initSession({
+    onAv1Fallback() {
+      prefs.codec = 'H264';
+      prefs.fps = streamMode(prefs).fps;
+      save();
+      refreshBadges();
+      transfer?.showToast('AV1 · ' + t('net.switchedH264'), 7000);
+    },
     debugVideo,
     touchViewer,
     touchDebug: installTouchDebug(stage, running),

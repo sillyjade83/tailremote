@@ -4,10 +4,11 @@ export function videoPolicy(prefs, availableFps = 60) {
   const quality = ['sharp', 'smooth'].includes(prefs?.videoQuality) ? prefs.videoQuality : 'auto';
   const fps = [30, 60, 90, 120].includes(availableFps) ? availableFps : 60;
   const saver = prefs?.dataSaver === true;
+  const av1 = prefs?.codec === 'AV1';
   return {
     videoQuality: quality,
-    fps: saver || quality === 'sharp' ? 30 : fps,
-    maxBitrateMbps: saver ? 3 : 50,
+    fps: av1 || saver || quality === 'sharp' ? 30 : fps,
+    maxBitrateMbps: saver ? 3 : av1 ? (quality === 'sharp' ? 16 : 12) : 50,
     degradationPreference: quality === 'sharp' ? 'maintain-resolution'
       : quality === 'smooth' ? 'maintain-framerate' : 'balanced',
     contentHint: quality === 'smooth' ? 'motion' : 'detail',
@@ -22,7 +23,7 @@ export function videoReadout(report, previous, layout, policy, host) {
     (s.kind || s.mediaType) === 'video' && !s.isRemote);
   if (!inbound) return 'Waiting for inbound video…';
   const codec = report.get(inbound.codecId);
-  const level = /(?:^|;)\s*(?:profile-level-id|level-id)=([0-9a-f]+)/i.exec(codec?.sdpFmtpLine || '')?.[1];
+  const level = /(?:^|;)\s*(?:profile-level-id|level-idx|level-id)=([0-9a-f]+)/i.exec(codec?.sdpFmtpLine || '')?.[1];
   const pair = [...report.values()].find(s => s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded');
   const dt = previous?.id === inbound.id ? (inbound.timestamp - previous?.timestamp) / 1000 : 0;
   function delta(key) {

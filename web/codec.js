@@ -151,9 +151,65 @@ function applyHEVCLevelUpgrade(sdp, h265PTs, verifiedLevel) {
   }).join('\r\n');
 }
 
+// A decoder can advertise several profiles. The host emits Main, 8-bit
+// I420 only. Absent AV1 fmtp parameters take the WebRTC defaults.
+function compatibleAv1(params = '') {
+  return params.split(';').every(part => {
+    const [key, value] = part.trim().toLowerCase().split('=').map(s => s.trim());
+    if (key === 'profile' || key === 'profile-id') return value === '0';
+    return key !== 'bit-depth' || value === '8';
+  });
+}
+
+export function av1Codecs(codecs) {
+  return codecs.filter(c => /^video\/av1$/i.test(c.mimeType) && compatibleAv1(c.sdpFmtpLine));
+}
+
+export function av1Available(host, receiver = globalThis.RTCRtpReceiver) {
+  if (host?.platform !== 'windows' || !host.codecs?.includes('AV1')) return false;
+  try {
+    return av1Codecs(receiver?.getCapabilities?.('video')?.codecs || []).length > 0;
+  } catch {
+    return false;
+  }
+}
+
+export async function av1DecodeInfo(display) {
+  if (!globalThis.navigator?.mediaCapabilities?.decodingInfo) return null;
+  const [width, height] = fittedSize(display.pixelWidth, display.pixelHeight, 30, 1, 2073600, 62208000, 1920);
+  try {
+    const video = { contentType: 'video/AV1;profile=0;level-idx=8;tier=0', width, height,
+      framerate: 30, bitrate: 8000000 };
+    return await navigator.mediaCapabilities.decodingInfo({ type: 'webrtc', video });
+  } catch {
+    // Some browsers expose WebRTC AV1 without MediaCapabilities.
+    return null;
+  }
+}
+
 export async function setViewerOffer(pc, display, fps, codec) {
   const offer = await pc.createOffer();
   const normalizedCodec = String(codec || 'auto').toUpperCase();
+  if (normalizedCodec === 'AV1') {
+    // Only raise a lower receive level when the browser confirms smooth
+    // decoding at the target dimensions. Keep the original offer on refusal.
+    const info = await av1DecodeInfo(display);
+    if (info?.supported && info.smooth) {
+      const payloads = new Set([...offer.sdp.matchAll(/^a=rtpmap:(\d+) AV1\/90000\b/gim)].map(m => m[1]));
+      const sdp = offer.sdp.replace(/^a=fmtp:(\d+) (.+)$/gim, (line, pt, params) => {
+        if (!payloads.has(pt) || !compatibleAv1(params)) return line;
+        return line.replace(/\blevel-idx=[0-7]\b/i, 'level-idx=8');
+      });
+      if (sdp !== offer.sdp) {
+        try {
+          await pc.setLocalDescription({ type: offer.type, sdp });
+          return;
+        } catch {}
+      }
+    }
+    await pc.setLocalDescription(offer);
+    return;
+  }
   const wantH264 = normalizedCodec === 'AUTO' || normalizedCodec === 'H264';
   const wantH265 = normalizedCodec === 'AUTO' || normalizedCodec === 'H265' || normalizedCodec === 'HEVC';
   if ((!wantH264 && !wantH265) || !navigator.mediaCapabilities?.decodingInfo) {
@@ -298,6 +354,10 @@ export function h264Preferences(codecs) {
 // Some browsers lack setCodecPreferences. Enforce the same constraint on
 // every signaled offer, including when audio is added to an existing session.
 export function h264Offer(sdp) {
+  return videoOffer(sdp, 'H264');
+}
+
+export function videoOffer(sdp, codec) {
   return sdp.split(/(?=^m=)/m).map(section => {
     if (!section.startsWith('m=video ')) return section;
     const lines = section.split(/\r?\n/);
@@ -309,7 +369,10 @@ export function h264Offer(sdp) {
       if (map) codecs.set(map[1], map[2].toLowerCase());
       if (fmtp) params.set(fmtp[1], fmtp[2]);
     }
-    const primary = pts.filter(pt => codecs.get(pt) === 'h264' && modeOne.test(params.get(pt)));
+    const primary = pts.filter(pt => codec === 'AV1'
+      ? codecs.get(pt) === 'av1' && compatibleAv1(params.get(pt))
+      : codecs.get(pt) === 'h264' && modeOne.test(params.get(pt)));
+    if (!primary.length && codec === 'AV1') throw new Error('AV1 Main unavailable');
     if (!primary.length) throw new Error('H.264 packetization mode 1 required');
     const keep = pts.filter(pt => primary.includes(pt) || (codecs.get(pt) === 'rtx' &&
       primary.includes(/\bapt=(\d+)\b/i.exec(params.get(pt))?.[1])));
