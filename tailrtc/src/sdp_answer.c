@@ -99,7 +99,8 @@ int tailrtc_sdp_generate_answer(const tailrtc_sdp_answer_params_t *params,
     int accept_app = (params->accept_application && offer->has_application &&
                       offer->app_mline_idx >= 0);
     uint8_t vpt = offer->video_pt ? offer->video_pt : offer->h264_pt;
-    const char *codec_name = (offer->video_codec == TAILRTC_CODEC_H265) ? "H265/90000" : "H264/90000";
+    const char *codec_name = offer->video_codec == TAILRTC_CODEC_AV1 ? "AV1/90000" :
+        offer->video_codec == TAILRTC_CODEC_H265 ? "H265/90000" : "H264/90000";
     uint32_t sdp_ver = params->sdp_version >= 2u ? params->sdp_version : 2u;
     size_t pos = 0;
 
@@ -246,6 +247,10 @@ int tailrtc_sdp_generate_answer(const tailrtc_sdp_answer_params_t *params,
                                offer->h264_profile_level_id) != 0) {
                     return -1;
                 }
+            } else if (offer->video_codec == TAILRTC_CODEC_AV1) {
+                if (append_fmt(out_buf, out_cap, &pos, "a=fmtp:%u %s\r\n", (unsigned)vpt,
+                               "profile=0") != 0)
+                    return -1;
             } else if (offer->video_fmtp[0] != '\0') {
                 char sanitized_fmtp[sizeof(offer->video_fmtp) + 16];
                 sanitize_h265_fmtp(offer->video_fmtp, sanitized_fmtp, sizeof(sanitized_fmtp));

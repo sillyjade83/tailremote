@@ -290,6 +290,9 @@ uint8_t tailrtc_rtp_sender_twcc_offset(const tailrtc_rtp_sender_t *sender);
 typedef uint8_t *(*tailrtc_rtp_acquire_buf_t)(void *ctx, size_t *out_cap);
 typedef int (*tailrtc_rtp_commit_buf_t)(void *ctx, size_t pkt_len);
 
+int tailrtc_av1_packetize_frame(tailrtc_rtp_sender_t *sender, const tailrtc_video_frame_t *frame,
+                              tailrtc_rtp_acquire_buf_t acquire, tailrtc_rtp_commit_buf_t commit, void *ctx);
+
 int tailrtc_h264_packetize_frame(tailrtc_rtp_sender_t *sender,
                                  const uint8_t *frame,
                                  size_t frame_len,

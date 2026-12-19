@@ -798,3 +798,90 @@ void tailrtc_rtcp_parse_compound(const uint8_t *pkt,
         off += pkt_bytes;
     }
 }
+
+/* AV1 low-overhead stream. Validate all OBUs before publishing the first
+ * packet so a malformed length cannot strand a partial temporal unit. */
+typedef struct {
+    uint8_t header, extension;
+    const uint8_t *data;
+    size_t size;
+} av1_obu_t;
+
+static int read_obu(const uint8_t **cursor, const uint8_t *end, av1_obu_t *obu)
+{
+    const uint8_t *p = *cursor;
+    unsigned h = *p++;
+    if ((h & 0x81u) || ((h & 4u) && p == end)) return -1;
+    obu->header = (uint8_t)(h & ~2u);
+    obu->extension = (h & 4u) ? *p++ : 0;
+    uint64_t size = 0;
+    if (h & 2u) {
+        for (unsigned shift = 0; ; shift += 7) {
+            if (shift >= 56 || p == end) return -1;
+            unsigned b = *p++;
+            size |= (uint64_t)(b & 127u) << shift;
+            if (!(b & 128u)) break;
+        }
+        if (size > (uint64_t)(end - p)) return -1;
+    } else {
+        size = (uint64_t)(end - p);
+    }
+    obu->data = p;
+    obu->size = (size_t)size;
+    *cursor = p + obu->size;
+    return (int)(h >> 3);
+}
+
+int tailrtc_av1_packetize_frame(tailrtc_rtp_sender_t *sender, const tailrtc_video_frame_t *frame,
+                              tailrtc_rtp_acquire_buf_t acquire, tailrtc_rtp_commit_buf_t commit, void *ctx)
+{
+    const uint8_t *p = frame->data, *end = p + frame->len;
+    const size_t hdr = tailrtc_rtp_sender_header_len(sender);
+    const size_t mtu = rtp_effective_max_payload(sender);
+    int packets = 0;
+    if (mtu < 4 || p == end) return -1;
+    av1_obu_t obu = {0};
+    {
+        const uint8_t *scan = p, *last = p;
+        while (scan < end) {
+            int type = read_obu(&scan, end, &obu);
+            if (type < 0) return -1;
+            if (type != 2 && type != 8 && type != 15) last = scan;
+        }
+        end = last; /* Ignore trailing delimiters, tile lists and padding. */
+        if (p == end) return -1;
+    }
+    while (p < end) {
+        int type = read_obu(&p, end, &obu);
+        if (type < 0) return -1;
+        if (type == 2 || type == 8 || type == 15) continue;
+        size_t offset = 0;
+        do {
+            int first = offset == 0;
+            size_t prefix = 1u + (first ? (obu.header & 4u ? 2u : 1u) : 0u);
+            size_t n = obu.size - offset;
+            if (n > mtu - prefix) n = mtu - prefix;
+            int last = offset + n == obu.size;
+            size_t cap = 0;
+            uint8_t *buf = acquire(ctx, &cap);
+            if (!buf || cap < hdr + prefix + n) return -1;
+            write_rtp_header(sender, buf, last && p == end, sender->seq++, frame->rtp_timestamp_90khz);
+            uint8_t *payload = buf + hdr;
+            /* W=1, Z/Y fragmentation flags, N at sequence start. No
+             * dependency descriptor needed for a single-layer stream. */
+            payload[0] = (uint8_t)(0x10 | (!first << 7) | (!last << 6) | (type == 1 && !packets ? 8 : 0));
+            if (first) {
+                payload[1] = obu.header;
+                if (obu.header & 4u) payload[2] = obu.extension;
+            }
+            memcpy(payload + prefix, obu.data + offset, n);
+            if (commit(ctx, hdr + prefix + n) != 0) return -1;
+            sender->packets_sent++;
+            sender->octets_sent += (uint32_t)(prefix + n);
+            sender->last_rtp_ts = frame->rtp_timestamp_90khz;
+            packets++;
+            offset += n;
+        } while (offset < obu.size);
+    }
+    return packets;
+}
