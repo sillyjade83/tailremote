@@ -180,9 +180,6 @@ jobs:
 
       - name: Package unsigned Windows x64 release artifacts
         shell: pwsh
-        env:
-          # Keep the size warning for acceptance packages. Published releases retain the hard limit.
-          TAILREMOTE_ALLOW_OVER_500KB: ${{ (github.head_ref == 'release/combined-2.1.8' || env.INPUT_ACCEPTANCE == 'true') && '1' || '0' }}
         run: |
           ./windows/release.ps1 -Architecture x64 -Version "${{ steps.meta.outputs.version }}" -Cache "${{ steps.meta.outputs.cache }}" -SkipBuild
 
