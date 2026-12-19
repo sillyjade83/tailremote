@@ -446,12 +446,40 @@ int main(void)
     frame.len = sizeof(picture);
     frame.codec = TAILRTC_CODEC_AV1;
     cap->count = 0;
-    CHECK(tailrtc_av1_packetize_frame(&sender, &frame, test_acquire, test_commit, cap) == 3);
-    CHECK(cap->pkts[0][12] == 0x18 && cap->pkts[0][13] == 8 && cap->pkts[0][14] == 0xaa);
-    CHECK(cap->pkts[1][12] == 0x50 && cap->pkts[1][13] == 0x30 && cap->pkts[1][1] == 99);
-    CHECK(cap->pkts[2][12] == 0x90 && cap->pkts[2][1] == (99 | 128));
+    CHECK(tailrtc_av1_packetize_frame(&sender, &frame, test_acquire, test_commit, cap) == 2);
+    /* The only N packet starts the frame. The only Y=0 packet ends it. */
+    const uint8_t first[] = {0x68, 2, 8, 0xaa, 0x30};
+    CHECK(!memcmp(cap->pkts[0] + 12, first, sizeof(first)) && cap->pkts[0][1] == 99);
+    CHECK(cap->lens[0] == 312 && cap->lens[1] == 12 + 1 + 105);
+    CHECK(cap->pkts[1][12] == 0x90 && cap->pkts[1][1] == (99 | 128));
     frame.len--;
-    CHECK(tailrtc_av1_packetize_frame(&sender, &frame, test_acquire, test_commit, cap) < 0 && cap->count == 3);
+    CHECK(tailrtc_av1_packetize_frame(&sender, &frame, test_acquire, test_commit, cap) < 0 && cap->count == 2);
+
+    /* A small keyframe fits in one packet, including extended OBU headers. */
+    uint8_t small[] = {0x0e, 0, 1, 0x55, 0x36, 0, 2, 1, 2};
+    frame.data = small;
+    frame.len = sizeof(small);
+    cap->count = 0;
+    CHECK(tailrtc_av1_packetize_frame(&sender, &frame, test_acquire, test_commit, cap) == 1);
+    const uint8_t whole[] = {0x28, 3, 0x0c, 0, 0x55, 0x34, 0, 1, 2};
+    CHECK(cap->lens[0] == 12 + sizeof(whole) && (cap->pkts[0][1] & 128));
+    CHECK(!memcmp(cap->pkts[0] + 12, whole, sizeof(whole)));
+
+    uint8_t large_sequence[134] = {0x0a, 0x80, 1};
+    large_sequence[131] = 0x32;
+    large_sequence[132] = 1;
+    frame.data = large_sequence;
+    frame.len = sizeof(large_sequence);
+    cap->count = 0;
+    CHECK(tailrtc_av1_packetize_frame(&sender, &frame, test_acquire, test_commit, cap) == 1);
+    CHECK(cap->pkts[0][12] == 0x28 && cap->pkts[0][13] == 0x81 && cap->pkts[0][14] == 1);
+    CHECK(cap->pkts[0][15] == 8 && cap->pkts[0][144] == 0x30);
+
+    frame.data = small + 4;
+    frame.len = sizeof(small) - 4;
+    cap->count = 0;
+    CHECK(tailrtc_av1_packetize_frame(&sender, &frame, test_acquire, test_commit, cap) == 1);
+    CHECK(cap->pkts[0][12] == 0x10 && cap->pkts[0][13] == 0x34);
 
     free(cap);
     printf("test_rtp_packetizer: PASS\n");
