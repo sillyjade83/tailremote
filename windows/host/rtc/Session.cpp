@@ -292,6 +292,10 @@ bool Session::answer(const std::string& offer, const std::string& ip, bool audio
         tailrtc_get_stats(transport_, &st);
         negotiatedCodec_ = st.negotiated_codec;
         const bool av1 = negotiatedCodec_ == TAILRTC_CODEC_AV1;
+        if (wantAv1 && !av1) {
+            errOut = "Offer has no compatible AV1 Main payload";
+            return false;
+        }
         const VideoCodec encCodec = av1 ? VideoCodec::AV1 : VideoCodec::H264;
         if (av1) {
             fps_ = std::min(fps_, 30);

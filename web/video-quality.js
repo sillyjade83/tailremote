@@ -103,7 +103,8 @@ export function installVideoDebug(video, getZoom, getPolicy, getCurrent) {
     host(session, record) { host = { session, record }; },
     sample(session, report, inbound) {
       const rect = video.getBoundingClientRect();
-      text.textContent = videoReadout(report, owner === session ? previous : null, {
+      const failure = session.lastAv1Failure ? 'AV1 → H.264 · ' + session.lastAv1Failure + '\n' : '';
+      text.textContent = failure + videoReadout(report, owner === session ? previous : null, {
         width: rect.width, height: rect.height, dpr: window.devicePixelRatio,
         scale: getZoom()?.scale ?? 1, fit: getComputedStyle(video).objectFit, videoWidth: video.videoWidth,
       }, getPolicy(), host?.session === session ? host.record : null);

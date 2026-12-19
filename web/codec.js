@@ -165,6 +165,31 @@ export function av1Codecs(codecs) {
   return codecs.filter(c => /^video\/av1$/i.test(c.mimeType) && compatibleAv1(c.sdpFmtpLine));
 }
 
+// A receive-only codec can be absent from the sender capabilities. Some
+// engines reject an AV1-only preference list. Keep all native entries and
+// let the host select AV1 even if the preference API itself is unavailable.
+export function preferAv1(transceiver, codecs) {
+  const main = new Set(av1Codecs(codecs));
+  if (!main.size || !transceiver.setCodecPreferences) return;
+  try {
+    transceiver.setCodecPreferences([...main, ...codecs.filter(c => !main.has(c))]);
+  } catch {
+    // The actual offer below is authoritative.
+  }
+}
+
+export function hasAv1Main(sdp) {
+  const section = sdp?.split(/(?=^m=)/m).find(s => s.startsWith('m=video '));
+  if (!section || /^m=video\s+0\b|^a=inactive\b/m.test(section)) return false;
+  const pts = section.split(/\r?\n/, 1)[0].split(/\s+/).slice(3);
+  const params = new Map();
+  for (const [, pt, fmtp] of section.matchAll(/^a=fmtp:(\d+)[ \t]+(.+)$/gim)) params.set(pt, fmtp);
+  for (const [, pt] of section.matchAll(/^a=rtpmap:(\d+)[ \t]+AV1\/90000\b/gim)) {
+    if (pts.includes(pt) && compatibleAv1(params.get(pt))) return true;
+  }
+  return false;
+}
+
 export function av1Available(host, receiver = globalThis.RTCRtpReceiver) {
   if (host?.platform !== 'windows' || !host.codecs?.includes('AV1')) return false;
   try {
@@ -190,26 +215,7 @@ export async function av1DecodeInfo(display) {
 export async function setViewerOffer(pc, display, fps, codec) {
   const offer = await pc.createOffer();
   const normalizedCodec = String(codec || 'auto').toUpperCase();
-  if (normalizedCodec === 'AV1') {
-    // Only raise a lower receive level when the browser confirms smooth
-    // decoding at the target dimensions. Keep the original offer on refusal.
-    const info = await av1DecodeInfo(display);
-    if (info?.supported && info.smooth) {
-      const payloads = new Set([...offer.sdp.matchAll(/^a=rtpmap:(\d+) AV1\/90000\b/gim)].map(m => m[1]));
-      const sdp = offer.sdp.replace(/^a=fmtp:(\d+) (.+)$/gim, (line, pt, params) => {
-        if (!payloads.has(pt) || !compatibleAv1(params)) return line;
-        return line.replace(/\blevel-idx=[0-7]\b/i, 'level-idx=8');
-      });
-      if (sdp !== offer.sdp) {
-        try {
-          await pc.setLocalDescription({ type: offer.type, sdp });
-          return;
-        } catch {}
-      }
-    }
-    await pc.setLocalDescription(offer);
-    return;
-  }
+  // AV1 uses the browser's native offer, including its actual receive level.
   const wantH264 = normalizedCodec === 'AUTO' || normalizedCodec === 'H264';
   const wantH265 = normalizedCodec === 'AUTO' || normalizedCodec === 'H265' || normalizedCodec === 'HEVC';
   if ((!wantH264 && !wantH265) || !navigator.mediaCapabilities?.decodingInfo) {
@@ -358,6 +364,10 @@ export function h264Offer(sdp) {
 }
 
 export function videoOffer(sdp, codec) {
+  if (codec === 'AV1') {
+    if (!hasAv1Main(sdp)) throw new Error('AV1 Main unavailable');
+    return sdp;
+  }
   return sdp.split(/(?=^m=)/m).map(section => {
     if (!section.startsWith('m=video ')) return section;
     const lines = section.split(/\r?\n/);
@@ -369,10 +379,7 @@ export function videoOffer(sdp, codec) {
       if (map) codecs.set(map[1], map[2].toLowerCase());
       if (fmtp) params.set(fmtp[1], fmtp[2]);
     }
-    const primary = pts.filter(pt => codec === 'AV1'
-      ? codecs.get(pt) === 'av1' && compatibleAv1(params.get(pt))
-      : codecs.get(pt) === 'h264' && modeOne.test(params.get(pt)));
-    if (!primary.length && codec === 'AV1') throw new Error('AV1 Main unavailable');
+    const primary = pts.filter(pt => codecs.get(pt) === 'h264' && modeOne.test(params.get(pt)));
     if (!primary.length) throw new Error('H.264 packetization mode 1 required');
     const keep = pts.filter(pt => primary.includes(pt) || (codecs.get(pt) === 'rtx' &&
       primary.includes(/\bapt=(\d+)\b/i.exec(params.get(pt))?.[1])));

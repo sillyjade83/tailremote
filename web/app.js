@@ -1,4 +1,4 @@
-import { videoOffer } from './codec.js';
+import { videoOffer, hasAv1Main } from './codec.js';
 import { videoPolicy } from './video-quality.js';
 import { running } from './build.js';
 import { verifyViewer, watchViewer } from './version.js';
@@ -202,6 +202,7 @@ function startViewer() {
           sdp: videoOffer(session.pc.localDescription.sdp, session.codec),
         });
         if (current !== session) return;
+        if (session.codec === 'AV1' && !hasAv1Main(answer.sdp)) throw new Error('AV1 unavailable');
         await session.pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
         session.audio = true;
       }
@@ -499,12 +500,12 @@ function startViewer() {
     load,
   });
   initSession({
-    onAv1Fallback() {
+    onAv1Fallback(reason) {
       prefs.codec = 'H264';
       prefs.fps = streamMode(prefs).fps;
       save();
       refreshBadges();
-      transfer?.showToast('AV1 · ' + t('net.switchedH264'), 7000);
+      transfer?.showToast('AV1 → H.264 · ' + reason, 10000);
     },
     debugVideo,
     touchViewer,
