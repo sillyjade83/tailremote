@@ -1,4 +1,5 @@
 #include "PanelState.h"
+#include "Panel.h"
 
 namespace panel_ui {
 
@@ -411,7 +412,15 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM a, LPARAM b) {
         return 0;
     }
     case WM_TIMER:
+        if ((a == 1 || a == 3) && !IsWindowVisible(w)) return 0;
         return handlePanelTimer(w, a);
+    case WM_CLOSE:
+        if (!tv::ui.quitting()) {
+            ShowWindow(w, SW_HIDE);
+            return 0;
+        }
+        DestroyWindow(w);
+        return 0;
     case WM_DESTROY:
         for (UINT_PTR tid : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 11u, 12u, 13u, 14u})
             KillTimer(w, tid);
@@ -426,7 +435,8 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM a, LPARAM b) {
         detachPanelUia(w);
         window = nullptr;
         resetRenderCache();
-        PostQuitMessage(0);
+        // An updater may destroy the panel directly. Retire its tray too.
+        if (!tv::ui.quitting()) PostQuitMessage(0);
         return 0;
     }
     if (msg >= WM_APP)
@@ -438,35 +448,27 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM a, LPARAM b) {
 using namespace panel_ui;
 
 namespace tv {
-int runPanel(HINSTANCE instance, std::wstring_view argStr, int show) {
-    if (argStr.find(L"--check-updates-silent") != std::wstring_view::npos)
-        startupSilentCheck = true;
-    else if (argStr.find(L"--check-updates") != std::wstring_view::npos)
-        startupManualCheck = true;
-    else if (argStr.find(L"--show-vdd-guide") != std::wstring_view::npos)
-        startupShowVddGuide = true;
+UiLifecycle ui;
 
-    std::wstring mutexName = panel::isIsolated()
-        ? (L"Local\\TailRemote.NativePanel." + std::to_wstring(panel::apiPort()))
-        : L"Local\\TailRemote.NativePanel";
-    HANDLE mutex = CreateMutexW(nullptr, FALSE, mutexName.c_str());
-    if (!mutex)
-        return 1;
-    if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        if (!panel::isIsolated()) {
-            if (auto existing = FindWindowW(mainClass, nullptr)) {
-                ShowWindow(existing, IsIconic(existing) ? SW_RESTORE : SW_SHOW);
-                SetForegroundWindow(existing);
-                if (startupManualCheck)
-                    PostMessageW(existing, triggerManualUpdateCheck, 0, 0);
-                else if (startupSilentCheck)
-                    PostMessageW(existing, triggerSilentUpdateCheck, 0, 0);
-            }
-        }
-        CloseHandle(mutex);
-        return 0;
+bool changingService() { return serviceBusy; }
+
+void showPanel(PanelAction action) {
+    if (!ui.accepting()) return;
+    if (window) {
+        const bool hidden = !IsWindowVisible(window);
+        ShowWindow(window, IsIconic(window) ? SW_RESTORE : SW_SHOW);
+        if (hidden) beginDiscovery();
+        SetForegroundWindow(window);
+        if (action == PanelAction::manualUpdate) PostMessageW(window, triggerManualUpdateCheck, 0, 0);
+        if (action == PanelAction::silentUpdate) PostMessageW(window, triggerSilentUpdateCheck, 0, 0);
+        if (action == PanelAction::guide) openVddDialog();
+        refresh();
+        return;
     }
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    startupSilentCheck = action == PanelAction::silentUpdate;
+    startupManualCheck = action == PanelAction::manualUpdate;
+    startupShowVddGuide = action == PanelAction::guide;
+    HINSTANCE instance = GetModuleHandleW(nullptr);
     INITCOMMONCONTROLSEX cc{sizeof cc, ICC_STANDARD_CLASSES};
     InitCommonControlsEx(&cc);
     WNDCLASSW wc{};
@@ -495,11 +497,7 @@ int runPanel(HINSTANCE instance, std::wstring_view argStr, int show) {
         WS_OVERLAPPEDWINDOW & ~WS_MAXIMIZEBOX,
         CW_USEDEFAULT, CW_USEDEFAULT, std::min<int>(initW, work.right - work.left),
         std::min<int>(initH, work.bottom - work.top), nullptr, nullptr, instance, nullptr);
-    if (!w) {
-        CoUninitialize();
-        CloseHandle(mutex);
-        return 1;
-    }
+    if (!w) return;
     int actualDpi = GetDpiForWindow(w);
     if (actualDpi && actualDpi != dpi) {
         dpi = actualDpi;
@@ -517,8 +515,16 @@ int runPanel(HINSTANCE instance, std::wstring_view argStr, int show) {
     }
     fitWindowHeight();
     layout();
-    ShowWindow(w, show);
+    ShowWindow(w, SW_SHOWNORMAL);
+    SetForegroundWindow(w);
     UpdateWindow(w);
+}
+
+void destroyPanel() {
+    if (window) DestroyWindow(window);
+}
+
+void runUiLoop() {
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         if (portWindow && (msg.hwnd == portWindow || IsChild(portWindow, msg.hwnd))) {
@@ -548,8 +554,5 @@ int runPanel(HINSTANCE instance, std::wstring_view argStr, int show) {
         }
     }
     releaseRenderResources();
-    CoUninitialize();
-    CloseHandle(mutex);
-    return 0;
 }
 } // namespace tv

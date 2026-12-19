@@ -31,7 +31,7 @@ JsonDoc parseBody(const std::string& text) {
 using namespace host_detail;
 
 bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const char* testOutput,
-           const HostTestOptions* options, std::string* errOut) {
+           const HostTestOptions* options, std::string* errOut, bool (*stopUserHost)(bool)) {
     if (!test) options = nullptr;
     const bool physicalModes = !test || testOutput;
     int port = options ? options->port : (test ? 17582 : 17581);
@@ -446,6 +446,11 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
             } else {
                 std::lock_guard lock(mutex);
                 hasSessions = !sessions.empty();
+            }
+            // Only the standalone user host follows the tray lifetime.
+            if (stopUserHost && stopUserHost(hasSessions)) {
+                quitting = true;
+                break;
             }
             if (hasSessions != powerActive) {
                 powerActive = hasSessions;

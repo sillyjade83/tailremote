@@ -4,7 +4,8 @@ param(
     [int]$Seed = 133742,
     [int]$FuzzActions = 220,
     [int]$LeakCycles = 20,
-    [int]$MaxSeconds = 15
+    [int]$MaxSeconds = 15,
+    [switch]$TrayOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -419,6 +420,7 @@ public sealed class MockHostServer : IDisposable {
     public int DirectPort { get; set; }
     public int RotateCount { get; private set; }
     public int RequestCount { get; private set; }
+    public volatile int Connections;
     public bool Online { get; set; }
     public bool FailPeers { get; set; }
     public int PeerCount { get; set; }
@@ -511,7 +513,7 @@ public sealed class MockHostServer : IDisposable {
                         string addrs = "[{\"label\":\"LAN (192.168.1.50)\",\"url\":\"http://192.168.1.50:" + DirectPort +
                             "\",\"shareUrl\":\"http://192.168.1.50:" + DirectPort + "/?token=" + tok + "\"}]";
                         json = "{\"name\":\"Smoke PC\",\"url\":\"" + urlVal + "\",\"networkError\":\"\"," +
-                            "\"displays\":[{\"id\":\"disp0\",\"isVirtual\":false}],\"connections\":0," +
+                            "\"displays\":[{\"id\":\"disp0\",\"isVirtual\":false}],\"connections\":" + Connections + "," +
                             "\"launchAtLogin\":" + (LaunchAtLogin ? "true" : "false") + "," +
                             "\"remoteUnlock\":false," +
                             "\"virtualDisplayDriverInstalled\":true," +
@@ -628,7 +630,7 @@ function Wait-Until {
 
 function Start-IsolatedPanel {
     param([int]$Port)
-    $psi = [System.Diagnostics.ProcessStartInfo]::new($ExePath, '--panel')
+    $psi = [System.Diagnostics.ProcessStartInfo]::new($ExePath, $(if ($TrayOnly) { '' } else { '--panel' }))
     $psi.UseShellExecute = $false
     $psi.EnvironmentVariables['TAILREMOTE_PANEL_PORT'] = "$Port"
     $proc = [System.Diagnostics.Process]::Start($psi)
@@ -664,6 +666,12 @@ function Close-IsolatedPanel {
         } elseif ([WinGuiHarness]::IsWindow($hwnd)) {
             [void][WinGuiHarness]::PostMessageW($hwnd, [WinGuiHarness]::WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero)
         }
+        Wait-Until -Label 'X hides the panel' -Condition {
+            -not [WinGuiHarness]::IsWindowVisible($hwnd)
+        } | Out-Null
+        $tray = [WinGuiHarness]::FindWindowForPid($proc.Id, 'TailRemoteHost')
+        if (!$tray -or ![WinGuiHarness]::IsWindow($hwnd)) { throw 'Close destroyed the UI' }
+        [void][WinGuiHarness]::PostMessageW($tray, 0x0111, [IntPtr]2, [IntPtr]::Zero)
         if (-not $proc.WaitForExit(4000)) {
             $proc.Kill()
             $proc.WaitForExit(2000) | Out-Null
@@ -674,6 +682,73 @@ function Close-IsolatedPanel {
     if ($code -ne 0) {
         throw "TailRemote.exe exited with non-zero code: $code (0x$($code.ToString('X8')))"
     }
+}
+
+function Test-TrayLifecycle {
+    $server = [MockHostServer]::new()
+    $session = $null
+    try {
+        $session = Start-IsolatedPanel -Port $server.Port
+        $proc = $session.Proc
+        $panel = $session.Hwnd
+        $tray = [WinGuiHarness]::FindWindowForPid($proc.Id, 'TailRemoteHost')
+        if ($tray -eq [IntPtr]::Zero) { throw 'No tray owner in the panel process' }
+        [void][WinGuiHarness]::PostMessageW($panel, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+        Wait-Until -Label 'hidden panel' -Condition { -not [WinGuiHarness]::IsWindowVisible($panel) } | Out-Null
+
+        $start = [System.Diagnostics.ProcessStartInfo]::new($ExePath)
+        $start.UseShellExecute = $false
+        $start.EnvironmentVariables['TAILREMOTE_PANEL_PORT'] = "$($server.Port)"
+        $second = [System.Diagnostics.Process]::Start($start)
+        try {
+            if (!$second.WaitForExit(6000) -or $second.ExitCode -ne 0) { throw 'Duplicate launch failed' }
+        } finally {
+            if (!$second.HasExited) { $second.Kill() }
+            $second.Dispose()
+        }
+        Wait-Until -Label 'duplicate restored original HWND' -Condition {
+            [WinGuiHarness]::IsWindowVisible($panel)
+        } | Out-Null
+        [void][WinGuiHarness]::PostMessageW($panel, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+        Wait-Until -Label 'hidden before Open' -Condition { -not [WinGuiHarness]::IsWindowVisible($panel) } | Out-Null
+        [void][WinGuiHarness]::PostMessageW($tray, 0x8001, [IntPtr]1, [IntPtr]0x203)
+        Wait-Until -Label 'tray restored original HWND' -Condition {
+            [WinGuiHarness]::IsWindowVisible($panel)
+        } | Out-Null
+
+        # Send the actual tray command, decline once, then confirm.
+        $server.Connections = 1
+        foreach ($choice in 7,6) {
+            [void][WinGuiHarness]::PostMessageW($tray, 0x0111, [IntPtr]2, [IntPtr]::Zero)
+            $dialog = Wait-Until -Label 'active session confirmation' -Condition {
+                $d = [WinGuiHarness]::FindWindowForPid($proc.Id, '#32770')
+                if ($d -ne [IntPtr]::Zero -and [WinGuiHarness]::IsWindowVisible($d)) { return $d }
+            }
+            [void][WinGuiHarness]::PostMessageW($dialog, 0x0111, [IntPtr]$choice, [IntPtr]::Zero)
+            if ($choice -eq 7) {
+                Wait-Until -Label 'dismiss confirmation' -Condition { ![WinGuiHarness]::IsWindow($dialog) } | Out-Null
+                if (![WinGuiHarness]::IsWindowVisible($panel) -or ![WinGuiHarness]::IsWindow($tray)) {
+                    throw 'Declining quit lost the panel or tray'
+                }
+            }
+        }
+        if (!$proc.WaitForExit(6000) -or $proc.ExitCode -ne 0 -or
+            [WinGuiHarness]::IsWindow($panel) -or [WinGuiHarness]::IsWindow($tray)) {
+            throw 'Tray Quit left a window or a UI process behind'
+        }
+        $server.Connections = 0
+        $session = Start-IsolatedPanel -Port $server.Port
+        Close-IsolatedPanel -Session $session
+        Write-Host 'PASS same PID, hide, duplicate activation, restore, cancel, visible and hidden Quit'
+    } finally {
+        if ($session -and !$session.Proc.HasExited) { $session.Proc.Kill() }
+        $server.Dispose()
+    }
+}
+
+if ($TrayOnly) {
+    Test-TrayLifecycle
+    return
 }
 
 $totalTimer = [System.Diagnostics.Stopwatch]::StartNew()
