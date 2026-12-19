@@ -28,6 +28,8 @@ struct RecordedSink {
     std::vector<POINTER_INFO> contacts;
     bool failUp = false;
     UINT32 failFlag = 0;
+    std::wstring desktop = L"Default";
+    static std::wstring probe(void* ctx) { return static_cast<RecordedSink*>(ctx)->desktop; }
     unsigned resets = 0;
     static DWORD reset(void* ctx) {
         ++static_cast<RecordedSink*>(ctx)->resets;
@@ -181,6 +183,56 @@ void testTouchEpochAndTrace() {
     auto late = input.receive(R"({"type":"TouchInput","v":2,"action":"update","id":0,"epoch":2,"x":0.5,"y":0.5})");
     CHECK(late.find("TouchError") != std::string::npos);
     CHECK(sink.contacts.size() == 5);
+}
+
+void testTouchDesktopSwitch() {
+    RecordedSink sink;
+    Input input({0, 0, 640, 480}, RecordedSink::callback, &sink, RecordedSink::touch, RecordedSink::reset,
+                RecordedSink::probe);
+    constexpr auto hello = R"({"type":"InputHello","v":2})";
+    constexpr auto down = R"({"type":"SecurePointer","v":2,"epoch":2,"action":"down","button":0,"x":0.2,"y":0.3})";
+    constexpr auto up = R"({"type":"SecurePointer","v":2,"epoch":2,"action":"up","button":0,"x":0.2,"y":0.3})";
+    CHECK(input.receive(hello).find("\"nativeTouch\":true") != std::string::npos);
+    CHECK(input.receive(R"({"type":"TouchInput","v":2,"epoch":1,"action":"down","id":7,"x":0.5,"y":0.3})").empty());
+    sink.desktop = L"WinLogon";
+    auto changed = input.expireInput(GetTickCount64());
+    CHECK(changed.find("\"touchReason\":\"secure-desktop\"") != std::string::npos);
+    CHECK(changed.find("\"nativeTouch\":false") != std::string::npos);
+    CHECK(changed.find("\"touchError\":5") != std::string::npos);
+    CHECK(changed.find("\"epoch\":2") != std::string::npos);
+    CHECK(sink.contacts.size() == 2 && (sink.contacts.back().pointerFlags & POINTER_FLAG_CANCELED));
+    CHECK(input.expireInput(GetTickCount64()).empty());
+    CHECK(input.receive(R"({"type":"InputHello","v":2,"recoverTouch":true})").find("secure-desktop") != std::string::npos);
+    CHECK(sink.resets == 0 && sink.events.empty());
+    CHECK(input.receive(down).empty());
+    CHECK(input.receive(up).empty());
+    CHECK(sink.events.size() == 2 && (sink.events.front().mi.dwFlags & MOUSEEVENTF_LEFTDOWN));
+    CHECK(sink.events.back().mi.dwFlags & MOUSEEVENTF_LEFTUP);
+    input.receive(down);
+    sink.desktop = L"Default";
+    // A delayed packet wins the race against the maintenance poll. Release,
+    // reinitialize, and notify without applying that packet on Default.
+    changed = input.receive(down);
+    CHECK(changed.find("\"nativeTouch\":true") != std::string::npos);
+    CHECK(changed.find("\"epoch\":3") != std::string::npos);
+    CHECK(sink.events.size() == 4 && (sink.events.back().mi.dwFlags & MOUSEEVENTF_LEFTUP));
+    CHECK(sink.resets == 1);
+    CHECK(input.expireInput(GetTickCount64()).empty());
+    input.receive(down);
+    CHECK(sink.events.size() == 4);
+    CHECK(input.receive(R"({"type":"TouchInput","v":2,"epoch":3,"action":"down","id":8,"x":0.4,"y":0.3})").empty());
+    CHECK(sink.contacts.size() == 3);
+    sink.desktop.clear();
+    CHECK(input.expireInput(GetTickCount64()).find("desktop-unavailable") != std::string::npos);
+    input.receive(R"({"type":"SecurePointer","v":2,"epoch":4,"action":"down","button":0,"x":0.2,"y":0.3})");
+    CHECK(sink.events.size() == 4);
+    sink.desktop = L"Winlogon";
+    CHECK(input.expireInput(GetTickCount64()).find("secure-desktop") != std::string::npos);
+    input.receive(down); // Same desktop name, stale generation.
+    CHECK(sink.events.size() == 4);
+    sink.desktop = L"Default";
+    CHECK(input.expireInput(GetTickCount64()).find("\"nativeTouch\":true") != std::string::npos);
+    CHECK(sink.resets == 2);
 }
 
 void testTouchRecovery() {
@@ -852,6 +904,7 @@ int main(int argc, char** argv) {
     }
     testNegotiatedInput();
     testTouchEpochAndTrace();
+    testTouchDesktopSwitch();
     testTouchRecovery();
     testScanCodeMapping();
     testHeldKeysRepeatReleaseAndMalformed();

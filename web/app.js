@@ -75,6 +75,7 @@ const DEFAULTS = {
   touch: 'trackpad',
   dragHoldMs: 350,
   tapDrag: true,
+  secureMouse: true,
   view: 'fit',
   hud: false,
 };
@@ -376,6 +377,7 @@ function startViewer() {
       if (parsed && typeof parsed === 'object') saved = parsed;
     } catch {}
     prefs = Object.fromEntries(Object.entries(DEFAULTS).map(([key, value]) => [key, saved[key] ?? value]));
+    prefs.secureMouse = saved.secureMouse !== false;
     if (saved.dataSaver === undefined) {
       const oldBitrate = String(saved.maxBitrate ?? '');
       prefs.dataSaver = oldBitrate === '1' || oldBitrate === '6' || (typeof saved.fps === 'number' && saved.fps <= 30);
@@ -588,6 +590,7 @@ function startViewer() {
     onRemoteClipboardAction: transfer.noteRemoteClipboardAction,
   });
   panels = installPanels({
+    refreshTouchMode: () => refreshTouchMode(),
     panel,
     toolbar,
     stage,

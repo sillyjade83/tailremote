@@ -185,3 +185,26 @@ test('touch reset backs off, requires a fresh epoch, and stops after three failu
   t.mock.timers.tick(10000);
   assert.equal(sent.filter(m => m.recoverTouch).length, 4);
 });
+
+test('desktop capabilities stop pending resets and never mistake an unknown desktop for Winlogon', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { p, sent, changes, offer } = pair();
+  p.receive({ ...offer, epoch: 1 });
+  p.receive({ type: 'TouchError', v: 2, epoch: 1, error: 'access-denied', win32: 5 });
+  const blocked = { ...offer, nativeTouch: false, desktopChanged: true, touchError: 5 };
+  p.receive({ ...blocked, epoch: 2, touchReason: 'desktop-unavailable' });
+  assert.equal(p.contact({ action: 'down' }), false);
+  assert.equal(changes.at(-1).touchReason, 'desktop-unavailable');
+  p.receive({ type: 'TouchGeometry', v: 2, epoch: 4 });
+  p.receive({ ...blocked, epoch: 3, touchReason: 'secure-desktop' });
+  assert.equal(changes.at(-1).touchReason, 'secure-desktop');
+  assert.equal(changes.at(-1).epoch, 4);
+  p.receive({ ...offer, desktopChanged: true, epoch: 5 });
+  p.receive({ ...blocked, epoch: 3, touchReason: 'secure-desktop' });
+  t.mock.timers.tick(10000);
+  assert.equal(sent.length, 1);
+  assert.equal(changes.at(-1).nativeTouch, true);
+  assert.equal(p.contact({ action: 'down' }), true);
+  assert.equal(sent.at(-1).epoch, 5);
+  p.close();
+});

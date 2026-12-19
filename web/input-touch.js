@@ -245,8 +245,13 @@ export function installTouchInput({
       endContact();
       endDrag();
       const p = center(touches);
-      const native = mode() === 'direct';
-      const direct = native || mode() === 'mouse';
+      const selected = mode();
+      if (count === 1 && selected === 'blocked') {
+        cancelTouches();
+        return;
+      }
+      const native = selected === 'direct';
+      const direct = native || selected === 'mouse' || selected === 'secure' || selected === 'blocked';
       const prefs = !direct && getPrefs?.();
       const secondTap = !direct && count === 1 && prefs?.tapDrag !== false && lastTap &&
         Math.hypot(p.x - lastTap.x, p.y - lastTap.y) <= 32;

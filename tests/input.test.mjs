@@ -949,3 +949,57 @@ test('Quick key bar cancellation, hiding and lifecycle cleanup stop all repeats'
     assert.equal(h.sent.length, trigger === 'close' ? 4 : 6);
   }
 });
+
+test('desktop changes retire contacts and scope emulation to the secure epoch', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const { installMobileUI } = await import('../web/mobile-ui.js');
+  const prefs = { touch: 'direct', secureMouse: true };
+  const wire = [];
+  const { input, dispatchStage, dispatchWindow, sent } = createStageHarness({
+    touchViewer: true, mode: () => prefs.touch, getPrefs: () => prefs, getProtocol: () => protocol,
+  });
+  const protocol = inputProtocol({ readyState: 'open', send: s => wire.push(JSON.parse(s)) },
+    next => input.setCapabilities(next));
+  const label = {};
+  document.getElementById = id => id === 'mouseButton' ? { setAttribute() {}, querySelector: () => label } : null;
+  const ui = installMobileUI({ touchViewer: true, input, getPrefs: () => prefs, save() {} });
+  const normal = { type: 'InputCapabilities', v: 2, nativeTouch: true, maxContacts: 1, keys: true, epoch: 1 };
+  const secure = { ...normal, epoch: 2, nativeTouch: false, touchReason: 'secure-desktop', touchError: 5, desktopChanged: true };
+  const start = () => dispatchStage('touchstart', { targetTouches: [{ identifier: 4, clientX: 40, clientY: 40 }] });
+  const move = () => dispatchStage('touchmove', { targetTouches: [{ identifier: 4, clientX: 80, clientY: 60 }] });
+  const end = () => dispatchStage('touchend', { targetTouches: [] });
+  protocol.open();
+  protocol.receive(normal);
+  const original = label.textContent;
+  start();
+  protocol.receive(secure);
+  end();
+  assert.deepEqual(wire.map(m => [m.action, m.epoch]), [[undefined, undefined], ['down', 1], ['cancel', 1]]);
+  assert.equal(label.textContent, 'Mouse emulation');
+  wire.length = 0;
+  start(); end();
+  assert.deepEqual(wire.map(m => [m.type, m.action, m.epoch, m.button]),
+    [['SecurePointer', 'down', 2, 0], ['SecurePointer', 'up', 2, 0]]);
+  start(); move(); dispatchWindow('blur'); end();
+  assert.deepEqual(wire.slice(2).map(m => m.action), ['down', 'move', 'up']);
+  wire.length = 0;
+  prefs.secureMouse = false;
+  ui.refreshTouchMode();
+  assert.equal(label.textContent, 'Touch unavailable');
+  start(); move(); end(); start(); end();
+  t.mock.timers.tick(6000);
+  assert.deepEqual(wire, []);
+  prefs.secureMouse = true;
+  ui.refreshTouchMode();
+  start(); move();
+  protocol.receive({ ...normal, epoch: 3, desktopChanged: true });
+  end();
+  assert.deepEqual(wire.map(m => [m.action, m.epoch]), [['down', 2], ['move', 2], ['up', 2]]);
+  assert.equal(prefs.touch, 'direct');
+  assert.equal(label.textContent, original);
+  start(); end();
+  t.mock.timers.tick(6000);
+  assert.deepEqual(wire.slice(3).map(m => [m.type, m.action, m.epoch]), [['TouchInput', 'down', 3], ['TouchInput', 'up', 3]]);
+  assert.deepEqual(sent, []);
+  protocol.close();
+});
