@@ -21,7 +21,8 @@ struct EncoderPolicy {
     bool operator==(const EncoderPolicy&) const = default;
 };
 
-enum class VideoCodec { H264, H265 };
+enum class VideoCodec { H264, H265, AV1 };
+class Av1Encoder;
 
 struct EncodedPacket {
     const uint8_t* data = nullptr;
@@ -54,6 +55,8 @@ private:
     bool drainOutput(const Packet& callback, std::string* err);
     void applyBitrate(int bitrate);
 
+    std::unique_ptr<Av1Encoder> av1_;
+    bool encodeAv1(const uint8_t* data, size_t pitch, int64_t pts, bool key, const Packet& callback, std::string* err);
     ComPtr<IMFTransform> mft_;
     ComPtr<IMFMediaEventGenerator> events_;
     ComPtr<IMFDXGIDeviceManager> dxgiManager_;

@@ -217,6 +217,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, const bool& test,
                .set("accessibility", true);
         auto codecs = payload.addArr("codecs");
         codecs.push("H264");
+        codecs.push("AV1");
         payload.set("sameDevice", hostLocal && !test)
                .set("localSettings", hostLocal);
         auto screens = payload.addArr("displays");

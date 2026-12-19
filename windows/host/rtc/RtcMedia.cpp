@@ -258,7 +258,7 @@ VideoPipeline::VideoPipeline(Display display,
                                 const auto output = static_cast<uint64_t>(8.0 * sampleBytes / elapsed);
                                 sampleStart = sampleEnd;
                                 sampleBytes = 0;
-                                std::string line = std::string("[video] ") + (codec == VideoCodec::H265 ? "H265" : "H264") +
+                                std::string line = std::string("[video] ") + (codec == VideoCodec::AV1 ? "AV1" : codec == VideoCodec::H265 ? "H265" : "H264") +
                                     " capture=" + std::to_string(desktop->captureWidth()) + "x" + std::to_string(desktop->captureHeight()) +
                                     " input=" + std::to_string(desktop->width()) + "x" + std::to_string(desktop->height()) +
                                     "@" + std::to_string(openedFps) + " " + desktop->colorConvertMode() +
@@ -405,6 +405,10 @@ VideoPipeline::VideoPipeline(Display display,
                                 {
                                     std::lock_guard lock(stats->mutex);
                                     stats->error = encErr;
+                                    if (stats->videoDebug && codec == VideoCodec::AV1) {
+                                        stats->videoLine = "[video] AV1 " + encErr;
+                                        OutputDebugStringA((stats->videoLine + "\n").c_str());
+                                    }
                                 }
                                 if (encoder) {
                                     failed.push_back(implementation);

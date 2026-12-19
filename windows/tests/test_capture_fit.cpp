@@ -252,6 +252,10 @@ static void testSoftwareBgraToNv12Scaled() {
 }
 
 int main() {
+    const auto av1 = resolveAv1Limits("profile=0;level-idx=8;tier=0");
+    CHECK(fittedPixelSize(1920, 1080, 30, av1).width == 1920);
+    CHECK(fittedPixelSize(1080, 1920, 30, av1).height == 1920);
+    CHECK(fittedPixelSize(1920, 1080, 30, resolveAv1Limits("profile=0")).width < 1920);
     testApple5kH264();
     testApple5kAnd6kHevc();
     testUltrawideAndStandardResolutions();

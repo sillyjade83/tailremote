@@ -1,0 +1,37 @@
+#include "media/Av1Encoder.h"
+#include <aom/aom_decoder.h>
+#include <aom/aomdx.h>
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+
+int main() {
+    std::string error;
+#define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "AV1 line %d: %s\n", __LINE__, error.c_str()); return 1; } } while (false)
+    for (int speed : {10, 11}) {
+        tv::Av1Encoder encoder;
+        int w = speed == 10 ? 1920 : 360, h = speed == 10 ? 1080 : 640;
+        CHECK(encoder.open(w, h, 30, 4000000, speed, &error));
+        aom_codec_ctx_t decoder{};
+        CHECK(aom_codec_dec_init(&decoder, aom_codec_av1_dx(), nullptr, 0) == AOM_CODEC_OK);
+        const int pitch = w + 32;
+        std::vector<uint8_t> surface(pitch * h * 3 / 2, 128);
+        for (int i = 0; i < 6; ++i) {
+            for (int y = 0; y < h; ++y)
+                std::fill_n(surface.data() + y * pitch, w, y < h / 2 ? 32 + i : 210);
+            CHECK(encoder.encode(surface.data(), pitch, 0xfffff000u + i * 3000u, i == 4,
+                                 i < 2 ? 4000000 : 1500000, &error));
+            CHECK(encoder.quantizer >= 0 && encoder.quantizer <= 63);
+            if (i == 0 || i == 4) CHECK(encoder.key);
+            CHECK(aom_codec_decode(&decoder, encoder.packet.data(), encoder.packet.size(), nullptr) == AOM_CODEC_OK);
+            aom_codec_iter_t it = nullptr;
+            auto* img = aom_codec_get_frame(&decoder, &it);
+            CHECK(img && img->d_w == unsigned(w) && img->d_h == unsigned(h) && img->bit_depth == 8);
+            CHECK(img->x_chroma_shift == 1 && img->y_chroma_shift == 1);
+            CHECK(img->planes[0][0] < 60 && img->planes[0][(h-1)*img->stride[0]] > 180);
+        }
+        CHECK(encoder.settings().find("kbps=1500 ") != std::string::npos);
+        CHECK(aom_codec_destroy(&decoder) == AOM_CODEC_OK);
+        std::printf("PASS libaom %dx%d %s\n", w, h, encoder.settings().c_str());
+    }
+}

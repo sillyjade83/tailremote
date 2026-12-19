@@ -197,7 +197,7 @@ void Session::startVideoLocked(VideoCodec codec, H264Profile h264Profile, Captur
             vf.codec = negotiatedCodec_;
             vf.data = p.data;
             vf.len = p.size;
-            vf.is_avcc = 0; // WMF outputs Annex-B start-code NAL units
+            vf.is_avcc = 0; // Annex B (MF) or low-overhead OBUs (libaom)
             vf.rtp_timestamp_90khz = rtpTs90k;
             vf.is_keyframe = p.key ? 1 : 0;
             tailrtc_send_video_frame_ex(transport_, &vf);
@@ -267,16 +267,12 @@ bool Session::answer(const std::string& offer, const std::string& ip, bool audio
     if (!offered_.load(std::memory_order_acquire)) {
         const std::string requested = toUpperAscii(codec);
         const bool autoSelect = requested.empty() || requested == "AUTO";
-        if (!autoSelect && requested != "H264") {
+        const bool wantAv1 = requested == "AV1";
+        if (!autoSelect && requested != "H264" && !wantAv1) {
             errOut = "Unsupported host codec: " + requested;
             return false;
         }
-        if (!autoSelect && requested != "H264" && requested != "H265" && requested != "HEVC") {
-            errOut = "Unsupported host codec: " + requested;
-            return false;
-        }
-
-        tailrtc_set_preferred_codec(transport_, "H264");
+        tailrtc_set_preferred_codec(transport_, wantAv1 ? "AV1" : "H264");
         const bool tailscaleOnly = !direct && ip != "127.0.0.1" && ip != "::1";
         tailrtc_set_tailscale_only(transport_, tailscaleOnly ? 1 : 0);
         tailrtc_set_bitrate_limits(transport_, 300000u, static_cast<uint32_t>(std::max(300000, maxBitrate_)));
@@ -295,9 +291,15 @@ bool Session::answer(const std::string& offer, const std::string& ip, bool audio
         tailrtc_stats_t st{};
         tailrtc_get_stats(transport_, &st);
         negotiatedCodec_ = st.negotiated_codec;
-        const VideoCodec encCodec = VideoCodec::H264;
+        const bool av1 = negotiatedCodec_ == TAILRTC_CODEC_AV1;
+        const VideoCodec encCodec = av1 ? VideoCodec::AV1 : VideoCodec::H264;
+        if (av1) {
+            fps_ = std::min(fps_, 30);
+            stats->captureFps.store(fps_, std::memory_order_relaxed);
+        }
         const H264Profile h264Profile = h264ProfileFromLevelId(st.negotiated_profile_level_id);
-        const CaptureLimits limits = resolveH264Limits(st.negotiated_profile_level_id);
+        const CaptureLimits limits = av1 ? resolveAv1Limits(st.negotiated_fmtp)
+                                         : resolveH264Limits(st.negotiated_profile_level_id);
         fitPolicy_ = CaptureFitPolicy{limits, maxWidth, maxHeight};
         const int nativeW = std::max(2, static_cast<int>(std::max<LONG>(0, display_.bounds.right - display_.bounds.left)));
         const int nativeH = std::max(2, static_cast<int>(std::max<LONG>(0, display_.bounds.bottom - display_.bounds.top)));
@@ -334,6 +336,7 @@ bool Session::answer(const std::string& offer, const std::string& ip, bool audio
 }
 
 void Session::configureStream(int fps, int cap) {
+    if (negotiatedCodec_ == TAILRTC_CODEC_AV1) fps = std::min(fps, 30);
     const int previousCap = maxBitrate_;
     fps_ = fps;
     maxBitrate_ = cap;

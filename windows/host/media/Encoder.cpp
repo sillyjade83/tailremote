@@ -1,4 +1,5 @@
 #include "Encoder.h"
+#include "Av1Encoder.h"
 #include <codecapi.h>
 #include <d3d10.h>
 #include <d3d11.h>
@@ -67,6 +68,7 @@ bool adapterInfo(ID3D11Device* device, LUID& outLuid, UINT& outVendorId, std::st
 } // namespace
 
 std::vector<std::string> encoders(UINT /*vendor*/, VideoCodec codec) {
+    if (codec == VideoCodec::AV1) return {"av1_libaom"};
     return {codec == VideoCodec::H265 ? "hevc_mf" : "h264_mf"};
 }
 
@@ -96,7 +98,7 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
     if (!requireHr(MFStartup(MF_VERSION, MFSTARTUP_LITE), "MFStartup", err)) return false;
     mfStarted_ = true;
 
-    software_ = (backend == "h264_mf_software");
+    software_ = (backend == "h264_mf_software" || backend == "av1_libaom");
     vbrRateControl_ = false;
     nvencVbr_ = false;
     const bool hevc = backend.starts_with("hevc_");
@@ -133,6 +135,11 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
             return false;
     }
 
+    if (backend == "av1_libaom") {
+        av1_ = std::make_unique<Av1Encoder>();
+        friendlyName_ = "libaom";
+        return av1_->open(w, h, fps_, bitrate, policy.quality == VideoQuality::Smooth ? 11 : 10, err);
+    }
     const GUID outSubtype = hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264;
     MFT_REGISTER_TYPE_INFO inInfo{MFMediaType_Video, MFVideoFormat_NV12};
     MFT_REGISTER_TYPE_INFO outInfo{MFMediaType_Video, outSubtype};
@@ -346,6 +353,7 @@ std::string Encoder::settings() const {
     };
     const char* preset = policy_.quality == VideoQuality::Sharp ? "sharp" :
         policy_.quality == VideoQuality::Smooth ? "smooth" : "auto";
+    if (av1_) return av1_->settings() + " preset=" + preset;
     return std::string("rc=") + ((vbrRateControl_ || nvencVbr_) ? "peakVBR" : "CBR") +
         (rcAccepted_ ? "" : "?") + " mean=" + value(appliedBitrate_, meanAccepted_) +
         " peak=" + value(vbrRateControl_ ? policy_.ceiling : appliedBitrate_, peakAccepted_) +
@@ -430,10 +438,17 @@ bool Encoder::drainOutput(const Packet& callback, std::string* err) {
     return true;
 }
 
+bool Encoder::encodeAv1(const uint8_t* data, size_t pitch, int64_t pts, bool key,
+                        const Packet& callback, std::string* err) {
+    if (!av1_->encode(data, pitch, static_cast<uint32_t>(pts), key, targetBitrate_, err)) return false;
+    callback({av1_->packet.data(), av1_->packet.size(), pts, av1_->key});
+    return true;
+}
+
 bool Encoder::encode(ID3D11Texture2D* texture, int64_t pts, bool key, const Packet& callback,
                      std::string* err, bool isStaticSettle) {
     ComPtr<IMFSample> sample;
-    if (!requireHr(MFCreateSample(&sample), "MFCreateSample", err)) return false;
+    if (!av1_ && !requireHr(MFCreateSample(&sample), "MFCreateSample", err)) return false;
     ComPtr<IMFMediaBuffer> buffer;
 
     if (software_) {
@@ -441,6 +456,11 @@ bool Encoder::encode(ID3D11Texture2D* texture, int64_t pts, bool key, const Pack
         D3D11_MAPPED_SUBRESOURCE src{};
         if (!setHrError(captureContext_->Map(staging_.Get(), 0, D3D11_MAP_READ, 0, &src), "Read fallback frame", err))
             return false;
+        if (av1_) {
+            const bool ok = encodeAv1(static_cast<const uint8_t*>(src.pData), src.RowPitch, pts, key, callback, err);
+            captureContext_->Unmap(staging_.Get(), 0);
+            return ok;
+        }
         const DWORD nv12Size = static_cast<DWORD>(width_ * height_ * 3 / 2);
         HRESULT hr = MFCreateMemoryBuffer(nv12Size, &buffer);
         if (FAILED(hr)) {
@@ -489,6 +509,7 @@ bool Encoder::encode(ID3D11Texture2D* texture, int64_t pts, bool key, const Pack
 
 bool Encoder::encodeNv12(const uint8_t* nv12, int64_t pts, bool key, const Packet& callback,
                          std::string* err, bool isStaticSettle) {
+    if (av1_) return encodeAv1(nv12, width_, pts, key, callback, err);
     if (!nv12 || !software_) {
         if (err) *err = "Software NV12 input requires software encoder";
         return false;

@@ -6,7 +6,7 @@ Install via the single-file `TailRemote-windows-x64-setup.exe` installer (or ext
 
 See [viewer updates and recovery](../docs/viewer-updates.md) for custom-ui deployment and version checks.
 
-Use PowerShell, Python 3, CMake 3.24+, Visual Studio 2022 C++ Build Tools with the target architecture and a recent Windows 10/11 SDK. The IDE is optional. The build script verifies downloaded SDKs and headers and writes intermediate files under LocalAppData/TailRemoteBuild.
+Use PowerShell, Python 3, CMake 3.24+, Visual Studio 2022 C++ Build Tools with the target architecture and a recent Windows 10/11 SDK. Install vcpkg with `vcpkg.exe` on PATH. The script installs `aom:x64-windows-static` into the build cache. For offline builds set `TAILREMOTE_AOM_ROOT` to an installed x64-windows-static prefix containing libaom headers, library and share/aom/copyright. The IDE is optional. The build script verifies downloaded SDKs and headers and writes intermediate files under LocalAppData/TailRemoteBuild.
 
 ```powershell
 .\windows\build.ps1 -Architecture x64
@@ -14,7 +14,11 @@ Use PowerShell, Python 3, CMake 3.24+, Visual Studio 2022 C++ Build Tools with t
 
 No MSYS2, MinGW, or FFmpeg toolchain is required - hardware encoding uses native Windows Media Foundation directly with zero third-party DLLs, and media transport uses the in-tree C TailRTC core.
 
-The host advertises hardware H.265 (HEVC Main Level 5.2) alongside H.264 when a low-latency hardware HEVC encoder is verified at startup, and selects the requested or preferred codec at session startup. It samples encoders available on the capture adapter, tests other adapters when the local choices miss the frame deadline, and falls back to H.264 (with software Media Foundation as last resort) when hardware HEVC is unavailable. The browser can receive WASAPI loopback audio via TailOpus (in-tree RFC 6716 CELT encoder). Encoder availability depends on the GPU driver and installed media components. Windows N editions require the appropriate media components. Desktop Duplication provides the main capture path. The optional monitor/window capture fallback uses Windows Graphics Capture interop available from Windows 10 version 1903. In Display, choose a supported physical resolution or match the viewer's pixel dimensions. Windows keeps the current DPI scaling. Restore returns to the original mode, and closing the last viewer restores temporary changes after a three-second grace period. Virtual displays are supported via 1-click guided installation of the open-source Windows Virtual Display Driver (with Cloudflare R2 mirror and SHA-256 verification).
+H.264 is the default. Select **Stream → Codec → AV1** to reconnect with the software libaom screen encoder. This can increase host CPU use. The browser must offer WebRTC AV1 Main (8-bit 4:2:0). The viewer falls back to H.264 if AV1 cannot start. The encoder uses full NV12 capture surfaces and a single RTP layer. It follows the existing congestion controller and caps capture at 1080p30 or the receiver's lower level. Auto and Sharp text use speed 10. Smooth uses 11. The host recreates the codec after capture size or policy changes.
+
+Use `?debug=1` to compare AV1 and H.264 with the same display and motion. Record the negotiated codec, decoded dimensions, fps, bitrate, dropped frames, encoder ms/frame and the host [video] line. Its q64 value uses libaom's 0–63 scale. Check CPU in Task Manager. Test audio activation and forced keyframes after restoring a background tab.
+
+The browser can receive WASAPI loopback audio via TailOpus (in-tree RFC 6716 CELT encoder). Encoder availability depends on the GPU driver and installed media components. Windows N editions require the appropriate media components. Desktop Duplication provides the main capture path. The optional monitor/window capture fallback uses Windows Graphics Capture interop available from Windows 10 version 1903. In Display, choose a supported physical resolution or match the viewer's pixel dimensions. Windows keeps the current DPI scaling. Restore returns to the original mode, and closing the last viewer restores temporary changes after a three-second grace period. Virtual displays are supported via 1-click guided installation of the open-source Windows Virtual Display Driver (with Cloudflare R2 mirror and SHA-256 verification).
 
 ## Tests
 
