@@ -704,11 +704,11 @@ export function initSession({
       if (prefs.audio) pc.addTransceiver('audio', { direction: 'recvonly' });
       av1Stage = 'local-offer';
       const offerInfo = await setViewerOffer(pc, streamGeometry, prefs.fps, codec);
-      session.av1Level4 = offerInfo?.av1Level4;
+      session.av1LevelIdx = offerInfo?.av1LevelIdx;
       // The browser connects to the private UDP candidate in the host answer.
       if (generation !== version) return;
       av1Stage = 'no-AV1-Main';
-      const sdp = videoOffer(pc.localDescription.sdp, codec, session.av1Level4);
+      const sdp = videoOffer(pc.localDescription.sdp, codec, session.av1LevelIdx);
       av1Stage = '';
       const request = {
         sdp,
@@ -719,7 +719,7 @@ export function initSession({
         ...audioSettings,
         showCursor: false,
       };
-      const policy = videoPolicy(prefs, prefs.fps);
+      const policy = videoPolicy(prefs, prefs.fps, streamGeometry);
       if (host.platform === 'windows') {
         request.videoQuality = policy.videoQuality;
         if (debugVideo) request.videoDebug = true;
@@ -728,7 +728,7 @@ export function initSession({
       if (switchDirection) request.switchDirection = true;
       if (touchViewer) {
         request.maxWidth = 3840;
-        request.maxHeight = 2160;
+        request.maxHeight = codec === 'AV1' ? 3840 : 2160;
       } else {
         const dpr = window.devicePixelRatio || 1;
         const maxW = Math.floor(Math.round((screen?.width || 0) * dpr) / 2) * 2;
@@ -749,7 +749,9 @@ export function initSession({
         fallback('host-no-AV1');
         return;
       }
-      session.av1Level4Accepted = codec === 'AV1' && /\blevel-idx=8\b/i.test(answer.sdp);
+      if (codec === 'AV1') {
+        session.av1AcceptedIdx = /\blevel-idx=(12|8)\b/i.exec(answer.sdp)?.[1];
+      }
       av1Stage = 'remote-answer';
       await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
       av1Stage = '';

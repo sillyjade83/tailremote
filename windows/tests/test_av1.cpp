@@ -10,7 +10,7 @@ int main() {
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "AV1 line %d: %s\n", __LINE__, error.c_str()); return 1; } } while (false)
     struct Case { int w, h, speed; bool compatibility; };
     const Case cases[] = {{1440, 900, 10, false}, {1920, 1080, 10, false},
-                          {360, 640, 11, false}, {1280, 720, 10, true}};
+                          {3840, 2160, 10, false}, {360, 640, 11, false}, {1280, 720, 10, true}};
     for (const auto& [w, h, speed, compatibility] : cases) {
         tv::Av1Encoder encoder;
         CHECK(encoder.open(w, h, 30, 4000000, speed, &error, compatibility));

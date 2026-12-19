@@ -198,7 +198,8 @@ export function hasAv1Main(sdp) {
 // Only change the AV1 Main receive ceiling in the signaled video section.
 // WebKit can omit fmtp entirely. Other browsers often use the default 3.1
 // (index 5). Keep lower explicit limits, higher levels and unrelated PTs.
-function offerAv1Level4(sdp, main) {
+function offerAv1Level(sdp, main, levelIdx) {
+  const level = 'level-idx=' + levelIdx;
   const sections = sdp.split(/(?=^m=)/m);
   const index = sections.findIndex(section => section.startsWith('m=video '));
   const eol = sdp.includes('\r\n') ? '\r\n' : '\n';
@@ -207,10 +208,10 @@ function offerAv1Level4(sdp, main) {
     if (!match || !main.has(match[2])) return line;
     if (match[1].toLowerCase() === 'rtpmap') {
       return main.get(match[2]) === undefined
-        ? line + eol + 'a=fmtp:' + match[2] + ' profile=0;level-idx=8;tier=0' : line;
+        ? line + eol + 'a=fmtp:' + match[2] + ' profile=0;' + level + ';tier=0' : line;
     }
-    if (!/\blevel-idx\s*=/i.test(line)) return line.replace(/;?$/, ';level-idx=8');
-    return line.replace(/\blevel-idx\s*=\s*5(?=\s*(?:;|$))/i, 'level-idx=8');
+    if (!/\blevel-idx\s*=/i.test(line)) return line.replace(/;?$/, ';' + level);
+    return line.replace(/\blevel-idx\s*=\s*5(?=\s*(?:;|$))/i, level);
   }).join(eol);
   return sections.join('');
 }
@@ -224,12 +225,14 @@ export function av1Available(host, receiver = globalThis.RTCRtpReceiver) {
   }
 }
 
-export async function av1DecodeInfo(display) {
+async function probeAv1(display, levelIdx) {
   if (!globalThis.navigator?.mediaCapabilities?.decodingInfo) return null;
-  const [width, height] = fittedSize(display.pixelWidth, display.pixelHeight, 30, 1, 2073600, 62208000, 1920);
+  const side = levelIdx === 12 ? 3840 : 1920;
+  const pixels = side * side * 9 / 16;
+  const [width, height] = fittedSize(display.pixelWidth, display.pixelHeight, 30, 1, pixels, pixels * 30, side);
   try {
-    const video = { contentType: 'video/AV1;profile=0;level-idx=8;tier=0', width, height,
-      framerate: 30, bitrate: 8000000 };
+    const video = { contentType: 'video/AV1;profile=0;level-idx=' + levelIdx + ';tier=0', width, height,
+      framerate: 30, bitrate: width * height > 1920 * 1080 ? 30000000 : 12000000 };
     return await navigator.mediaCapabilities.decodingInfo({ type: 'webrtc', video });
   } catch {
     // Some browsers expose WebRTC AV1 without MediaCapabilities.
@@ -237,15 +240,26 @@ export async function av1DecodeInfo(display) {
   }
 }
 
+export async function av1DecodeInfo(display) {
+  // Index 12 is Level 5.0, index 8 is Level 4.0. If probing is
+  // unavailable, the existing in-place startup recovery guards the trial.
+  for (const levelIdx of [12, 8]) {
+    const info = await probeAv1(display, levelIdx);
+    if (info?.supported !== false) {
+      return { levelIdx, smooth: info?.smooth, powerEfficient: info?.powerEfficient };
+    }
+  }
+  return null;
+}
+
 export async function setViewerOffer(pc, display, fps, codec) {
   const offer = await pc.createOffer();
   const normalizedCodec = String(codec || 'auto').toUpperCase();
   if (normalizedCodec === 'AV1') {
-    // Keep native local SDP for receive-only WebKit. An unavailable probe
-    // uses the existing first-frame compatibility retry as a safety net.
+    // Keep native local SDP for receive-only WebKit.
     await pc.setLocalDescription(offer);
     const info = await av1DecodeInfo(display);
-    return { av1Level4: info?.supported !== false };
+    return { av1LevelIdx: info?.levelIdx };
   }
   const wantH264 = normalizedCodec === 'AUTO' || normalizedCodec === 'H264';
   const wantH265 = normalizedCodec === 'AUTO' || normalizedCodec === 'H265' || normalizedCodec === 'HEVC';
@@ -394,11 +408,12 @@ export function h264Offer(sdp) {
   return videoOffer(sdp, 'H264');
 }
 
-export function videoOffer(sdp, codec, av1Level4 = false) {
+export function videoOffer(sdp, codec, av1LevelIdx) {
   if (codec === 'AV1') {
     const main = av1MainPayloads(sdp);
     if (!main.size) throw new Error('AV1 Main unavailable');
-    return av1Level4 ? offerAv1Level4(sdp, main) : sdp;
+    return av1LevelIdx === 12 || av1LevelIdx === 8
+      ? offerAv1Level(sdp, main, av1LevelIdx) : sdp;
   }
   return sdp.split(/(?=^m=)/m).map(section => {
     if (!section.startsWith('m=video ')) return section;

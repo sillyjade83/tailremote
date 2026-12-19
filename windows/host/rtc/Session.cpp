@@ -302,7 +302,10 @@ bool Session::answer(const std::string& offer, const std::string& ip, bool audio
             return false;
         }
         const VideoCodec encCodec = av1 ? VideoCodec::AV1 : VideoCodec::H264;
-        if (av1) configureStream(fps_, maxBitrate_);
+        if (av1) {
+            av1BitrateCeiling_ = av1LevelIndex(st.negotiated_fmtp) >= 12 ? 30000000 : 12000000;
+            configureStream(fps_, maxBitrate_);
+        }
         const H264Profile h264Profile = h264ProfileFromLevelId(st.negotiated_profile_level_id);
         const CaptureLimits limits = av1 ? resolveAv1Limits(st.negotiated_fmtp)
                                          : resolveH264Limits(st.negotiated_profile_level_id);
@@ -344,7 +347,7 @@ bool Session::answer(const std::string& offer, const std::string& ip, bool audio
 void Session::configureStream(int fps, int cap) {
     if (negotiatedCodec_ == TAILRTC_CODEC_AV1) {
         fps = std::min(fps, 30);
-        cap = std::min(cap, 12000000); // AV1 Level 4.0 Main tier
+        cap = std::min(cap, av1BitrateCeiling_);
     }
     const int previousCap = maxBitrate_;
     fps_ = fps;

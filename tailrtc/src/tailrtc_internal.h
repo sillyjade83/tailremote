@@ -80,6 +80,7 @@ typedef struct tailrtc_sdp_msection_s {
     tailrtc_sdp_dir_t direction;
 } tailrtc_sdp_msection_t;
 
+#define TAILRTC_AV1_LEVEL5_FMTP "profile=0;level-idx=12;tier=0"
 #define TAILRTC_AV1_LEVEL4_FMTP "profile=0;level-idx=8;tier=0"
 
 typedef struct tailrtc_sdp_offer_s {

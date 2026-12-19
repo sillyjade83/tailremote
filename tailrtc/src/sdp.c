@@ -634,8 +634,10 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
     out->fb_transport_cc = sel->fb_transport_cc || wildcard_fb.fb_transport_cc;
     /* Carry the selected ceiling through audio reoffers and capture fitting. */
     const char *fmtp = sel->raw_fmtp;
-    if (out->video_codec == TAILRTC_CODEC_AV1 && sel->av1_level_idx >= 8)
-        fmtp = TAILRTC_AV1_LEVEL4_FMTP;
+    if (out->video_codec == TAILRTC_CODEC_AV1) {
+        if (sel->av1_level_idx >= 12) fmtp = TAILRTC_AV1_LEVEL5_FMTP;
+        else if (sel->av1_level_idx >= 8) fmtp = TAILRTC_AV1_LEVEL4_FMTP;
+    }
     copy_str(out->video_fmtp, sizeof(out->video_fmtp), fmtp, strlen(fmtp));
 
     if (out->video_codec == TAILRTC_CODEC_H264) {

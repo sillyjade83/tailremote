@@ -123,7 +123,7 @@ function startViewer() {
     return [30, 60, 90, 120].filter((f) => f <= cap);
   }
   function streamMode(p = prefs) {
-    const policy = videoPolicy(p, availableFps().at(-1));
+    const policy = videoPolicy(p, availableFps().at(-1), display);
     if (host?.platform !== 'windows' && !p?.dataSaver) policy.maxBitrateMbps = null;
     return policy;
   }
@@ -199,7 +199,7 @@ function startViewer() {
         session.pc.addTransceiver('audio', { direction: 'recvonly' });
         await session.pc.setLocalDescription(await session.pc.createOffer());
         const answer = await api('/api/sessions/' + encodeURIComponent(session.id) + '/audio', 'POST', {
-          sdp: videoOffer(session.pc.localDescription.sdp, session.codec, session.av1Level4),
+          sdp: videoOffer(session.pc.localDescription.sdp, session.codec, session.av1LevelIdx),
         });
         if (current !== session) return;
         if (session.codec === 'AV1' && !hasAv1Main(answer.sdp)) throw new Error('AV1 unavailable');

@@ -493,7 +493,7 @@ export function installPanels({
         const note = el('p', t('panel.av1Note'), 'sub');
         content.append(note);
         av1DecodeInfo(getDisplay()).then(info => {
-          if (info && note.isConnected) note.textContent += ' ' + t('panel.av1Decode', {
+          if (info?.smooth != null && note.isConnected) note.textContent += ' ' + t('panel.av1Decode', {
             smooth: info.smooth ? '✓' : '✗', efficient: info.powerEfficient ? '✓' : '✗',
           });
         });

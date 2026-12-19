@@ -47,8 +47,8 @@ inline bool isValidHevcLevel(int level) {
 }
 
 // AV1 level-idx defaults to 5 (3.1). Stay within the receiver's luma
-// limits, and bound software work to 1080p30 even on 4K displays.
-inline CaptureLimits resolveAv1Limits(std::string_view fmtp) {
+// limits, and bound software work to 4K30 even on larger displays.
+inline unsigned av1LevelIndex(std::string_view fmtp) {
     unsigned level = 5;
     const auto pos = fmtp.find("level-idx=");
     if (pos != std::string_view::npos) {
@@ -58,11 +58,17 @@ inline CaptureLimits resolveAv1Limits(std::string_view fmtp) {
             level = (std::min)(31u, level * 10 + unsigned(c - '0'));
         }
     }
+    return level;
+}
+
+inline CaptureLimits resolveAv1Limits(std::string_view fmtp) {
+    const unsigned level = av1LevelIndex(fmtp);
     if (level < 1) return {1, 147456, 4423680, 2048};
     if (level < 4) return {1, 278784, 8363520, 2816};
     if (level < 5) return {1, 665856, 19975680, 4352};
     if (level < 8) return {1, 1065024, 31950720, 1920};
-    return {1, 2073600, 62208000, 1920};
+    if (level < 12) return {1, 2073600, 62208000, 1920};
+    return {1, 8294400, 248832000, 3840};
 }
 
 inline CaptureLimits resolveH264Limits(std::string_view profileLevelId) {

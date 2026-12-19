@@ -71,8 +71,8 @@ def probe(cdp, origin):
                 break
         else:
             raise RuntimeError(f'{codec} playback failed {stats}')
-    if not js("peer.remoteDescription.sdp.includes('level-idx=8')"):
-        raise RuntimeError('Windows Chrome did not negotiate AV1 Level 4.0')
+    if not js("peer.remoteDescription.sdp.includes('level-idx=12')"):
+        raise RuntimeError('Windows Chrome did not negotiate AV1 Level 5.0')
     initial_size = js("[document.getElementById('screen').videoWidth, document.getElementById('screen').videoHeight]")
     # Exercise the same in-place recovery request a stalled receiver sends.
     decoded = stats['decoded']
@@ -87,7 +87,7 @@ def probe(cdp, origin):
         if (stats.get('decoded', 0) >= decoded + 3 and stats.get('codec') == 'video/AV1'
                 and js("peer === initialPeer && peer.control.readyState === 'open' && "
                        "document.querySelector('#videoDebug')?.textContent.includes('mode=compat')")):
-            return f'PASS - H264 to AV1 Level 4.0 {initial_size} and in-place compatibility stream {stats}'
+            return f'PASS - H264 to AV1 Level 5.0 {initial_size} and in-place compatibility stream {stats}'
     raise RuntimeError(f'AV1 compatibility stream failed {stats}')
 
 
