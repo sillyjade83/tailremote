@@ -19,7 +19,7 @@ export function* textChunks(value, limit) {
 }
 
 export function inputProtocol(channel, onChange, debug) {
-  let touchSeq = 0, epoch;
+  let touchSeq = 0, epoch, capabilityEpoch;
   let features = legacyInput;
   let seq = 0;
   let pending;
@@ -96,8 +96,19 @@ export function inputProtocol(channel, onChange, debug) {
     receive(msg) {
       if (closed || msg?.v !== 2) return false;
       if (msg.type === 'InputCapabilities') {
-        if (Number.isSafeInteger(msg.epoch) && msg.epoch < epoch) return true;
+        // A geometry notification can overtake the desktop notification
+        // from the maintenance thread. Never roll either generation back.
+        const versioned = Number.isSafeInteger(msg.epoch);
+        const desktop = versioned && (msg.desktopChanged === true ||
+          ['secure-desktop', 'desktop-unavailable', 'mouse-unavailable'].includes(msg.touchReason));
+        if (versioned && msg.epoch < (desktop ? capabilityEpoch : epoch)) return true;
         clearTimeout(helloTimer);
+        if (desktop) {
+          clearTimeout(recoveryTimer);
+          recovery = null;
+          attempts = [];
+        }
+        if (versioned) capabilityEpoch = msg.epoch;
         if (recovery) {
           clearTimeout(recoveryTimer);
           debug?.receive(msg);
@@ -109,18 +120,25 @@ export function inputProtocol(channel, onChange, debug) {
           recovery = null;
           epoch = msg.epoch;
           // A touch reset must never re-enable an uncertain text channel.
-          publish({ ...features, nativeTouch: true, epoch });
+          publish({ ...features, nativeTouch: true, touchReason: undefined, epoch });
           return true;
         }
         debug?.receive(msg);
-        if (Number.isSafeInteger(msg.epoch)) epoch = msg.epoch;
+        const nextEpoch = versioned ? Math.max(epoch ?? 0, msg.epoch) : epoch;
         const maxBytes = Math.min(768, msg.maxBytes);
         publish({
           keys: msg.keys === true,
           nativeTouch: msg.nativeTouch === true && msg.maxContacts >= 1,
-          text: msg.text === true && Number.isInteger(maxBytes) && maxBytes >= 4,
-          maxBytes, epoch,
+          text: msg.text === true && Number.isInteger(maxBytes) && maxBytes >= 4 && !(desktop && seq && !features.text),
+          ...(versioned && msg.touchReason ? { touchReason: msg.touchReason } : {}),
+          maxBytes, epoch: nextEpoch,
         });
+        epoch = nextEpoch;
+        // A transient failure to initialize on Default can be retried by
+        // the next deliberate tap. Never poll or retry on Winlogon.
+        if (desktop && !features.nativeTouch && ['access-denied', 'unavailable'].includes(msg.touchReason)) {
+          recovery = { epoch, paused: true, count: 0, reason: msg.touchReason };
+        }
       } else if (msg.type === 'TouchGeometry') {
         if (Number.isSafeInteger(msg.epoch) && msg.epoch > (epoch ?? 0)) {
           debug?.receive(msg);
@@ -134,7 +152,7 @@ export function inputProtocol(channel, onChange, debug) {
       } else if (msg.type === 'TouchError') {
         if (!features.nativeTouch || (msg.epoch != null && msg.epoch !== epoch)) return true;
         debug?.receive(msg);
-        const reason = ['down', 'update', 'up', 'cancel', 'protocol', 'contact', 'coordinates', 'unavailable']
+        const reason = ['down', 'update', 'up', 'cancel', 'protocol', 'contact', 'coordinates', 'unavailable', 'access-denied']
           .includes(msg.error) ? msg.error : 'unknown';
         recovery = { epoch: epoch ?? 0, count: 0, reason: reason + ' Win32 ' + (Number(msg.win32) || 0) };
         // setCapabilities synchronously clears the heartbeat, queued motion
@@ -146,9 +164,13 @@ export function inputProtocol(channel, onChange, debug) {
       } else return false;
       return true;
     },
+    securePointer({ action, x, y, button, secureEpoch }) {
+      // Keep even cleanup UPs bound to the desktop where DOWN originated.
+      return send({ type: 'SecurePointer', action, x, y, button, epoch: secureEpoch });
+    },
     contact(event) {
       if (closed) return false;
-      if (recovery?.paused && event.action === 'down' && Date.now() - attempts.at(-1) >= 5000) {
+      if (recovery?.paused && event.action === 'down' && (!attempts.length || Date.now() - attempts.at(-1) >= 5000)) {
         recovery.paused = false;
         recovery.count = 0;
         retryTouch('retry limit');

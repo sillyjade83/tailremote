@@ -61,7 +61,9 @@ public:
     SessionDiag diagnostics() const;
     bool expired() const;
     void followHostMute(bool value) { loopback_.followHostMute(value); }
-    void expireInput() { input_.expireInput(GetTickCount64()); }
+    void expireInput() {
+        if (auto update = input_.expireInput(GetTickCount64()); !update.empty()) sendMessage(update);
+    }
     void displayChanged();
     void sendMessage(const std::string& text);
 

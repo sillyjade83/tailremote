@@ -21,9 +21,15 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
   let features = null;
   const capabilityListeners = new Set();
   const rawTransmit = send;
-  let wireButtons = 0;
+  let wireButtons = 0, secureButtons = 0;
+  function effectiveMode() {
+    const selected = mode();
+    if (selected !== 'direct' || features?.nativeTouch || features?.touchReason !== 'secure-desktop')
+      return selected;
+    return getPrefs?.()?.secureMouse === false ? 'blocked' : 'secure';
+  }
   function transmit(event) {
-    const ok = rawTransmit(event);
+    const ok = event.secureEpoch == null ? rawTransmit(event) : getProtocol?.()?.securePointer(event) ?? false;
     if (event?.type === 'pointer') {
       if (ok === false) {
         if (event.action === 'down' || event.action === 'up') wireButtons = 0;
@@ -306,7 +312,13 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
     if (!crop && (x < 0 || x > 1 || y < 0 || y > 1)) return null;
     return { x: clamp(x), y: clamp(y) };
   }
-  function pointer(action, button, flags = 0, detail = 0) {
+  function pointer(action, button, flags = 0, detail = 0, secure = false) {
+    const bit = buttonBits[button];
+    if (action === 'down' && secure) secureButtons |= bit;
+    if (action === 'up') {
+      secure = Boolean(secureButtons & bit);
+      secureButtons &= ~bit;
+    }
     if (action === 'down') {
       beginChord(button);
       const now = performance.now();
@@ -327,6 +339,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
     }
     const event = {
       type: 'pointer',
+      ...(secure ? { secureEpoch: features.epoch } : {}),
       action,
       ...state.pos,
       button,
@@ -514,12 +527,12 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
     zoom,
     touchViewer,
     touchCursor,
-    mode,
+    mode: effectiveMode,
     getPrefs,
     state,
     modifiers,
     pointAt,
-    pointer,
+    pointer: (action, button, flags) => pointer(action, button, flags, 0, effectiveMode() === 'secure'),
     send,
     contact(event, tap) {
       const sent = getProtocol?.()?.contact(event);
@@ -549,7 +562,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
     for (let button = 0; button < buttonBits.length; button++)
       if (buttonsToRelease & buttonBits[button]) pointer('up', button);
     state.buttons = 0;
-    wireButtons = 0;
+    wireButtons = secureButtons = 0;
     cancelGesture();
   }
   function sendSas() {
@@ -584,8 +597,10 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
   });
   return {
     releaseAll,
+    effectiveMode,
     setCapabilities(next) {
-      if (!next || (features?.nativeTouch && !next.nativeTouch) || !next.keys || next.epoch !== features?.epoch) releaseAll();
+      if (!next || !next.keys || next.epoch !== features?.epoch || next.touchReason !== features?.touchReason ||
+          (features?.nativeTouch && !next.nativeTouch)) releaseAll();
       features = next;
       for (const listener of capabilityListeners) listener(features);
     },

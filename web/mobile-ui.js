@@ -15,7 +15,7 @@ export function installMobileUI({
   function refreshTouchMode() {
     const prefs = getPrefs();
     if (!prefs) return;
-    const mouse = prefs.touch === 'mouse';
+    const mouse = prefs.touch === 'mouse' || input.effectiveMode() === 'secure';
     const trackpad = !mouse && prefs.touch !== 'direct';
     const label = mouse ? 'Mouse emulation' : trackpad ? t('toolbar.trackpad')
       : features?.nativeTouch ? t('toolbar.touch') : 'Touch unavailable';
@@ -33,8 +33,9 @@ export function installMobileUI({
     if (!prefs) return;
     input.releaseAll();
     if (prefs.touch === 'trackpad') {
-      if (!features?.nativeTouch && !window.confirm('Native touch unavailable. Use mouse emulation? Swiping will drag with the left mouse button.')) return;
-      prefs.touch = features?.nativeTouch ? 'direct' : 'mouse';
+      const direct = features?.nativeTouch || ['secure-desktop', 'desktop-unavailable', 'mouse-unavailable'].includes(features?.touchReason);
+      if (!direct && !window.confirm('Native touch unavailable. Use mouse emulation? Swiping will drag with the left mouse button.')) return;
+      prefs.touch = direct ? 'direct' : 'mouse';
     } else prefs.touch = 'trackpad';
     save();
     refreshTouchMode();

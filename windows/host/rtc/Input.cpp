@@ -306,11 +306,102 @@ LONG touchPixel(double n, LONG lo, LONG hi, int origin, int size, bool test) {
 }
 }
 
+// Probe the active desktop, not the maintenance thread's desktop. An
+// inaccessible desktop or a generic ERROR_ACCESS_DENIED is not proof of UAC.
+bool Input::refreshDesktop() {
+    std::wstring next;
+    if (probe_) next = probe_(sinkCtx_);
+    else if (sink_) next = L"Default";
+    else if (HDESK active = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS)) {
+        next = desktopObjectName(active);
+        CloseDesktop(active);
+    }
+    if (_wcsicmp(next.c_str(), L"Winlogon") == 0) next = L"Winlogon";
+    if (_wcsicmp(next.c_str(), L"Default") == 0) next = L"Default";
+    if (negotiated_ && next == desktop_) return false;
+    desktop_ = next;
+    mouseError_ = 0;
+    if (!negotiated_) return false;
+    cancelTouch();
+    releaseButtons();
+    ++epoch_;
+    return true;
+}
+
+std::string Input::capabilities(bool changed, bool recover) {
+    const bool normal = desktop_ == L"Default";
+    const bool secure = desktop_ == L"Winlogon";
+    bool available = false;
+    const char* reason = "";
+    if (!normal) {
+        touchError_ = mouseError_ ? mouseError_ : ERROR_ACCESS_DENIED;
+        reason = mouseError_ ? "mouse-unavailable" : secure ? "secure-desktop" : "desktop-unavailable";
+    } else {
+        available = recover && !changed ? recoverTouch() : touchAvailable(changed);
+        if (!available && changed && touchError_ == ERROR_BUSY) available = touchAvailable();
+        if (!available) reason = touchError_ == ERROR_ACCESS_DENIED ? "access-denied" : "unavailable";
+    }
+    if (touchDebug_) {
+        char line[192];
+        std::snprintf(line, sizeof line, "TailRemote %s result=%d error=%lu epoch=%llu active=%lld reason=%s\n",
+                      recover ? "TouchRecover" : "TouchDesktop", int(available), touchError_, epoch_, contact_,
+                      available ? "default" : reason);
+        OutputDebugStringA(line);
+    }
+    return std::string(R"({"type":"InputCapabilities","v":2,"keys":true,"text":true,"maxBytes":768,"maxContacts":1,"nativeTouch":)")
+        + (available ? "true" : "false") + ",\"touchError\":" + std::to_string(touchError_)
+        + ",\"touchReason\":\"" + reason + "\",\"epoch\":" + std::to_string(epoch_)
+        + ",\"desktopChanged\":" + (changed ? "true" : "false")
+        + ",\"touchDebug\":" + (touchDebug_ ? "true}" : "false}");
+}
+
+// Use a single absolute SendInput event for each user action. Never retry a
+// failed DOWN on a newly active desktop, or replay a rejected native contact.
+bool Input::securePointer(std::string_view action, int button, double x, double y) {
+    const auto mask = static_cast<uint8_t>(1u << button);
+    if (action == "up" && !(buttons_ & mask)) return true;
+    if (action == "down" && (buttons_ & mask)) return true;
+    if (!sink_) {
+        const auto state = syncThreadInputDesktopDetailed();
+        if (!state.attachedToInput || !state.isSecure ||
+            _wcsicmp(desktopObjectName(GetThreadDesktop(GetCurrentThreadId())).c_str(), desktop_.c_str()) != 0) {
+            mouseError_ = state.lastError ? state.lastError : ERROR_ACCESS_DENIED;
+            return false;
+        }
+    }
+    INPUT event{};
+    event.type = INPUT_MOUSE;
+    auto& mi = event.mi;
+    mi.dx = normCoord(x, bounds_.left, bounds_.right, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN);
+    mi.dy = normCoord(y, bounds_.top, bounds_.bottom, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN);
+    mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+    if (action == "down") mi.dwFlags |= downFlags[button];
+    if (action == "up") mi.dwFlags |= upFlags[button];
+    if (sink_) sink_(sinkCtx_, 1, &event);
+    else {
+        SetLastError(ERROR_SUCCESS);
+        if (SendInput(1, &event, sizeof event) != 1) {
+            mouseError_ = GetLastError();
+            if (!mouseError_) mouseError_ = ERROR_GEN_FAILURE;
+            return false;
+        }
+    }
+    if (action == "down") {
+        buttons_ |= mask;
+        buttonDesktop_ = desktop_;
+    } else if (action == "up") {
+        buttons_ &= static_cast<uint8_t>(~mask);
+        if (!buttons_) buttonDesktop_.clear();
+    }
+    lastButtonUpdate_ = GetTickCount64();
+    return true;
+}
+
 bool Input::touchAvailable(bool reset) {
     touchError_ = 0;
     if (!sink_) {
         auto desktop = checkThreadInputDesktop();
-        if (reset && desktop.mismatch && !desktop.isSecure) {
+        if (desktop.mismatch && !desktop.isSecure) {
             if (syncThreadInputDesktopDetailed().changed) releaseButtons();
             desktop = checkThreadInputDesktop();
         }
@@ -403,8 +494,9 @@ bool Input::cancelTouch() {
     contact_ = -1;
     return ok;
 }
-void Input::expireInput(uint64_t now) {
+std::string Input::expireInput(uint64_t now) {
     std::lock_guard lock(mutex_);
+    if (negotiated_ && refreshDesktop()) return capabilities(true);
     if (buttons_) {
         // The maintenance thread can be on a different desktop from the
         // injector. Compare against the desktop recorded on the first DOWN.
@@ -416,8 +508,8 @@ void Input::expireInput(uint64_t now) {
         }
         if (expired) releaseButtons();
     }
-    if (contact_ < 0) return;
-    if ((now >= lastUpdate_ && now - lastUpdate_ >= 2000) || !touchAvailable()) cancelTouch();
+    if (contact_ >= 0 && now >= lastUpdate_ && now - lastUpdate_ >= 2000) cancelTouch();
+    return {};
 }
 std::string Input::geometryMessage() const {
     return R"({"type":"TouchGeometry","v":2,"epoch":)" + std::to_string(epoch_) + "}";
@@ -473,22 +565,29 @@ std::string Input::receive(std::string_view message) {
         return {};
     }
     if (type == "InputHello" && v2) {
+        const bool changed = refreshDesktop();
         negotiated_ = true;
         touchDebug_ = e.boolean("touchDebug");
-        const bool recover = e.boolean("recoverTouch");
-        const bool available = recover ? recoverTouch() : touchAvailable();
-        if (recover && touchDebug_) {
-            char line[160];
-            std::snprintf(line, sizeof line, "TailRemote TouchRecover result=%d error=%lu epoch=%llu active=%lld\n",
-                          int(available), touchError_, epoch_, contact_);
-            OutputDebugStringA(line);
+        return capabilities(changed, e.boolean("recoverTouch"));
+    }
+    if (negotiated_ && (type == "TouchInput" || type == "SecurePointer") && refreshDesktop())
+        return capabilities(true);
+    if (type == "SecurePointer") {
+        if (!v2 || !negotiated_ || desktop_ != L"Winlogon" || mouseError_ ||
+            !e["epoch"].isInt() || uint64_t(e.i64("epoch")) != epoch_) return {};
+        const auto button = e.i64("button", -1);
+        if (!e["button"].isInt() || (button != 0 && button != 2) ||
+            (action != "down" && action != "up" && action != "move") ||
+            !e["x"].isNum() || !e["y"].isNum() || !std::isfinite(e.num("x")) || !std::isfinite(e.num("y"))) return {};
+        if (!securePointer(action, int(button), e.num("x"), e.num("y"))) {
+            releaseButtons();
+            ++epoch_;
+            return capabilities(true);
         }
-        return std::string(R"({"type":"InputCapabilities","v":2,"keys":true,"text":true,"maxBytes":768,"maxContacts":1,"nativeTouch":)")
-            + (available ? "true" : "false") + ",\"touchError\":" + std::to_string(touchError_)
-            + ",\"epoch\":" + std::to_string(epoch_)
-            + ",\"touchDebug\":" + (touchDebug_ ? "true}" : "false}");
+        return {};
     }
     if (type == "TouchInput") {
+        if (negotiated_ && desktop_ != L"Default") return capabilities(false);
         ++touchReceived_;
         const auto id = e.i64("id", -1);
         const auto clientEpoch = e.i64("epoch", -1);
@@ -526,7 +625,7 @@ std::string Input::receive(std::string_view message) {
         auto reject = [&](const char* reason, DWORD error) {
             cancelTouch();
             attemptedPoint_ = point;
-            auto message = reply(reason, error);
+            auto message = reply(error == ERROR_ACCESS_DENIED ? "access-denied" : reason, error);
             // In-flight updates and the client's cleanup CANCEL are obsolete.
             if (e.contains("epoch")) ++epoch_;
             return message;

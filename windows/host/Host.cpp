@@ -415,7 +415,6 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                 {
                     std::lock_guard lock(mutex);
                     for (const auto& [k, active] : sessions) {
-                        active.session->expireInput();
                         auto d = active.session->diagnostics();
                         if (!d.error.empty()) {
                             lastSessionError = d.error;
@@ -432,7 +431,6 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                             ++it;
                         }
                     }
-                    hasSessions = !sessions.empty();
                     if (restorePending && sessions.empty()) {
                         auto now=Clock::now();
                         if (!idleSince) idleSince=now;
@@ -443,10 +441,16 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                     }
                 }
                 // Release expired sessions outside `mutex`.
-            } else {
-                std::lock_guard lock(mutex);
-                hasSessions = !sessions.empty();
             }
+            // Publish desktop changes even when no touch is in flight.
+            // Never call into the data channel under the host lock.
+            std::vector<std::shared_ptr<Session>> activeSessions;
+            {
+                std::lock_guard lock(mutex);
+                for (const auto& [k, active] : sessions) activeSessions.push_back(active.session);
+            }
+            hasSessions = !activeSessions.empty();
+            for (const auto& session : activeSessions) session->expireInput();
             // Only the standalone user host follows the tray lifetime.
             if (stopUserHost && stopUserHost(hasSessions)) {
                 quitting = true;

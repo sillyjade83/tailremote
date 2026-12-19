@@ -56,6 +56,7 @@ function selectField(parent, label, choices, selected, onChange) {
 }
 
 export function installPanels({
+  refreshTouchMode,
   panel,
   toolbar,
   stage,
@@ -506,6 +507,15 @@ export function installPanels({
       },
     );
     if (touchViewer) {
+      if (getHost()?.platform === 'windows') {
+        segmentedField(content, t('panel.secureMouse'), [['off', t('panel.off')], ['on', t('panel.on')]],
+          prefs.secureMouse ? 'on' : 'off', v => {
+            input.releaseAll();
+            prefs.secureMouse = v === 'on';
+            save();
+            refreshTouchMode();
+          });
+      }
       content.append(el('h3', t('toolbar.trackpad')));
       const row = el('label', null, 'field');
       const delay = el('input');

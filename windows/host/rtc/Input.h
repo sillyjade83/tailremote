@@ -12,17 +12,21 @@ public:
 
     using TouchSink = bool (*)(void*, const POINTER_TOUCH_INFO&);
     using TouchReset = DWORD (*)(void*);
+    using DesktopProbe = std::wstring (*)(void*);
     explicit Input(RECT bounds, InputSink sink = nullptr, void* sinkCtx = nullptr, TouchSink touchSink = nullptr,
-                   TouchReset reset = nullptr)
-        : bounds_(bounds), sink_(sink), sinkCtx_(sinkCtx), touchSink_(touchSink), reset_(reset) {}
+                   TouchReset reset = nullptr, DesktopProbe probe = nullptr)
+        : bounds_(bounds), sink_(sink), sinkCtx_(sinkCtx), touchSink_(touchSink), reset_(reset), probe_(probe) {}
     ~Input() { release(); }
     std::string setBounds(RECT bounds, bool displayChanged = false);
     std::string receive(std::string_view message);
-    void expireInput(uint64_t now);
+    std::string expireInput(uint64_t now);
     void receiveBinary(const uint8_t* data, size_t len);
     void release();
 private:
     std::string geometryMessage() const;
+    bool refreshDesktop();
+    std::string capabilities(bool changed, bool recover = false);
+    bool securePointer(std::string_view action, int button, double x, double y);
     bool touchAvailable(bool reset = false);
     bool recoverTouch();
     bool injectTouch(int64_t id, POINT point, UINT32 flags);
@@ -40,6 +44,9 @@ private:
     void* sinkCtx_ = nullptr;
     TouchSink touchSink_;
     TouchReset reset_;
+    DesktopProbe probe_;
+    std::wstring desktop_;
+    DWORD mouseError_ = 0;
     uint64_t resets_[3]{};
     unsigned resetIndex_ = 0;
     std::mutex mutex_;

@@ -54,7 +54,7 @@ export function installTouchDebug(stage, build) {
     receive(message) {
       if (message.epoch != null) epoch = message.epoch;
       if (message.type === 'InputCapabilities') {
-        result = !message.nativeTouch ? 'Unavailable · Win32 ' + (message.touchError ?? '—')
+        result = !message.nativeTouch ? (message.touchReason || 'Unavailable') + ' · Win32 ' + (message.touchError ?? '—')
           : message.touchDebug ? 'Ready' : 'Host has no touch diagnostics';
       } else if (message.type === 'TouchGeometry') {
         result = 'Geometry changed';
