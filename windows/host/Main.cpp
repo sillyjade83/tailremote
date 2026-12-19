@@ -1,6 +1,7 @@
 #include "media/WgcTrayBridge.h"
 #include "cli/Cli.h"
 #include "Host.h"
+#include "Panel.h"
 #include "I18n.h"
 #include "Json.h"
 #include "Service.h"
@@ -18,9 +19,6 @@
 #include <thread>
 #include <vector>
 
-namespace tv {
-int runPanel(HINSTANCE instance, std::wstring_view cmdLine, int show);
-}
 namespace installer {
 int runInstaller(HINSTANCE instance, int show);
 }
@@ -31,7 +29,14 @@ HANDLE stopEvent = nullptr;
 NOTIFYICONDATAW icon{sizeof(icon)};
 constexpr UINT tray = WM_APP + 1;
 constexpr UINT msgStartupWarning = WM_APP + 2;
+constexpr UINT msgOpen = WM_APP + 3;
+constexpr UINT msgSyncHost = WM_APP + 4;
+constexpr UINT quitCommand = 2;
 UINT taskbarCreatedMsg = 0;
+bool serviceMode = false;
+std::atomic_bool bridgeStop{false};
+std::thread bridge;
+
 
 std::mutex startupWarningMutex;
 std::wstring startupWarningText;
@@ -39,6 +44,7 @@ std::wstring startupWarningText;
 struct TrayUpdateState {
     std::string state;
     std::string available;
+    bool active = false;
 };
 
 std::mutex trayUpdateMutex;
@@ -98,8 +104,9 @@ bool fetchTrayUpdateState(TrayUpdateState& out) {
     } while (count);
     auto doc = tv::JsonDoc::parse(body);
     if (!doc) return false;
+    out.active = doc.root().num("connections") > 0;
     auto u = doc.root()["update"];
-    if (!u.isObject()) return false;
+    if (!u.isObject()) return doc.root()["connections"].isNum();
     out.state = u.str("state", "idle");
     out.available = u.str("available");
     return true;
@@ -161,84 +168,140 @@ void waitForServiceHost(DWORD timeoutMs) {
     }
 }
 
-void panel(const wchar_t* params = nullptr);
+constexpr auto trayMutex = L"Local\\TailRemote.Tray";
+constexpr auto userHostMutex = L"Local\\TailRemote.Host";
+constexpr auto userStopName = L"Local\\TailRemote.StopUserHost";
+HANDLE userStop = nullptr;
 
-void closeExistingTrayAndWait(DWORD timeoutMs) {
-    HWND existing = FindWindowW(L"TailRemoteHost", nullptr);
-    if (!existing) return;
-    DWORD pid = 0;
-    GetWindowThreadProcessId(existing, &pid);
-    HANDLE proc = (pid && pid != GetCurrentProcessId()) ? OpenProcess(SYNCHRONIZE, FALSE, pid) : nullptr;
-    PostMessageW(existing, WM_CLOSE, 0, 0);
-    if (proc) {
-        WaitForSingleObject(proc, timeoutMs);
-        CloseHandle(proc);
-    } else {
-        const ULONGLONG deadline = GetTickCount64() + timeoutMs;
-        while (IsWindow(existing) && GetTickCount64() < deadline) Sleep(50);
+bool mutexExists(const wchar_t* name) {
+    HANDLE handle = OpenMutexW(SYNCHRONIZE, FALSE, name);
+    if (!handle) return GetLastError() == ERROR_ACCESS_DENIED;
+    CloseHandle(handle);
+    return true;
+}
+
+// In portable mode there is no SCM helper. Keep the actual host (never
+// a UI child or WebView) alive until the last viewer leaves after Quit.
+int runUserHost() {
+    if (!mutexExists(trayMutex)) return 1;
+    HANDLE single = CreateMutexW(nullptr, FALSE, userHostMutex);
+    if (!single) return 1;
+    if (GetLastError() == ERROR_ALREADY_EXISTS) { CloseHandle(single); return 0; }
+    userStop = CreateEventW(nullptr, TRUE, FALSE, userStopName);
+    if (!userStop) { CloseHandle(single); return 1; }
+    const auto hr = RoInitialize(RO_INIT_MULTITHREADED);
+    std::string error;
+    const bool ok = tv::serve(false, quitting, nullptr, nullptr, nullptr, &error, [](bool active) {
+        if (WaitForSingleObject(userStop, 0) == WAIT_OBJECT_0) return true;
+        if (active || mutexExists(trayMutex)) return false;
+        SetEvent(userStop);
+        return true;
+    });
+    if (!ok) {
+        OutputDebugStringA(error.c_str());
+        MessageBoxW(nullptr, tv::i18n::toWide(error).c_str(), L"TailRemote", MB_ICONERROR);
+    }
+    if (SUCCEEDED(hr)) RoUninitialize();
+    CloseHandle(single);
+    CloseHandle(userStop);
+    return ok ? 0 : 1;
+}
+
+void stopStandalone() {
+    if (HANDLE stop = OpenEventW(EVENT_MODIFY_STATE, FALSE, userStopName)) {
+        SetEvent(stop);
+        CloseHandle(stop);
+        for (int n = 0; n < 60 && mutexExists(userHostMutex); ++n) Sleep(50);
     }
 }
 
-HANDLE acquireTrayMutexWithHandoff(bool serviceMode, bool managedService, bool openPanelOnExisting) {
-    HANDLE traySingle = CreateMutexW(nullptr, FALSE, L"Local\\TailRemote.Tray");
-    if (!traySingle) return nullptr;
-    if (GetLastError() != ERROR_ALREADY_EXISTS) return traySingle;
-
-    // Wait for an existing Local\TailRemote.Tray mutex to clear during mode transitions.
-    bool shouldReplace = !serviceMode;
-    if (serviceMode) {
-        if (HANDLE oldHost = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\TailRemote.Host")) {
-            CloseHandle(oldHost);
-            shouldReplace = true;
+void syncHostMode(bool managed) {
+    if (trayApiPort() != 17581) return; // isolated GUI fixture
+    serviceMode = managed;
+    if (managed) {
+        if (!bridge.joinable()) {
+            bridgeStop = false;
+            bridge = std::thread(tv::runWgcTrayBridgeServer, std::cref(bridgeStop));
         }
-    }
-    if (!shouldReplace) {
-        if (openPanelOnExisting) {
-            if (managedService) {
-                auto sr = tv::ensureServiceRunning(true);
-                if (sr.status == tv::ServiceStartStatus::Failed && !sr.error.empty()) {
-                    std::wstring text = tv::i18n::toWide(sr.error);
-                    OutputDebugStringW(text.c_str());
-                    MessageBoxW(nullptr, text.c_str(), L"TailRemote", MB_ICONWARNING);
-                }
-                if (sr.status == tv::ServiceStartStatus::AlreadyRunning ||
-                    sr.status == tv::ServiceStartStatus::Started) {
-                    waitForServiceHost(5000);
-                }
-            } else if (serviceMode) {
-                waitForServiceHost(2000);
+    } else {
+        bridgeStop = true;
+        if (bridge.joinable()) bridge.join();
+        // An immediate relaunch can overlap the previous host draining.
+        if (HANDLE stop = OpenEventW(SYNCHRONIZE, FALSE, userStopName)) {
+            const bool draining = WaitForSingleObject(stop, 0) == WAIT_OBJECT_0;
+            CloseHandle(stop);
+            if (draining) {
+                for (int i = 0; i < 60 && mutexExists(userHostMutex); ++i) Sleep(50);
             }
-            panel();
         }
-        CloseHandle(traySingle);
-        return nullptr;
+        if (mutexExists(userHostMutex)) return;
+        auto app = tv::fs::join(tv::executableDirectory(), L"TailRemote.exe");
+        std::wstring cmd = L"\"" + app + L"\" --user-host";
+        STARTUPINFOW si{sizeof(si)};
+        PROCESS_INFORMATION pi{};
+        if (CreateProcessW(app.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        } else {
+            MessageBoxW(icon.hWnd, L"Could not start the TailRemote host.", L"TailRemote", MB_ICONERROR);
+        }
     }
+}
 
-    CloseHandle(traySingle);
-    closeExistingTrayAndWait(5000);
-    const ULONGLONG deadline = GetTickCount64() + 5000;
-    while (GetTickCount64() < deadline) {
-        traySingle = CreateMutexW(nullptr, FALSE, L"Local\\TailRemote.Tray");
-        if (!traySingle) return nullptr;
-        if (GetLastError() != ERROR_ALREADY_EXISTS) return traySingle;
-        CloseHandle(traySingle);
-        Sleep(100);
+// Local kernel namespace and the current desktop scope both endpoints.
+// Wait for the creator to publish its HWND on simultaneous cold starts.
+HANDLE acquireUi(bool open, tv::PanelAction action, const std::wstring& suffix) {
+    const auto name = std::wstring(trayMutex) + suffix;
+    const auto title = L"TailRemote" + suffix;
+    for (int i = 0; i < 100; ++i) {
+        HANDLE single = CreateMutexW(nullptr, FALSE, name.c_str());
+        if (!single) return nullptr;
+        if (GetLastError() != ERROR_ALREADY_EXISTS) return single;
+        CloseHandle(single);
+        if (HWND existing = FindWindowW(L"TailRemoteHost", title.c_str())) {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(existing, &pid);
+            if (open && pid) AllowSetForegroundWindow(pid);
+            if (PostMessageW(existing, open ? msgOpen : msgSyncHost, WPARAM(action), 0)) return nullptr;
+        }
+        Sleep(50);
     }
     return nullptr;
 }
 
-void panel(const wchar_t* params) {
-    auto app = tv::fs::join(tv::executableDirectory(), L"TailRemote.exe");
-    std::wstring fullParams = L"--panel";
-    if (params && *params) {
-        fullParams += L" ";
-        fullParams += params;
+bool confirmQuit(HWND window) {
+    TrayUpdateState status;
+    if (!fetchTrayUpdateState(status) && !status.active) {
+        std::lock_guard lock(trayUpdateMutex);
+        status = trayUpdateState;
     }
-    ShellExecuteW(nullptr, L"open", app.c_str(), fullParams.c_str(), nullptr, SW_SHOWNORMAL);
+    if (!status.active) return true;
+    const auto key = serviceMode ? tv::i18n::Key::TrayConfirmService : tv::i18n::Key::TrayConfirmPortable;
+    const auto prompt = tv::i18n::tr(tv::resolvedLanguage(), key);
+    return MessageBoxW(window, prompt.c_str(), L"TailRemote",
+                       MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION | MB_SETFOREGROUND) == IDYES;
 }
 
 LRESULT CALLBACK messages(HWND window, UINT msg, WPARAM w, LPARAM l) {
-    if (taskbarCreatedMsg && msg == taskbarCreatedMsg) {
+    if (msg == msgOpen) {
+        if (w > WPARAM(tv::PanelAction::guide)) return 0;
+        tv::showPanel(static_cast<tv::PanelAction>(w));
+        return 0;
+    }
+    if (msg == msgSyncHost) {
+        if (tv::ui.accepting()) syncHostMode(tv::serviceManaged() || isServiceHostRunning());
+        return 0;
+    }
+    if (msg == WM_COMMAND && LOWORD(w) == quitCommand) {
+        tv::ui.requestQuit([&] { return confirmQuit(window); }, [&] { DestroyWindow(window); });
+        return 0;
+    }
+    if (msg == WM_CLOSE && !serviceMode && trayApiPort() == 17581 && tv::changingService()) {
+        // The elevation helper asks the old standalone host to release its port.
+        stopStandalone();
+        return 0;
+    }
+    if (taskbarCreatedMsg && msg == taskbarCreatedMsg && !tv::ui.quitting()) {
         Shell_NotifyIconW(NIM_ADD, &icon);
         return 0;
     }
@@ -254,7 +317,10 @@ LRESULT CALLBACK messages(HWND window, UINT msg, WPARAM w, LPARAM l) {
         }
         return 0;
     }
-    if (msg == tray && l == WM_LBUTTONUP) { panel(); return 0; }
+    if (msg == tray && (l == WM_LBUTTONUP || l == WM_LBUTTONDBLCLK)) {
+        tv::showPanel(tv::PanelAction::open);
+        return 0;
+    }
     if (msg == tray && l == WM_RBUTTONUP) {
         auto lang = tv::resolvedLanguage();
         TrayUpdateState cachedUpdate;
@@ -269,20 +335,23 @@ LRESULT CALLBACK messages(HWND window, UINT msg, WPARAM w, LPARAM l) {
             AppendMenuW(menu, MF_STRING, 3, updateLabel.c_str());
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_STRING, 2, tv::i18n::tr(lang, tv::i18n::Key::TrayQuit).c_str());
+        AppendMenuW(menu, MF_STRING, quitCommand, tv::i18n::tr(lang, tv::i18n::Key::TrayQuit).c_str());
         POINT pt{}; GetCursorPos(&pt); SetForegroundWindow(window);
         auto choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, window, nullptr);
         DestroyMenu(menu);
-        if (choice == 1) panel();
-        if (choice == 3) panel(L"--check-updates");
-        if (choice == 2 && IsWindow(window)) DestroyWindow(window);
+        if (!IsWindow(window)) return 0;
+        if (choice == 1) tv::showPanel(tv::PanelAction::open);
+        if (choice == 3) tv::showPanel(tv::PanelAction::manualUpdate);
+        if (choice == quitCommand) SendMessageW(window, WM_COMMAND, quitCommand, 0);
         return 0;
     }
     if (msg == WM_DESTROY) {
         quitting = true;
         if (stopEvent) SetEvent(stopEvent);
-        Shell_NotifyIconW(NIM_DELETE, &icon);
-        PostQuitMessage(0);
+        // External WM_CLOSE (installer, CLI stop) retains its previous stop semantics.
+        if (!tv::ui.quitting() && !serviceMode && trayApiPort() == 17581) stopStandalone();
+        tv::ui.shutdown(tv::destroyPanel, [] { Shell_NotifyIconW(NIM_DELETE, &icon); },
+                        [](int code) { PostQuitMessage(code); });
         return 0;
     }
     return DefWindowProcW(window,msg,w,l);
@@ -296,10 +365,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
             if (wargc >= 2 && std::wstring_view(wargv[1]) == L"--setup") {
                 LocalFree(wargv);
                 return installer::runInstaller(instance, show);
-            }
-            if (wargc >= 2 && std::wstring_view(wargv[1]) == L"--panel") {
-                LocalFree(wargv);
-                return tv::runPanel(instance, args ? args : L"", show);
             }
             if (wargc >= 2 && std::wstring_view(wargv[1]) == L"--apply-update") {
                 std::vector<std::wstring> uargs;
@@ -349,63 +414,39 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
         return result;
     }
 
-    const bool managedService = tv::serviceManaged();
-    const bool serviceMode = managedService || isServiceHostRunning();
-    HANDLE hostSingle = nullptr;
-    if (!serviceMode) {
-        hostSingle = CreateMutexW(nullptr, FALSE, L"Local\\TailRemote.Host");
-        if (!hostSingle) return 1;
-        if (GetLastError() == ERROR_ALREADY_EXISTS) {
-            if (arg != L"--tray") panel();
-            CloseHandle(hostSingle);
-            return 0;
-        }
-    }
-    HANDLE traySingle = acquireTrayMutexWithHandoff(serviceMode, managedService, arg != L"--tray");
-    if (!traySingle) {
-        if (hostSingle) CloseHandle(hostSingle);
-        return 0;
-    }
-    tv::ensureDefaultLaunchAtLogin();
+    if (arg == L"--user-host") return runUserHost();
+    const bool openPanel = arg != L"--tray";
+    const auto action = arg.find(L"--check-updates-silent") != arg.npos ? tv::PanelAction::silentUpdate :
+                        arg.find(L"--check-updates") != arg.npos ? tv::PanelAction::manualUpdate :
+                        arg.find(L"--show-vdd-guide") != arg.npos ? tv::PanelAction::guide : tv::PanelAction::open;
+    const bool isolated = trayApiPort() != 17581;
+    const auto suffix = isolated ? L"." + std::to_wstring(trayApiPort()) : std::wstring{};
+    HANDLE traySingle = acquireUi(openPanel, action, suffix);
+    if (!traySingle) return 0;
+    const bool managedService = !isolated && tv::serviceManaged();
 
+    const HRESULT apartment = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     taskbarCreatedMsg = RegisterWindowMessageW(L"TaskbarCreated");
     WNDCLASSW wc{};
     wc.lpfnWndProc = messages; wc.hInstance = instance; wc.lpszClassName = L"TailRemoteHost";
     RegisterClassW(&wc);
-    HWND window = CreateWindowW(wc.lpszClassName, L"TailRemote", 0, 0,0,0,0,nullptr,nullptr,instance,nullptr);
+    HWND window = CreateWindowW(wc.lpszClassName, (L"TailRemote" + suffix).c_str(), 0, 0,0,0,0,nullptr,nullptr,instance,nullptr);
     if (!window) {
         CloseHandle(traySingle);
-        if (hostSingle) CloseHandle(hostSingle);
+        if (SUCCEEDED(apartment)) CoUninitialize();
         return 1;
     }
     icon.hWnd = window; icon.uID = 1; icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     icon.uCallbackMessage = tray; icon.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(101));
     wcscpy_s(icon.szTip,L"TailRemote");
     Shell_NotifyIconW(NIM_ADD, &icon);
+    if (!isolated) tv::ensureDefaultLaunchAtLogin();
     stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    int result = 0;
-    std::thread host;
-    std::thread bridge;
     std::thread updatePoller(pollUpdateStateLoop);
-    if (serviceMode) bridge = std::thread(tv::runWgcTrayBridgeServer, std::cref(quitting));
-    if (!serviceMode) {
-        host = std::thread([&]{
-            RoInitialize(RO_INIT_MULTITHREADED);
-            std::string err;
-            if (!tv::serve(false, quitting, nullptr, nullptr, nullptr, &err)) {
-                std::wstring text = tv::i18n::toWide(err);
-                OutputDebugStringW(text.c_str());
-                MessageBoxW(nullptr, text.c_str(), L"TailRemote", MB_ICONERROR);
-                result = 1;
-            }
-            PostMessageW(window,WM_CLOSE,0,0);
-            RoUninitialize();
-        });
-    }
+    syncHostMode(managedService || isServiceHostRunning());
     std::thread serviceStartup;
-    const bool openPanel = (arg != L"--tray");
     if (serviceMode && (openPanel || managedService)) {
-        serviceStartup = std::thread([openPanel, managedService, window] {
+        serviceStartup = std::thread([openPanel, managedService, window, action] {
             const HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
             bool waitHost = true;
             if (managedService && !quitting) {
@@ -427,25 +468,26 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
             }
             if (openPanel && !quitting) {
                 if (waitHost) waitForServiceHost(5000);
-                if (!quitting) panel();
+                if (!quitting) PostMessageW(window, msgOpen, WPARAM(action), 0);
             }
             if (SUCCEEDED(hr)) CoUninitialize();
         });
     } else if (!serviceMode && openPanel) {
-        panel();
+        tv::showPanel(action);
     }
-    MSG msg{}; while (GetMessageW(&msg,nullptr,0,0) > 0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+    tv::runUiLoop();
+    if (IsWindow(window)) DestroyWindow(window);
     quitting = true;
     if (stopEvent) SetEvent(stopEvent);
     if (serviceStartup.joinable()) serviceStartup.join();
     if (updatePoller.joinable()) updatePoller.join();
+    bridgeStop = true;
     if (bridge.joinable()) bridge.join();
-    if (host.joinable()) host.join();
     if (stopEvent) {
         CloseHandle(stopEvent);
         stopEvent = nullptr;
     }
     CloseHandle(traySingle);
-    if (hostSingle) CloseHandle(hostSingle);
-    return result;
+    if (SUCCEEDED(apartment)) CoUninitialize();
+    return 0;
 }

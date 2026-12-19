@@ -16,6 +16,8 @@ enum class Key {
     TrayOpen,
     TrayUpdateAvailableFmt, // "Update Available (v{version})…"
     TrayQuit,
+    TrayConfirmService,
+    TrayConfirmPortable,
 
     // Panel header & status
     StatusStarting,
