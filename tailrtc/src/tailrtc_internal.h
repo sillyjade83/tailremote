@@ -12,7 +12,8 @@
 
 /* ---- Slab ring buffer (zero malloc on hot RTP send path) ---- */
 #define TAILRTC_SLAB_SLOTS 1024u
-#define TAILRTC_SLAB_MASK  (TAILRTC_SLAB_SLOTS - 1u)
+#define TAILRTC_AV1_UHD_SLAB_SLOTS (2u * TAILRTC_SLAB_SLOTS)
+_Static_assert((TAILRTC_SLAB_SLOTS & (TAILRTC_SLAB_SLOTS - 1u)) == 0, "power-of-two RTP ring");
 #define TAILRTC_SLAB_SLOT_SIZE 1500u
 
 typedef struct tailrtc_slab_slot_s {
@@ -29,13 +30,15 @@ _Static_assert(_Alignof(tailrtc_slab_slot_t) >= 4 &&
                "tailrtc_slab_slot_t must be 4-byte aligned for SRTP");
 
 typedef struct tailrtc_slab_s {
-    tailrtc_slab_slot_t slots[TAILRTC_SLAB_SLOTS];
+    tailrtc_slab_slot_t *slots;
+    uint32_t capacity;
     _Atomic uint32_t head; /* producer write index */
     _Atomic uint32_t tail; /* consumer read index */
     _Atomic uint64_t drops;
 } tailrtc_slab_t;
 
 void tailrtc_slab_init(tailrtc_slab_t *slab);
+bool tailrtc_slab_allocate(tailrtc_slab_t *slab, bool av1_uhd);
 uint8_t *tailrtc_slab_acquire_write(tailrtc_slab_t *slab, uint32_t *out_idx);
 void tailrtc_slab_commit_write(tailrtc_slab_t *slab, uint32_t idx, uint16_t len, uint64_t enqueue_ms);
 void tailrtc_slab_commit_write_ex(tailrtc_slab_t *slab,

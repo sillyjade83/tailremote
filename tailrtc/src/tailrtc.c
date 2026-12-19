@@ -186,6 +186,7 @@ void tailrtc_free_resources(tailrtc_t *rtc)
     tailrtc_mutex_destroy(&rtc->send_lock);
     tailrtc_mutex_destroy(&rtc->audio_lock);
     tailrtc_mutex_destroy(&rtc->stats_lock);
+    free(rtc->tx_slab.slots);
     free(rtc);
 }
 
@@ -582,6 +583,10 @@ int tailrtc_handle_offer(tailrtc_t *rtc,
     if (tailrtc_sdp_generate_answer(&ap, answer_buf, answer_cap) != 0) {
         return -5;
     }
+
+    const bool av1_uhd = rtc->offer.video_codec == TAILRTC_CODEC_AV1 &&
+                         strcmp(rtc->offer.video_fmtp, TAILRTC_AV1_LEVEL5_FMTP) == 0;
+    if (!tailrtc_slab_allocate(&rtc->tx_slab, av1_uhd)) return -4;
 
     tailrtc_mutex_lock(&rtc->stats_lock);
     rtc->negotiated_codec = rtc->offer.video_codec;
