@@ -628,6 +628,9 @@ def main() -> int:
 
             time.sleep(0.15)
 
+            if any("followHostMute" in offer for offer in offer_requests):
+                raise RuntimeError("Unexpected audio setting on an older host")
+            status_state["supportsFollowHostMute"] = True
             # Boot the same minified client on a phone with a recording input channel.
             cdp.call("Emulation.setDeviceMetricsOverride", {
                 "width": 360, "height": 780, "deviceScaleFactor": 1, "mobile": True,
@@ -706,6 +709,13 @@ def main() -> int:
                 raise RuntimeError("Missing decoded frame control")
             about = mobile("qualityButton.click(); viewerVersion.hidden ? '' : viewerVersion.textContent")
             initial_offers = len(offer_requests)
+            if offer_requests[-1].get("followHostMute") is not True or not mobile(
+                    "followHostMute.value === 'on' && !followHostMute.disabled"):
+                raise RuntimeError("Follow host mute did not default to on")
+            mobile("followHostMute.value = 'off'; followHostMute.dispatchEvent(new Event('change'))")
+            wait_until(lambda: race_hooks.get("audio_mute") == {"followHostMute": False} and
+                       mobile("!followHostMute.disabled && localStorage.getItem('tailremote.followHostMute') === '0'"),
+                       "Live audio preference was not acknowledged")
             mobile("""const selector = document.querySelector('option[value="sharp"]').parentElement;
               selector.value = 'sharp'; selector.dispatchEvent(new Event('change'))""")
             wait_until(lambda: race_hooks.get("stream_update", {}).get("videoQuality") == "sharp", "No live quality update")
@@ -1088,6 +1098,8 @@ def main() -> int:
             mobile("framesSent.length = 0")
             cdp.call("Page.reload", session_id=session_id)
             wait_until(lambda: mobile("window.framesSent?.some(m => m.type === 'InputHello')"), "No hello after reload")
+            wait_until(lambda: offer_requests[-1].get("followHostMute") is False,
+                       "Saved audio preference missing after reload")
             wait_until(lambda: mobile("!keyboardDeck.hidden") and center("#keyboardSwitch")[0] < 80,
                        "Lost keyboard visibility or session position on reload")
             check_quick_bounds()
