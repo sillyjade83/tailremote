@@ -303,8 +303,11 @@ bool Session::answer(const std::string& offer, const std::string& ip, bool audio
         }
         const VideoCodec encCodec = av1 ? VideoCodec::AV1 : VideoCodec::H264;
         if (av1) {
-            av1BitrateCeiling_ = av1LevelIndex(st.negotiated_fmtp) >= 12 ? 30000000 : 12000000;
+            const int level = static_cast<int>(av1LevelIndex(st.negotiated_fmtp));
+            av1BitrateCeiling_ = level >= 12 ? 30000000 : 12000000;
             configureStream(fps_, maxBitrate_);
+            std::lock_guard lock(stats->mutex);
+            stats->av1LevelIdx = level;
         }
         const H264Profile h264Profile = h264ProfileFromLevelId(st.negotiated_profile_level_id);
         const CaptureLimits limits = av1 ? resolveAv1Limits(st.negotiated_fmtp)

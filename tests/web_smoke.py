@@ -1141,7 +1141,11 @@ def main() -> int:
             mobile("connection.style.display='none'; qualityButton.click()")
             if mobile("!videoCodec.options[1].disabled"):
                 previous = len(offer_requests)
-                mobile("""const originalPrefs = RTCRtpTransceiver.prototype.setCodecPreferences;
+                mobile("""const caps = navigator.mediaCapabilities;
+                  const originalDecode = caps.decodingInfo.bind(caps);
+                  caps.decodingInfo = query => query.video?.contentType.startsWith('video/AV1')
+                    ? Promise.resolve({supported:false, smooth:false, powerEfficient:false}) : originalDecode(query);
+                  const originalPrefs = RTCRtpTransceiver.prototype.setCodecPreferences;
                   RTCRtpTransceiver.prototype.setCodecPreferences = function(list) {
                     if (list.some(c => c.mimeType === 'video/AV1')) throw new DOMException('', 'InvalidModificationError');
                     return originalPrefs.call(this, list);
@@ -1154,6 +1158,7 @@ def main() -> int:
                 wait_until(lambda: len(offer_requests) >= previous + 2, "No AV1 fallback")
                 first, second = offer_requests[previous:previous+2]
                 if (first["codec"] != "AV1" or "AV1/90000" not in first["sdp"] or "H264/90000" not in first["sdp"]
+                        or "level-idx=12" not in first["sdp"] or (first["maxWidth"], first["maxHeight"]) != (3840, 3840)
                         or first["fps"] != 30 or second["codec"] != "H264" or "AV1/90000" in second["sdp"]):
                     raise RuntimeError("Wrong AV1 offer or H264 recovery")
                 if not mobile("document.body.textContent.includes('AV1 → H.264 · remote-answer')"):

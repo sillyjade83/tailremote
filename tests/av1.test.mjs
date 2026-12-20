@@ -70,8 +70,19 @@ test('AV1 keeps local SDP native and requests Level 5.0 with a Level 4.0 fallbac
     ]);
     assert.equal(videoOffer(local.sdp, 'AV1', fallback.av1LevelIdx), sdp.replace('idx=5', 'idx=8'));
     navigator.mediaCapabilities.decodingInfo = async () => ({ supported: false });
-    const unsupported = await setViewerOffer(pc, display, 30, 'AV1');
-    assert.equal(videoOffer(local.sdp, 'AV1', unsupported.av1LevelIdx), sdp);
+    // Rejected advisory probes + the WebRTC default used to fit
+    // 1440×900 to 1296×810. Manual selection must try native first.
+    const trial = await setViewerOffer(pc, display, 30, 'AV1');
+    assert.equal(trial.av1LevelIdx, 12);
+    const audio = 'm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\n';
+    for (const suffix of ['', audio]) {
+      assert.equal(videoOffer(local.sdp + suffix, 'AV1', trial.av1LevelIdx), sdp.replace('idx=5', 'idx=12') + suffix);
+      const bare = video + '35\r\na=rtpmap:35 AV1/90000\r\n';
+      assert.equal(videoOffer(bare + suffix, 'AV1', trial.av1LevelIdx),
+        bare + 'a=fmtp:35 profile=0;level-idx=12;tier=0\r\n' + suffix);
+      const limited = local.sdp.replace('idx=5', 'idx=4') + suffix;
+      assert.equal(videoOffer(limited, 'AV1', trial.av1LevelIdx), limited);
+    }
     navigator.mediaCapabilities.decodingInfo = undefined;
     assert.equal((await setViewerOffer(pc, display, 30, 'AV1')).av1LevelIdx, 12);
     assert.equal(local, offer);
@@ -123,4 +134,5 @@ test('AV1 presets bound CPU and bandwidth and report actual decoded frames', () 
   assert.match(stats, /level 4\.0/);
   assert.match(stats, /q64=21/);
   assert.match(videoReadout(report, null, { av1AcceptedIdx: '12' }, policy, {}), /negotiated level 5\.0/);
+  assert.match(videoReadout(report, null, {}, policy, { av1LevelIdx: 5 }), /negotiated level 3\.1/);
 });

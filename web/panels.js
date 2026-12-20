@@ -1,6 +1,7 @@
 import { setFollowHostMute } from './audio.js';
 import { av1Available, av1DecodeInfo } from './codec.js';
 import { api } from './api.js';
+import { av1LevelLabel } from './video-quality.js';
 import { displayModeControls, getDisplayModeVersion, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
 import { t } from './i18n.js';
 
@@ -687,6 +688,10 @@ export function installPanels({
         record[implementation],
         record[efficient] === true && 'HW',
         record[implementation] === 'av1_libaom' && 'CPU',
+        Number.isInteger(record.av1LevelIdx) &&
+          'L' + av1LevelLabel(record.av1LevelIdx) + (record.av1Compatibility ? ' compat' : ' normal'),
+        record.captureWidth && record.captureHeight &&
+          'source ' + record.captureWidth + ' × ' + record.captureHeight,
         record.frameWidth && record.frameHeight && record.frameWidth + ' × ' + record.frameHeight,
         Number.isFinite(record.framesPerSecond) && Math.round(record.framesPerSecond) + ' fps',
         count > 0 && seconds >= 0 && `${((seconds * 1000) / count).toFixed(1)} ms/f`,

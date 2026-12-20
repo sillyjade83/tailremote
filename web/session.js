@@ -726,9 +726,13 @@ export function initSession({
       }
       if (prefs.dataSaver || codec === 'AV1') request.maxBitrateMbps = policy.maxBitrateMbps;
       if (switchDirection) request.switchDirection = true;
-      if (touchViewer) {
+      if (codec === 'AV1') {
+        // Follow the selected host display, including rotation and changes
+        // during the session. The encoder applies the negotiated pixel budget.
+        request.maxWidth = request.maxHeight = 3840;
+      } else if (touchViewer) {
         request.maxWidth = 3840;
-        request.maxHeight = codec === 'AV1' ? 3840 : 2160;
+        request.maxHeight = 2160;
       } else {
         const dpr = window.devicePixelRatio || 1;
         const maxW = Math.floor(Math.round((screen?.width || 0) * dpr) / 2) * 2;

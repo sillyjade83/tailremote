@@ -259,7 +259,11 @@ export async function setViewerOffer(pc, display, fps, codec) {
     // Keep native local SDP for receive-only WebKit.
     await pc.setLocalDescription(offer);
     const info = await av1DecodeInfo(display);
-    return { av1LevelIdx: info?.levelIdx };
+    // MediaCapabilities may reject both parameterized queries even when
+    // WebRTC offers Main and actually decodes it. On explicit selection,
+    // try the host-sized stream under the existing first-frame guard.
+    // videoOffer still requires Main and respects explicit lower levels.
+    return { av1LevelIdx: info?.levelIdx ?? 12 };
   }
   const wantH264 = normalizedCodec === 'AUTO' || normalizedCodec === 'H264';
   const wantH265 = normalizedCodec === 'AUTO' || normalizedCodec === 'H265' || normalizedCodec === 'HEVC';

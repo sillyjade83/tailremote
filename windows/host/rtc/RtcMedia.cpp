@@ -399,6 +399,11 @@ VideoPipeline::VideoPipeline(Display display,
                                     if (onPacket) onPacket(p, static_cast<uint32_t>(p.pts));
                                     std::lock_guard lock(stats->mutex);
                                     stats->targetBitrate = appliedBitrate;
+                                    if (codec == VideoCodec::AV1) {
+                                        stats->captureWidth = static_cast<int>(desktop->captureWidth());
+                                        stats->captureHeight = static_cast<int>(desktop->captureHeight());
+                                        stats->av1CompatActive = openedPolicy.av1Compatibility;
+                                    }
                                     stats->frames++;
                                     stats->seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - encStart).count();
                                 };

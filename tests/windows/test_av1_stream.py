@@ -2,6 +2,7 @@
 import argparse
 import contextlib
 import queue
+import re
 import subprocess
 import sys
 import tempfile
@@ -74,8 +75,25 @@ def probe(cdp, origin):
     if not js("peer.remoteDescription.sdp.includes('level-idx=12')"):
         raise RuntimeError('Windows Chrome did not negotiate AV1 Level 5.0')
     initial_size = js("[document.getElementById('screen').videoWidth, document.getElementById('screen').videoHeight]")
+    # Compare the actual captured source with the encoded and decoded sizes.
+    # The hosted desktop is normally 800×600. Larger displays can hit 4K limits.
+    js("document.getElementById('qualityButton').click()")
+    js("document.querySelector('details .readings').closest('details').open = true")
+    for _ in range(40):
+        time.sleep(0.15)
+        line = js("document.querySelector('details .readings dd')?.textContent || ''")
+        if 'L5.0 normal' in line and 'source ' in line:
+            break
+    else:
+        raise RuntimeError(f'Missing host AV1 capture diagnostics {line}')
+    source, encoded = [tuple(map(int, pair)) for pair in re.findall(r'(\d+) × (\d+)', line)]
+    if list(encoded) != initial_size:
+        raise RuntimeError(f'AV1 encoder and decoder sizes differ {encoded} vs {initial_size}')
+    if max(source) <= 3840 and source[0] * source[1] <= 3840 * 2160:
+        if encoded != tuple(side & ~1 for side in source):
+            raise RuntimeError(f'AV1 scaled host display {source} to {encoded}')
     # Exercise the same in-place recovery request a stalled receiver sends.
-    decoded = stats['decoded']
+    decoded = js('window.sampleVideo()')['decoded']
     for _ in range(40):
         if js("peer.control?.readyState === 'open'"):
             break
@@ -87,7 +105,7 @@ def probe(cdp, origin):
         if (stats.get('decoded', 0) >= decoded + 3 and stats.get('codec') == 'video/AV1'
                 and js("peer === initialPeer && peer.control.readyState === 'open' && "
                        "document.querySelector('#videoDebug')?.textContent.includes('mode=compat')")):
-            return f'PASS - H264 to AV1 Level 5.0 {initial_size} and in-place compatibility stream {stats}'
+            return f'PASS - H264 to AV1 Level 5.0 source={source} decoded={initial_size} and in-place compatibility stream {stats}'
     raise RuntimeError(f'AV1 compatibility stream failed {stats}')
 
 

@@ -28,6 +28,8 @@ struct StreamStats {
     bool videoDebug = false; // Set before the capture worker starts.
     std::string videoLine;
     int width = 0, height = 0;
+    int captureWidth = 0, captureHeight = 0, av1LevelIdx = -1;
+    bool av1CompatActive = false;
     double seconds = 0;
 };
 

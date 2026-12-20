@@ -19,16 +19,20 @@ export function videoPolicy(prefs, availableFps = 60, display) {
 const number = (n, digits = 0) => Number.isFinite(n) ? n.toFixed(digits) : '—';
 const rate = bps => Number.isFinite(bps) ? number(bps / 1e6, 2) : '—';
 
+export function av1LevelLabel(index) {
+  return Math.floor(Number(index) / 4) + 2 + '.' + (Number(index) % 4);
+}
+
 export function videoReadout(report, previous, layout, policy, host) {
   const inbound = [...report.values()].find(s => s.type === 'inbound-rtp' &&
     (s.kind || s.mediaType) === 'video' && !s.isRemote);
   if (!inbound) return 'Waiting for inbound video…';
   const codec = report.get(inbound.codecId);
   const level = /(?:^|;)\s*(?:profile-level-id|level-idx|level-id)=([0-9a-f]+)/i.exec(codec?.sdpFmtpLine || '')?.[1];
-  const av1Index = layout.av1AcceptedIdx ?? (/^video\/AV1$/i.test(codec?.mimeType) ? level : null);
-  const levelLabel = av1Index != null
-    ? Math.floor(Number(av1Index) / 4) + 2 + '.' + (Number(av1Index) % 4) : level;
-  const levelPrefix = layout.av1AcceptedIdx ? ' · negotiated level ' : ' · level ';
+  const negotiated = host?.av1LevelIdx ?? layout.av1AcceptedIdx;
+  const av1Index = negotiated ?? (/^video\/AV1$/i.test(codec?.mimeType) ? level : null);
+  const levelLabel = av1Index != null ? av1LevelLabel(av1Index) : level;
+  const levelPrefix = negotiated != null ? ' · negotiated level ' : ' · level ';
   const pair = [...report.values()].find(s => s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded');
   const dt = previous?.id === inbound.id ? (inbound.timestamp - previous?.timestamp) / 1000 : 0;
   function delta(key) {
