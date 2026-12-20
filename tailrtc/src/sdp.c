@@ -33,6 +33,10 @@ static void copy_str(char *dst, size_t dst_cap, const char *src, size_t src_len)
 }
 
 typedef struct sdp_pt_entry_s {
+    int offered;
+    int is_av1;
+    int av1_level_idx;
+    int incompatible_profile;
     int is_h264;
     int is_h265;
     int is_rtx;
@@ -144,8 +148,15 @@ static void parse_fmtp_params(const char *params, sdp_pt_entry_t *entry)
             if (apt >= 0 && apt <= 127) {
                 entry->rtx_apt = apt;
             }
-        } else if (tok_len > 11 && strncasecmp(p, "profile-id=", 11) == 0) {
+        } else if (tok_len >= 8 && strncasecmp(p, "profile=", 8) == 0) {
+            entry->incompatible_profile |= tok_len != 9 || p[8] != '0';
+        } else if (tok_len >= 10 && strncasecmp(p, "bit-depth=", 10) == 0) {
+            entry->incompatible_profile |= tok_len != 11 || p[10] != '8';
+        } else if (tok_len >= 11 && strncasecmp(p, "profile-id=", 11) == 0) {
+            entry->incompatible_profile |= tok_len != 12 || p[11] != '0';
             entry->h265_profile_id = atoi(p + 11);
+        } else if (tok_len > 10 && strncasecmp(p, "level-idx=", 10) == 0) {
+            entry->av1_level_idx = parse_positive_u8(p + 10, tok_len - 10);
         } else if (tok_len > 9 && strncasecmp(p, "level-id=", 9) == 0) {
             int lvl = parse_positive_u8(p + 9, tok_len - 9);
             if (lvl > 0) {
@@ -402,6 +413,16 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
                 sscanf(line + 2, "%15s %u %31s %31s", kind, &port, proto, first_fmt) >= 4) {
                 cur_msection_idx = (int)m_cursor++;
                 in_video = (cur_msection_idx == out->video_mline_idx);
+                if (in_video) {
+                    const char *fmt = strstr(line, proto) + strlen(proto);
+                    while (*fmt) {
+                        char *end;
+                        long pt = strtol(fmt, &end, 10);
+                        if (fmt == end) break;
+                        if (pt > 0 && pt < 128) pt_table[pt].offered = 1;
+                        fmt = end;
+                    }
+                }
                 in_audio = (cur_msection_idx == out->audio_mline_idx);
                 in_app = (cur_msection_idx == out->app_mline_idx);
             } else {
@@ -509,6 +530,9 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
                                str_eq_ci(codec_clock, "HEVC/90000")) {
                         pt_table[pt].is_h265 = 1;
                         pt_table[pt].pt = (uint8_t)pt;
+                    } else if (str_eq_ci(codec_clock, "AV1/90000")) {
+                        pt_table[pt].is_av1 = 1;
+                        pt_table[pt].pt = (uint8_t)pt;
                     } else if (str_eq_ci(codec_clock, "rtx/90000")) {
                         pt_table[pt].is_rtx = 1;
                         pt_table[pt].pt = (uint8_t)pt;
@@ -550,12 +574,18 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
     }
 
     /* Find best H.264 (packetization-mode=1) and best H.265 candidates */
+    int av1 = -1;
     int best_h264_pt = -1;
     int best_h264_score = -1;
     int best_h265_pt = -1;
     int best_h265_score = -1;
 
     for (int pt = 0; pt < 128; pt++) {
+        if (!pt_table[pt].offered) continue;
+        if (!pt_table[pt].incompatible_profile) {
+            if (pt_table[pt].is_av1 && (av1 < 0 ||
+                pt_table[pt].av1_level_idx > pt_table[av1].av1_level_idx)) av1 = pt;
+        }
         if (pt_table[pt].is_h264 && pt_table[pt].packetization_mode == 1) {
             int s = score_h264_entry(&pt_table[pt]);
             if (best_h264_pt < 0 || s > best_h264_score) {
@@ -579,13 +609,17 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
     }
 
     int chosen_pt = -1;
-    if (want_h265 && best_h265_pt >= 0) {
+    if (preferred_codec && str_eq_ci(preferred_codec, "AV1") && av1 >= 0) {
+        chosen_pt = av1;
+        out->video_codec = TAILRTC_CODEC_AV1;
+    } else if (want_h265 && best_h265_pt >= 0) {
         chosen_pt = best_h265_pt;
         out->video_codec = TAILRTC_CODEC_H265;
     } else if (best_h264_pt >= 0) {
         chosen_pt = best_h264_pt;
         out->video_codec = TAILRTC_CODEC_H264;
-    } else if (best_h265_pt >= 0 && !(preferred_codec && str_eq_ci(preferred_codec, "H264"))) {
+    } else if (best_h265_pt >= 0 && !(preferred_codec &&
+               (str_eq_ci(preferred_codec, "H264") || str_eq_ci(preferred_codec, "AV1")))) {
         chosen_pt = best_h265_pt;
         out->video_codec = TAILRTC_CODEC_H265;
     } else {
@@ -598,7 +632,13 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
     out->fb_nack_pli = sel->fb_nack_pli || wildcard_fb.fb_nack_pli;
     out->fb_ccm_fir = sel->fb_ccm_fir || wildcard_fb.fb_ccm_fir;
     out->fb_transport_cc = sel->fb_transport_cc || wildcard_fb.fb_transport_cc;
-    copy_str(out->video_fmtp, sizeof(out->video_fmtp), sel->raw_fmtp, strlen(sel->raw_fmtp));
+    /* Carry the selected ceiling through audio reoffers and capture fitting. */
+    const char *fmtp = sel->raw_fmtp;
+    if (out->video_codec == TAILRTC_CODEC_AV1) {
+        if (sel->av1_level_idx >= 12) fmtp = TAILRTC_AV1_LEVEL5_FMTP;
+        else if (sel->av1_level_idx >= 8) fmtp = TAILRTC_AV1_LEVEL4_FMTP;
+    }
+    copy_str(out->video_fmtp, sizeof(out->video_fmtp), fmtp, strlen(fmtp));
 
     if (out->video_codec == TAILRTC_CODEC_H264) {
         out->h264_pt = sel->pt;
@@ -613,7 +653,7 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
 
     /* Find matching RTX payload type (apt == chosen_pt) */
     for (int pt = 0; pt < 128; pt++) {
-        if (pt_table[pt].is_rtx && pt_table[pt].rtx_apt == chosen_pt) {
+        if (pt_table[pt].offered && pt_table[pt].is_rtx && pt_table[pt].rtx_apt == chosen_pt) {
             out->rtx_pt = (uint8_t)pt;
             break;
         }

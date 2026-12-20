@@ -186,6 +186,7 @@ void tailrtc_free_resources(tailrtc_t *rtc)
     tailrtc_mutex_destroy(&rtc->send_lock);
     tailrtc_mutex_destroy(&rtc->audio_lock);
     tailrtc_mutex_destroy(&rtc->stats_lock);
+    free(rtc->tx_slab.slots);
     free(rtc);
 }
 
@@ -583,6 +584,10 @@ int tailrtc_handle_offer(tailrtc_t *rtc,
         return -5;
     }
 
+    const bool av1_uhd = rtc->offer.video_codec == TAILRTC_CODEC_AV1 &&
+                         strcmp(rtc->offer.video_fmtp, TAILRTC_AV1_LEVEL5_FMTP) == 0;
+    if (!tailrtc_slab_allocate(&rtc->tx_slab, av1_uhd)) return -4;
+
     tailrtc_mutex_lock(&rtc->stats_lock);
     rtc->negotiated_codec = rtc->offer.video_codec;
     rtc->negotiated_video_pt = rtc->offer.video_pt;
@@ -619,7 +624,8 @@ int tailrtc_renegotiate_offer(tailrtc_t *rtc,
     }
 
     const char *pref = rtc->offer.has_video
-        ? (rtc->offer.video_codec == TAILRTC_CODEC_H265 ? "H265" : "H264")
+        ? (rtc->offer.video_codec == TAILRTC_CODEC_AV1 ? "AV1" :
+           rtc->offer.video_codec == TAILRTC_CODEC_H265 ? "H265" : "H264")
         : (rtc->preferred_codec[0] ? rtc->preferred_codec : NULL);
     tailrtc_sdp_offer_t new_offer;
     if (tailrtc_sdp_parse_offer_ex(offer_sdp, pref, &new_offer) != 0) {

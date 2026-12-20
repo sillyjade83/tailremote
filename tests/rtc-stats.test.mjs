@@ -18,6 +18,8 @@ const {
   isHevcDecodeFailure,
   createHevcFallbackTracker,
   readInboundVideoDiag,
+  tryAv1Compatibility,
+  av1StartupStats,
 } = await import('../web/session.js');
 const { createWeakNetworkDetector } = await import('../web/overlay.js');
 
@@ -227,7 +229,7 @@ test('readInboundVideoDiag reads framesDecoded, framesReceived, packetsReceived,
   const pc = {
     getStats: async () => new Map([
       ['c1', { type: 'codec', mimeType: 'video/H265' }],
-      ['in-v', { type: 'inbound-rtp', kind: 'video', codecId: 'c1', framesDecoded: 0, framesReceived: 4, packetsReceived: 64, packetsLost: 2 }],
+      ['in-v', { type: 'inbound-rtp', kind: 'video', codecId: 'c1', framesDecoded: 0, framesReceived: 4, packetsReceived: 64, packetsLost: 2, keyFramesDecoded: 0, pliCount: 2, nackCount: 1 }],
     ]),
   };
   assert.deepEqual(await readInboundVideoDiag(pc), {
@@ -235,6 +237,24 @@ test('readInboundVideoDiag reads framesDecoded, framesReceived, packetsReceived,
     framesReceived: 4,
     packetsReceived: 64,
     packetsLost: 2,
+    keyFramesDecoded: 0, pliCount: 2, nackCount: 1,
     codec: 'video/H265',
   });
+});
+
+test('AV1 startup retries once in place only after packets arrive without decoded video', () => {
+  const sent = [];
+  const session = { codec: 'AV1', sendRaw: m => sent.push(m) };
+  const stalled = { framesDecoded: 0, packetsReceived: 458 };
+  for (const diag of [null, {}, { ...stalled, packetsReceived: 0 }, { ...stalled, framesDecoded: 1 }]) {
+    assert.equal(tryAv1Compatibility(session, diag), false);
+  }
+  assert.equal(tryAv1Compatibility({ ...session, codec: 'H264' }, stalled), false);
+  assert.equal(tryAv1Compatibility({ ...session, sendRaw: () => false }, stalled), false);
+  assert.equal(tryAv1Compatibility(session, stalled), true);
+  assert.equal(tryAv1Compatibility(session, stalled), false);
+  assert.deepEqual(sent, ['av1-compatibility']);
+  assert.equal(session.av1Retry, av1StartupStats(stalled));
+  assert.equal(av1StartupStats(stalled), 'packets 458 lost ? frames ? decoded 0 keys ? PLI ? NACK ?');
+  assert.equal(av1StartupStats(null), 'no RTP stats');
 });

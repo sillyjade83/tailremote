@@ -65,6 +65,18 @@ std::unique_ptr<Encoder> selectEncoder(ID3D11Texture2D* sample, UINT vendor, Vid
     sample->GetDevice(&source);
     D3D11_TEXTURE2D_DESC desc{};
     sample->GetDesc(&desc);
+    // No hardware competition or probe frames for an explicit CPU codec.
+    if (codec == VideoCodec::AV1) {
+        implementation = "av1_libaom";
+        if (std::find(failed.begin(), failed.end(), implementation) != failed.end()) {
+            if (err) *err = "AV1 encoder failed";
+            return nullptr;
+        }
+        auto encoder = std::make_unique<Encoder>();
+        if (!encoder->open(source.Get(), implementation, desc.Width, desc.Height, fps, bitrate,
+                           nullptr, err, h264Profile, policy)) return nullptr;
+        return encoder;
+    }
     ComPtr<IDXGIDevice> dxgi;
     if (!setHrError(source.As(&dxgi), "Identify capture device", err)) return nullptr;
     ComPtr<IDXGIAdapter> adapter;
@@ -161,7 +173,7 @@ std::unique_ptr<Encoder> selectSoftwareEncoder(int width, int height, VideoCodec
         if (err) *err = "No hardware HEVC encoder available";
         return nullptr;
     }
-    static constexpr const char* kSoftwareLabel = "h264_mf_software";
+    const char* kSoftwareLabel = codec == VideoCodec::AV1 ? "av1_libaom" : "h264_mf_software";
     if (std::find(failed.begin(), failed.end(), kSoftwareLabel) != failed.end()) {
         if (err) *err = "All encoders failed on this output";
         return nullptr;

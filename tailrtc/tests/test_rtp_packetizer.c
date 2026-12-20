@@ -38,15 +38,18 @@ static int test_commit(void *vctx, size_t len)
     return 0;
 }
 
-static void test_slab_capacity_drops_and_wraparound(void)
+static void test_slab_capacity_drops_and_wraparound(bool av1_uhd)
 {
-    CHECK(TAILRTC_SLAB_SLOTS == 1024u);
+    const uint32_t capacity = av1_uhd ? 2048u : 1024u;
     tailrtc_slab_t *slab = (tailrtc_slab_t *)calloc(1, sizeof(*slab));
     CHECK(slab != NULL);
     tailrtc_slab_init(slab);
+    CHECK(tailrtc_slab_allocate(slab, av1_uhd));
+    CHECK(slab->capacity == capacity);
+    CHECK(!tailrtc_slab_allocate(slab, !av1_uhd));
 
-    /* Fill all 1024 slots */
-    for (uint32_t seq = 0; seq < TAILRTC_SLAB_SLOTS; seq++) {
+    /* Fill the entire ring before the consumer runs. */
+    for (uint32_t seq = 0; seq < capacity; seq++) {
         uint32_t widx = 0;
         uint8_t *buf = tailrtc_slab_acquire_write(slab, &widx);
         CHECK(buf != NULL);
@@ -75,8 +78,8 @@ static void test_slab_capacity_drops_and_wraparound(void)
         tailrtc_slab_release_read(slab, ridx);
     }
 
-    /* Enqueue 512 more slots across ring wraparound (1024..1535) */
-    for (uint32_t seq = 1024u; seq < 1536u; seq++) {
+    /* Enqueue 512 more slots across ring wraparound. */
+    for (uint32_t seq = capacity; seq < capacity + 512u; seq++) {
         uint32_t widx = 0;
         uint8_t *buf = tailrtc_slab_acquire_write(slab, &widx);
         CHECK(buf != NULL);
@@ -88,8 +91,8 @@ static void test_slab_capacity_drops_and_wraparound(void)
     CHECK(tailrtc_slab_acquire_write(slab, &dummy_idx) == NULL);
     CHECK(atomic_load(&slab->drops) == 3u);
 
-    /* Drain all 1024 remaining slots (512..1535) and verify exact wraparound ordering */
-    for (uint32_t expected = 512u; expected < 1536u; expected++) {
+    /* Drain the remaining slots and verify exact wraparound ordering. */
+    for (uint32_t expected = 512u; expected < capacity + 512u; expected++) {
         uint32_t ridx = 0;
         uint16_t rlen = 0;
         uint64_t renq = 0;
@@ -104,6 +107,7 @@ static void test_slab_capacity_drops_and_wraparound(void)
     uint32_t ridx = 0;
     uint16_t rlen = 0;
     CHECK(tailrtc_slab_peek_read(slab, &ridx, &rlen, NULL) == NULL);
+    free(slab->slots);
     free(slab);
 }
 
@@ -115,6 +119,7 @@ int main(void)
     cap_ctx_t *cap = (cap_ctx_t *)calloc(1, sizeof(*cap));
     CHECK(cap != NULL);
     tailrtc_slab_init(&cap->slab);
+    CHECK(tailrtc_slab_allocate(&cap->slab, false));
 
     /* 1. Keyframe with SPS+PPS + large IDR NAL (3000 bytes -> STAP-A + 3 FU-A packets) */
     uint8_t sps[16];
@@ -274,8 +279,9 @@ int main(void)
     tailrtc_rtcp_parse_compound(fb_ok + 12, 20, 0xAABBCCDDu, 1700000000000000ULL, &fir_state, &ev);
     CHECK(ev.got_fir == 1);
 
-    /* 8. Full 1024-slot slab capacity, drops, and wraparound FIFO ordering */
-    test_slab_capacity_drops_and_wraparound();
+    /* 8. Standard and AV1 Level 5.0 ring capacity, drops and wraparound. */
+    test_slab_capacity_drops_and_wraparound(false);
+    test_slab_capacity_drops_and_wraparound(true);
 
     /* 9. M2: Multi-extmap (playout-delay + TWCC), HEVC RFC 7798 AP + FU, NACK parser & RTX builder */
     tailrtc_rtp_sender_t hevc_sender;
@@ -439,6 +445,49 @@ int main(void)
     CHECK(cap->lens[2] == 24u + 500u && cap->pkts[2][24] == 0x44u);
     CHECK(cap->lens[3] == 24u + 16u && (cap->pkts[3][1] & 0x80u) == 0x80u);
 
+    tailrtc_rtp_sender_init(&sender, 42, 99, 300);
+    uint8_t picture[408] = {0x12, 0, 0x0a, 1, 0xaa, 0x32, 0x90, 3}; /* TD, sequence, frame(400) */
+    tailrtc_video_frame_t frame = {0};
+    frame.data = picture;
+    frame.len = sizeof(picture);
+    frame.codec = TAILRTC_CODEC_AV1;
+    cap->count = 0;
+    CHECK(tailrtc_av1_packetize_frame(&sender, &frame, test_acquire, test_commit, cap) == 2);
+    /* The only N packet starts the frame. The only Y=0 packet ends it. */
+    const uint8_t first[] = {0x68, 2, 8, 0xaa, 0x30};
+    CHECK(!memcmp(cap->pkts[0] + 12, first, sizeof(first)) && cap->pkts[0][1] == 99);
+    CHECK(cap->lens[0] == 312 && cap->lens[1] == 12 + 1 + 105);
+    CHECK(cap->pkts[1][12] == 0x90 && cap->pkts[1][1] == (99 | 128));
+    frame.len--;
+    CHECK(tailrtc_av1_packetize_frame(&sender, &frame, test_acquire, test_commit, cap) < 0 && cap->count == 2);
+
+    /* A small keyframe fits in one packet, including extended OBU headers. */
+    uint8_t small[] = {0x0e, 0, 1, 0x55, 0x36, 0, 2, 1, 2};
+    frame.data = small;
+    frame.len = sizeof(small);
+    cap->count = 0;
+    CHECK(tailrtc_av1_packetize_frame(&sender, &frame, test_acquire, test_commit, cap) == 1);
+    const uint8_t whole[] = {0x28, 3, 0x0c, 0, 0x55, 0x34, 0, 1, 2};
+    CHECK(cap->lens[0] == 12 + sizeof(whole) && (cap->pkts[0][1] & 128));
+    CHECK(!memcmp(cap->pkts[0] + 12, whole, sizeof(whole)));
+
+    uint8_t large_sequence[134] = {0x0a, 0x80, 1};
+    large_sequence[131] = 0x32;
+    large_sequence[132] = 1;
+    frame.data = large_sequence;
+    frame.len = sizeof(large_sequence);
+    cap->count = 0;
+    CHECK(tailrtc_av1_packetize_frame(&sender, &frame, test_acquire, test_commit, cap) == 1);
+    CHECK(cap->pkts[0][12] == 0x28 && cap->pkts[0][13] == 0x81 && cap->pkts[0][14] == 1);
+    CHECK(cap->pkts[0][15] == 8 && cap->pkts[0][144] == 0x30);
+
+    frame.data = small + 4;
+    frame.len = sizeof(small) - 4;
+    cap->count = 0;
+    CHECK(tailrtc_av1_packetize_frame(&sender, &frame, test_acquire, test_commit, cap) == 1);
+    CHECK(cap->pkts[0][12] == 0x10 && cap->pkts[0][13] == 0x34);
+
+    free(cap->slab.slots);
     free(cap);
     printf("test_rtp_packetizer: PASS\n");
     return 0;

@@ -235,6 +235,22 @@ int main() {
 
     testGdiSoftwarePipelineEncode();
     testOddDimensionsSoftwarePipeline();
+    {
+        std::string impl, error;
+        auto enc = selectSoftwareEncoder(640, 360, VideoCodec::AV1, 30, 2000000, impl, {}, &error);
+        CHECK(enc && impl == "av1_libaom");
+        std::vector<uint8_t> nv12(640 * 360 * 3 / 2, 128);
+        int frames = 0;
+        auto checkPacket = [&](const EncodedPacket& frame) {
+            CHECK(frame.size > 0 && frame.data && frame.pts == frames * 3000);
+            if (!frames) CHECK(frame.key);
+            ++frames;
+        };
+        CHECK(enc->encodeNv12(nv12.data(), 0, true, checkPacket, &error));
+        enc->setBitrate(1200000);
+        CHECK(enc->encodeNv12(nv12.data(), 3000, false, checkPacket, &error));
+        CHECK(frames == 2 && enc->settings().find("kbps=1200 ") != std::string::npos);
+    }
 
     if (SUCCEEDED(comHr)) CoUninitialize();
     std::printf("PASS test_software_pipeline (%d checks)\n", g_checks);

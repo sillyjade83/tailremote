@@ -1,13 +1,15 @@
 // The sender is a native encoder. These are policy names, not browser
 // RTCRtpSender properties. The existing bandwidth estimator owns the target.
-export function videoPolicy(prefs, availableFps = 60) {
+export function videoPolicy(prefs, availableFps = 60, display) {
   const quality = ['sharp', 'smooth'].includes(prefs?.videoQuality) ? prefs.videoQuality : 'auto';
   const fps = [30, 60, 90, 120].includes(availableFps) ? availableFps : 60;
   const saver = prefs?.dataSaver === true;
+  const av1 = prefs?.codec === 'AV1';
+  const av1Cap = display?.pixelWidth * display?.pixelHeight > 1920 * 1080 ? 30 : 12;
   return {
     videoQuality: quality,
-    fps: saver || quality === 'sharp' ? 30 : fps,
-    maxBitrateMbps: saver ? 3 : 50,
+    fps: av1 || saver || quality === 'sharp' ? 30 : fps,
+    maxBitrateMbps: saver ? 3 : av1 ? av1Cap : 50,
     degradationPreference: quality === 'sharp' ? 'maintain-resolution'
       : quality === 'smooth' ? 'maintain-framerate' : 'balanced',
     contentHint: quality === 'smooth' ? 'motion' : 'detail',
@@ -17,12 +19,20 @@ export function videoPolicy(prefs, availableFps = 60) {
 const number = (n, digits = 0) => Number.isFinite(n) ? n.toFixed(digits) : '—';
 const rate = bps => Number.isFinite(bps) ? number(bps / 1e6, 2) : '—';
 
+export function av1LevelLabel(index) {
+  return Math.floor(Number(index) / 4) + 2 + '.' + (Number(index) % 4);
+}
+
 export function videoReadout(report, previous, layout, policy, host) {
   const inbound = [...report.values()].find(s => s.type === 'inbound-rtp' &&
     (s.kind || s.mediaType) === 'video' && !s.isRemote);
   if (!inbound) return 'Waiting for inbound video…';
   const codec = report.get(inbound.codecId);
-  const level = /(?:^|;)\s*(?:profile-level-id|level-id)=([0-9a-f]+)/i.exec(codec?.sdpFmtpLine || '')?.[1];
+  const level = /(?:^|;)\s*(?:profile-level-id|level-idx|level-id)=([0-9a-f]+)/i.exec(codec?.sdpFmtpLine || '')?.[1];
+  const negotiated = host?.av1LevelIdx ?? layout.av1AcceptedIdx;
+  const av1Index = negotiated ?? (/^video\/AV1$/i.test(codec?.mimeType) ? level : null);
+  const levelLabel = av1Index != null ? av1LevelLabel(av1Index) : level;
+  const levelPrefix = negotiated != null ? ' · negotiated level ' : ' · level ';
   const pair = [...report.values()].find(s => s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded');
   const dt = previous?.id === inbound.id ? (inbound.timestamp - previous?.timestamp) / 1000 : 0;
   function delta(key) {
@@ -42,7 +52,7 @@ export function videoReadout(report, previous, layout, policy, host) {
       + ' · keyframes ' + number(inbound.keyFramesDecoded),
     'Jitter ' + number(inbound.jitter * 1000, 1) + ' ms · RTT ' + number(pair?.currentRoundTripTime * 1000)
       + ' ms · lost ' + number(inbound.packetsLost) + ' (' + number(100 * lost / (lost + delta('packetsReceived')), 1) + '%)',
-    'Decoder ' + (inbound.decoderImplementation || '—') + ' · power efficient ' + power + (level ? ' · level ' + level : ''),
+    'Decoder ' + (inbound.decoderImplementation || '—') + ' · power efficient ' + power + (levelLabel ? levelPrefix + levelLabel : ''),
     'CSS ' + number(layout.width, 1) + '×' + number(layout.height, 1) + ' · DPR ' + number(layout.dpr, 2)
       + ' · zoom ' + number(layout.scale, 3) + '× · ' + layout.fit,
     'Device px/source px ' + number(layout.width * layout.dpr / layout.videoWidth, 3),
@@ -102,7 +112,10 @@ export function installVideoDebug(video, getZoom, getPolicy, getCurrent) {
     host(session, record) { host = { session, record }; },
     sample(session, report, inbound) {
       const rect = video.getBoundingClientRect();
-      text.textContent = videoReadout(report, owner === session ? previous : null, {
+      const failure = session.lastAv1Failure ? 'AV1 → H.264 · ' + session.lastAv1Failure + '\n' : '';
+      const retry = session.av1Retry ? 'AV1 before compat · ' + session.av1Retry + '\n' : '';
+      text.textContent = failure + retry + videoReadout(report, owner === session ? previous : null, {
+        av1AcceptedIdx: session.av1AcceptedIdx,
         width: rect.width, height: rect.height, dpr: window.devicePixelRatio,
         scale: getZoom()?.scale ?? 1, fit: getComputedStyle(video).objectFit, videoWidth: video.videoWidth,
       }, getPolicy(), host?.session === session ? host.record : null);

@@ -349,7 +349,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
         std::lock_guard lock(s.mutex);
         auto doc = MutJsonDoc::object();
         doc.root().set("encoderImplementation", s.backend)
-                  .set("powerEfficientEncoder", !s.backend.empty() && s.backend != "h264_mf_software")
+                  .set("powerEfficientEncoder", !s.backend.empty() && s.backend != "h264_mf_software" && s.backend != "av1_libaom")
                   .set("framesEncoded", s.frames)
                   .set("frameWidth", s.width)
                   .set("frameHeight", s.height)
@@ -358,6 +358,12 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
                   .set("captureFps", s.captureFps.load())
                   .set("totalEncodeTime", s.seconds)
                   .set("error", s.error);
+        if (s.av1LevelIdx >= 0) {
+            doc.root().set("av1LevelIdx", s.av1LevelIdx)
+                      .set("captureWidth", s.captureWidth)
+                      .set("captureHeight", s.captureHeight)
+                      .set("av1Compatibility", s.av1CompatActive);
+        }
         if (s.videoDebug) doc.root().set("videoDebug", s.videoLine);
         if (!networkPath.empty()) doc.root().set("networkPath", networkPath);
         reply(res, doc);

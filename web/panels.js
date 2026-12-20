@@ -1,5 +1,7 @@
 import { setFollowHostMute } from './audio.js';
+import { av1Available, av1DecodeInfo } from './codec.js';
 import { api } from './api.js';
+import { av1LevelLabel } from './video-quality.js';
 import { displayModeControls, getDisplayModeVersion, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
 import { t } from './i18n.js';
 
@@ -473,6 +475,30 @@ export function installPanels({
       syncMute();
       // A previous panel may have closed before its POST completed.
       getCurrent()?.mutePending?.then(syncMute, syncMute);
+      const available = av1Available(getHost());
+      const codecRow = selectField(content, t('panel.codec'), [
+        ['H264', 'H.264'], ['AV1', available ? 'AV1 · libaom (CPU)' : t('panel.av1Unavailable')],
+      ], prefs.codec, value => {
+        if ((value !== 'H264' && !(value === 'AV1' && available)) || prefs.codec === value) return;
+        prefs.codec = value;
+        prefs.fps = streamMode(prefs).fps;
+        save();
+        refreshBadges();
+        closePanel();
+        connect();
+      });
+      const codecSelect = codecRow.querySelector('select');
+      codecSelect.id = 'videoCodec';
+      codecSelect.options[1].disabled = !available;
+      if (available) {
+        const note = el('p', t('panel.av1Note'), 'sub');
+        content.append(note);
+        av1DecodeInfo(getDisplay()).then(info => {
+          if (info?.smooth != null && note.isConnected) note.textContent += ' ' + t('panel.av1Decode', {
+            smooth: info.smooth ? '✓' : '✗', efficient: info.powerEfficient ? '✓' : '✗',
+          });
+        });
+      }
       selectField(content, t('panel.videoQuality'), [
         ['auto', t('panel.auto')], ['sharp', t('panel.sharp')], ['smooth', t('panel.smooth')],
       ], prefs.videoQuality, value => {
@@ -661,6 +687,11 @@ export function installPanels({
       return join(
         record[implementation],
         record[efficient] === true && 'HW',
+        record[implementation] === 'av1_libaom' && 'CPU',
+        Number.isInteger(record.av1LevelIdx) &&
+          'L' + av1LevelLabel(record.av1LevelIdx) + (record.av1Compatibility ? ' compat' : ' normal'),
+        record.captureWidth && record.captureHeight &&
+          'source ' + record.captureWidth + ' × ' + record.captureHeight,
         record.frameWidth && record.frameHeight && record.frameWidth + ' × ' + record.frameHeight,
         Number.isFinite(record.framesPerSecond) && Math.round(record.framesPerSecond) + ' fps',
         count > 0 && seconds >= 0 && `${((seconds * 1000) / count).toFixed(1)} ms/f`,

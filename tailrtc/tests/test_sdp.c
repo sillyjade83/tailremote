@@ -80,6 +80,47 @@ int main(void)
     CHECK(strstr(answer, " 127.0.0.1 40123 typ host") != NULL);
     CHECK(strstr(answer, "m=application 0 UDP/DTLS/SCTP webrtc-datachannel\r\n") != NULL);
 
+    const char *av1 =
+        "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96 97 98 99\r\n"
+        "a=ice-ufrag:remufrag\r\na=ice-pwd:remotepassword1234567890\r\n"
+        "a=fingerprint:sha-256 11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00\r\n"
+        "a=mid:0\r\na=rtcp-mux\r\na=recvonly\r\na=rtpmap:96 AV1/90000\r\na=fmtp:96 profile=0;level-idx=5;tier=0\r\n"
+        "a=rtpmap:97 rtx/90000\r\na=fmtp:97 apt=96\r\n"
+        "a=rtpmap:98 AV1/90000\r\na=fmtp:98 profile=1\r\n"
+        "a=rtpmap:99 AV1/90000\r\na=fmtp:99 bit-depth=10\r\na=rtpmap:100 AV1/90000\r\n";
+    CHECK(tailrtc_sdp_parse_offer_ex(av1, "AV1", &offer) == 0);
+    CHECK(offer.video_codec == TAILRTC_CODEC_AV1 && offer.video_pt == 96 && offer.rtx_pt == 97);
+    CHECK(tailrtc_sdp_generate_answer(&ap, answer, sizeof(answer)) == 0);
+    CHECK(strstr(answer, "a=rtpmap:96 AV1/90000\r\n") != NULL);
+    CHECK(strstr(answer, "a=fmtp:96 profile=0\r\n") != NULL);
+    char level_offer[1024];
+    CHECK(strlen(av1) < sizeof(level_offer));
+    memcpy(level_offer, av1, strlen(av1) + 1);
+    char *idx = strstr(level_offer, "level-idx=5");
+    CHECK(idx != NULL);
+    for (char level = '8'; level <= '9'; ++level) {
+        idx[10] = level;
+        CHECK(tailrtc_sdp_parse_offer_ex(level_offer, "AV1", &offer) == 0);
+        CHECK(strcmp(offer.video_fmtp, "profile=0;level-idx=8;tier=0") == 0);
+        CHECK(tailrtc_sdp_generate_answer(&ap, answer, sizeof(answer)) == 0);
+        CHECK(strstr(answer, "a=fmtp:96 profile=0;level-idx=8;tier=0\r\n") != NULL);
+    }
+    /* Replace the default 5 with a two-digit 5.0 or 5.1 offer. */
+    const size_t pos = (size_t)(idx - level_offer) + 10;
+    CHECK(strlen(av1) + 2 <= sizeof(level_offer));
+    memmove(level_offer + pos + 1, level_offer + pos, strlen(level_offer + pos) + 1);
+    level_offer[pos] = '1';
+    for (char level = '2'; level <= '3'; ++level) {
+        level_offer[pos + 1] = level;
+        CHECK(tailrtc_sdp_parse_offer_ex(level_offer, "AV1", &offer) == 0);
+        CHECK(strcmp(offer.video_fmtp, "profile=0;level-idx=12;tier=0") == 0);
+        CHECK(tailrtc_sdp_generate_answer(&ap, answer, sizeof(answer)) == 0);
+        CHECK(strstr(answer, "a=fmtp:96 profile=0;level-idx=12;tier=0\r\n") != NULL);
+    }
+    CHECK(tailrtc_sdp_parse_offer_ex(av1, "H264", &offer) == -2);
+    CHECK(tailrtc_sdp_parse_offer_ex(k_sample_offer, "AV1", &offer) == 0);
+    CHECK(offer.video_codec == TAILRTC_CODEC_H264);
+
     /* Adversarial 1: NULL / empty inputs */
     CHECK(tailrtc_sdp_parse_offer(NULL, &offer) < 0);
     CHECK(tailrtc_sdp_parse_offer(k_sample_offer, NULL) < 0);

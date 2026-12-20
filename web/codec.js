@@ -151,9 +151,120 @@ function applyHEVCLevelUpgrade(sdp, h265PTs, verifiedLevel) {
   }).join('\r\n');
 }
 
+// A decoder can advertise several profiles. The host emits Main, 8-bit
+// I420 only. Absent AV1 fmtp parameters take the WebRTC defaults.
+function compatibleAv1(params = '') {
+  return params.split(';').every(part => {
+    const [key, value] = part.trim().toLowerCase().split('=').map(s => s.trim());
+    if (key === 'profile' || key === 'profile-id') return value === '0';
+    return key !== 'bit-depth' || value === '8';
+  });
+}
+
+export function av1Codecs(codecs) {
+  return codecs.filter(c => /^video\/av1$/i.test(c.mimeType) && compatibleAv1(c.sdpFmtpLine));
+}
+
+// A receive-only codec can be absent from the sender capabilities. Some
+// engines reject an AV1-only preference list. Keep all native entries and
+// let the host select AV1 even if the preference API itself is unavailable.
+export function preferAv1(transceiver, codecs) {
+  const main = new Set(av1Codecs(codecs));
+  if (!main.size || !transceiver.setCodecPreferences) return;
+  try {
+    transceiver.setCodecPreferences([...main, ...codecs.filter(c => !main.has(c))]);
+  } catch {
+    // The actual offer below is authoritative.
+  }
+}
+
+function av1MainPayloads(sdp) {
+  const section = sdp?.split(/(?=^m=)/m).find(s => s.startsWith('m=video '));
+  const main = new Map();
+  if (!section || /^m=video\s+0\b|^a=inactive\b/m.test(section)) return main;
+  const pts = section.split(/\r?\n/, 1)[0].split(/\s+/).slice(3);
+  const params = new Map();
+  for (const [, pt, fmtp] of section.matchAll(/^a=fmtp:(\d+)[ \t]+(.+)$/gim)) params.set(pt, fmtp);
+  for (const [, pt] of section.matchAll(/^a=rtpmap:(\d+)[ \t]+AV1\/90000\b/gim)) {
+    if (pts.includes(pt) && compatibleAv1(params.get(pt))) main.set(pt, params.get(pt));
+  }
+  return main;
+}
+
+export function hasAv1Main(sdp) {
+  return av1MainPayloads(sdp).size > 0;
+}
+
+// Only change the AV1 Main receive ceiling in the signaled video section.
+// WebKit can omit fmtp entirely. Other browsers often use the default 3.1
+// (index 5). Keep lower explicit limits, higher levels and unrelated PTs.
+function offerAv1Level(sdp, main, levelIdx) {
+  const level = 'level-idx=' + levelIdx;
+  const sections = sdp.split(/(?=^m=)/m);
+  const index = sections.findIndex(section => section.startsWith('m=video '));
+  const eol = sdp.includes('\r\n') ? '\r\n' : '\n';
+  sections[index] = sections[index].split(eol).map(line => {
+    const match = /^a=(fmtp|rtpmap):(\d+)[ \t]+/i.exec(line);
+    if (!match || !main.has(match[2])) return line;
+    if (match[1].toLowerCase() === 'rtpmap') {
+      return main.get(match[2]) === undefined
+        ? line + eol + 'a=fmtp:' + match[2] + ' profile=0;' + level + ';tier=0' : line;
+    }
+    if (!/\blevel-idx\s*=/i.test(line)) return line.replace(/;?$/, ';' + level);
+    return line.replace(/\blevel-idx\s*=\s*5(?=\s*(?:;|$))/i, level);
+  }).join(eol);
+  return sections.join('');
+}
+
+export function av1Available(host, receiver = globalThis.RTCRtpReceiver) {
+  if (host?.platform !== 'windows' || !host.codecs?.includes('AV1')) return false;
+  try {
+    return av1Codecs(receiver?.getCapabilities?.('video')?.codecs || []).length > 0;
+  } catch {
+    return false;
+  }
+}
+
+async function probeAv1(display, levelIdx) {
+  if (!globalThis.navigator?.mediaCapabilities?.decodingInfo) return null;
+  const side = levelIdx === 12 ? 3840 : 1920;
+  const pixels = side * side * 9 / 16;
+  const [width, height] = fittedSize(display.pixelWidth, display.pixelHeight, 30, 1, pixels, pixels * 30, side);
+  try {
+    const video = { contentType: 'video/AV1;profile=0;level-idx=' + levelIdx + ';tier=0', width, height,
+      framerate: 30, bitrate: width * height > 1920 * 1080 ? 30000000 : 12000000 };
+    return await navigator.mediaCapabilities.decodingInfo({ type: 'webrtc', video });
+  } catch {
+    // Some browsers expose WebRTC AV1 without MediaCapabilities.
+    return null;
+  }
+}
+
+export async function av1DecodeInfo(display) {
+  // Index 12 is Level 5.0, index 8 is Level 4.0. If probing is
+  // unavailable, the existing in-place startup recovery guards the trial.
+  for (const levelIdx of [12, 8]) {
+    const info = await probeAv1(display, levelIdx);
+    if (info?.supported !== false) {
+      return { levelIdx, smooth: info?.smooth, powerEfficient: info?.powerEfficient };
+    }
+  }
+  return null;
+}
+
 export async function setViewerOffer(pc, display, fps, codec) {
   const offer = await pc.createOffer();
   const normalizedCodec = String(codec || 'auto').toUpperCase();
+  if (normalizedCodec === 'AV1') {
+    // Keep native local SDP for receive-only WebKit.
+    await pc.setLocalDescription(offer);
+    const info = await av1DecodeInfo(display);
+    // MediaCapabilities may reject both parameterized queries even when
+    // WebRTC offers Main and actually decodes it. On explicit selection,
+    // try the host-sized stream under the existing first-frame guard.
+    // videoOffer still requires Main and respects explicit lower levels.
+    return { av1LevelIdx: info?.levelIdx ?? 12 };
+  }
   const wantH264 = normalizedCodec === 'AUTO' || normalizedCodec === 'H264';
   const wantH265 = normalizedCodec === 'AUTO' || normalizedCodec === 'H265' || normalizedCodec === 'HEVC';
   if ((!wantH264 && !wantH265) || !navigator.mediaCapabilities?.decodingInfo) {
@@ -298,6 +409,16 @@ export function h264Preferences(codecs) {
 // Some browsers lack setCodecPreferences. Enforce the same constraint on
 // every signaled offer, including when audio is added to an existing session.
 export function h264Offer(sdp) {
+  return videoOffer(sdp, 'H264');
+}
+
+export function videoOffer(sdp, codec, av1LevelIdx) {
+  if (codec === 'AV1') {
+    const main = av1MainPayloads(sdp);
+    if (!main.size) throw new Error('AV1 Main unavailable');
+    return av1LevelIdx === 12 || av1LevelIdx === 8
+      ? offerAv1Level(sdp, main, av1LevelIdx) : sdp;
+  }
   return sdp.split(/(?=^m=)/m).map(section => {
     if (!section.startsWith('m=video ')) return section;
     const lines = section.split(/\r?\n/);

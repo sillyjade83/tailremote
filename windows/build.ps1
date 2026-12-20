@@ -18,11 +18,24 @@ $Cache=(Resolve-Path $Cache).Path
 
 & "$root/tailrtc/scripts/build_mbedtls_min.ps1" -Architecture $Architecture | Out-Host
 
+# Link the same static CRT as the host. A preinstalled prefix also works
+# for offline builds and allows pinning the vcpkg checkout outside this repo.
+$aomRoot = $env:TAILREMOTE_AOM_ROOT
+if (!$aomRoot) {
+    $vcpkg = Get-Command vcpkg.exe -ErrorAction SilentlyContinue
+    if (!$vcpkg) { throw 'Install vcpkg and add it to PATH or set TAILREMOTE_AOM_ROOT (see windows/README.md).' }
+    $installed = Join-Path $Cache 'vcpkg-installed'
+    & $vcpkg.Source install aom:x64-windows-static "--x-install-root=$installed" | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'vcpkg failed to install static libaom' }
+    $aomRoot = Join-Path $installed 'x64-windows-static'
+}
+$aomRoot = (Resolve-Path -LiteralPath $aomRoot).Path
 $build="$Cache/build-$Architecture"
 $platform='x64'
 $buildUnitTests=if($Tests -or $UnitTests){'ON'}else{'OFF'}
 $buildHttpTests=if($HttpTests){'ON'}else{'OFF'}
 & cmake -S "$root/windows" -B $build -A $platform `
+    "-DTAILREMOTE_AOM_ROOT=$aomRoot" `
     "-DTAILREMOTE_BUILD_TESTS=$buildUnitTests" `
     "-DTAILREMOTE_HTTP_TESTS=$buildHttpTests" | Out-Host
 if($LASTEXITCODE -ne 0){throw 'CMake configure failed'}
@@ -33,4 +46,6 @@ foreach($doc in @('LICENSE','THIRD_PARTY_LICENSES.md')){
     $docPath=Join-Path $root $doc
     if(Test-Path -LiteralPath $docPath){Copy-Item -LiteralPath $docPath -Destination $out -Force}
 }
+Get-Content -Raw "$aomRoot/share/aom/copyright" |
+    Add-Content -Encoding utf8 "$out/THIRD_PARTY_LICENSES.md"
 Write-Output $out

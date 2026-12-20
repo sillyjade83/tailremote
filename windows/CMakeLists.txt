@@ -57,7 +57,11 @@ if(MSVC)
 endif()
 
 add_library(noeh_stubs OBJECT host/NoEhStubs.cpp)
+set(TAILREMOTE_AOM_ROOT "$ENV{TAILREMOTE_AOM_ROOT}" CACHE PATH "Static vcpkg x64 libaom prefix")
+find_path(AOM_INCLUDE_DIR aom/aomcx.h PATHS "${TAILREMOTE_AOM_ROOT}/include" NO_DEFAULT_PATH REQUIRED)
+find_library(AOM_LIBRARY NAMES aom libaom PATHS "${TAILREMOTE_AOM_ROOT}/lib" NO_DEFAULT_PATH REQUIRED)
 add_library(media STATIC
+  host/media/Av1Encoder.cpp
   host/media/WgcTrayBridge.cpp
   host/media/Desktop.cpp
   host/media/DesktopCapture.cpp
@@ -67,7 +71,8 @@ add_library(media STATIC
   host/media/EncoderSelection.cpp
 )
 target_sources(media INTERFACE $<TARGET_OBJECTS:noeh_stubs>)
-target_include_directories(media PUBLIC host)
+target_include_directories(media PUBLIC host PRIVATE "${AOM_INCLUDE_DIR}")
+target_link_libraries(media PRIVATE "${AOM_LIBRARY}")
 target_compile_definitions(media PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
 if(MSVC)
   target_link_options(media PUBLIC $<$<NOT:$<CONFIG:Debug>>:/NODEFAULTLIB:libucrt.lib>)
@@ -98,7 +103,7 @@ target_link_libraries(rtc PUBLIC media tailrtc ws2_32 iphlpapi
 if(MSVC)
   # Keep /Ob1 on hot per-frame / per-packet TUs; compile cold control-plane TUs with /Ob0 for size.
   set(_tv_hot_tus
-    Desktop.cpp DesktopCapture.cpp DesktopColor.cpp DesktopGdi.cpp Encoder.cpp TailOpus.c
+    Desktop.cpp DesktopCapture.cpp DesktopColor.cpp DesktopGdi.cpp Encoder.cpp Av1Encoder.cpp TailOpus.c
     tailrtc_crypto.c tailrtc_send.c
     srtp_wrap.c rtp_rtcp.c bwe.c tailrtc_media.c tailrtc_transport.c sctp_data.c
   )
@@ -204,6 +209,11 @@ endif()
 option(TAILREMOTE_BUILD_TESTS "Build Windows unit tests" OFF)
 if(TAILREMOTE_BUILD_TESTS)
   enable_testing()
+
+  add_executable(test_av1 tests/test_av1.cpp)
+  target_include_directories(test_av1 PRIVATE "${AOM_INCLUDE_DIR}")
+  target_link_libraries(test_av1 PRIVATE media)
+  add_test(NAME test_av1 COMMAND test_av1)
 
   add_executable(test_json tests/test_json.cpp)
   target_include_directories(test_json PRIVATE host)

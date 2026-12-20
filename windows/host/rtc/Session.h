@@ -89,6 +89,7 @@ private:
     Loopback loopback_;
 
     int fps_, maxBitrate_, startBitrate_;
+    int av1BitrateCeiling_ = 12000000;
     std::atomic_bool offered_{false};
     bool rateConfigured_ = false;
     std::string remoteIceUfrag_;

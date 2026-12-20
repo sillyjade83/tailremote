@@ -12,7 +12,8 @@
 
 /* ---- Slab ring buffer (zero malloc on hot RTP send path) ---- */
 #define TAILRTC_SLAB_SLOTS 1024u
-#define TAILRTC_SLAB_MASK  (TAILRTC_SLAB_SLOTS - 1u)
+#define TAILRTC_AV1_UHD_SLAB_SLOTS (2u * TAILRTC_SLAB_SLOTS)
+_Static_assert((TAILRTC_SLAB_SLOTS & (TAILRTC_SLAB_SLOTS - 1u)) == 0, "power-of-two RTP ring");
 #define TAILRTC_SLAB_SLOT_SIZE 1500u
 
 typedef struct tailrtc_slab_slot_s {
@@ -29,13 +30,15 @@ _Static_assert(_Alignof(tailrtc_slab_slot_t) >= 4 &&
                "tailrtc_slab_slot_t must be 4-byte aligned for SRTP");
 
 typedef struct tailrtc_slab_s {
-    tailrtc_slab_slot_t slots[TAILRTC_SLAB_SLOTS];
+    tailrtc_slab_slot_t *slots;
+    uint32_t capacity;
     _Atomic uint32_t head; /* producer write index */
     _Atomic uint32_t tail; /* consumer read index */
     _Atomic uint64_t drops;
 } tailrtc_slab_t;
 
 void tailrtc_slab_init(tailrtc_slab_t *slab);
+bool tailrtc_slab_allocate(tailrtc_slab_t *slab, bool av1_uhd);
 uint8_t *tailrtc_slab_acquire_write(tailrtc_slab_t *slab, uint32_t *out_idx);
 void tailrtc_slab_commit_write(tailrtc_slab_t *slab, uint32_t idx, uint16_t len, uint64_t enqueue_ms);
 void tailrtc_slab_commit_write_ex(tailrtc_slab_t *slab,
@@ -80,6 +83,9 @@ typedef struct tailrtc_sdp_msection_s {
     tailrtc_sdp_dir_t direction;
 } tailrtc_sdp_msection_t;
 
+#define TAILRTC_AV1_LEVEL5_FMTP "profile=0;level-idx=12;tier=0"
+#define TAILRTC_AV1_LEVEL4_FMTP "profile=0;level-idx=8;tier=0"
+
 typedef struct tailrtc_sdp_offer_s {
     char remote_ufrag[257];
     char remote_pwd[257];
@@ -94,7 +100,7 @@ typedef struct tailrtc_sdp_offer_s {
     uint8_t rtx_pt;  /* 0 if RTX not offered for selected video_pt */
     char h264_profile_level_id[16];
     int h264_packetization_mode;
-    char video_fmtp[128]; /* raw fmtp for H.265 (or H.264) */
+    char video_fmtp[128]; /* selected video format parameters */
 
     int rtcp_mux;
     int fb_nack;
@@ -289,6 +295,9 @@ uint8_t tailrtc_rtp_sender_twcc_offset(const tailrtc_rtp_sender_t *sender);
 
 typedef uint8_t *(*tailrtc_rtp_acquire_buf_t)(void *ctx, size_t *out_cap);
 typedef int (*tailrtc_rtp_commit_buf_t)(void *ctx, size_t pkt_len);
+
+int tailrtc_av1_packetize_frame(tailrtc_rtp_sender_t *sender, const tailrtc_video_frame_t *frame,
+                              tailrtc_rtp_acquire_buf_t acquire, tailrtc_rtp_commit_buf_t commit, void *ctx);
 
 int tailrtc_h264_packetize_frame(tailrtc_rtp_sender_t *sender,
                                  const uint8_t *frame,
