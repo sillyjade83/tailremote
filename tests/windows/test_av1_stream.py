@@ -74,7 +74,14 @@ def hosted_desktop():
     struct.pack_into('<H', mode, 68, len(mode))
     struct.pack_into('<I', mode, 72, 0x00180000)
     struct.pack_into('<II', mode, 172, 1440, 900)
+    # Request a real 60 Hz mode first. Virtual drivers can ignore frequency
+    # or expose only 64 Hz. Use the host's reported refresh in all results.
+    struct.pack_into('<I', mode, 72, 0x00580000)
+    struct.pack_into('<I', mode, 184, 60)
     changed = user.ChangeDisplaySettingsW(mode, 0) == 0
+    if not changed:
+        struct.pack_into('<I', mode, 72, 0x00180000)
+        changed = user.ChangeDisplaySettingsW(mode, 0) == 0
     try:
         yield
     finally:
@@ -83,24 +90,47 @@ def hosted_desktop():
 
 
 def animate():
-    # Move a high-contrast window across the real Windows desktop. Chrome
-    # runs headless so the stream never contains a feedback loop.
-    from ctypes import wintypes
-    user = ctypes.windll.user32
-    user.CreateWindowExW.restype = wintypes.HWND
-    window = user.CreateWindowExW(8, 'STATIC', '', 0x90000006, 20, 80, 320, 360,
-                                  None, None, None, None)
+    # Deterministic 6-second, 360-frame scrolling desktop clip. Present by
+    # timestamp so a late paint skips a frame instead of slowing the source.
+    from ctypes import wintypes as wt
+    user, gdi = ctypes.windll.user32, ctypes.windll.gdi32
+    user.SetProcessDPIAware()
+    user.CreateWindowExW.restype = wt.HWND
+    user.GetDC.restype = gdi.CreateCompatibleDC.restype = wt.HDC
+    gdi.CreateCompatibleBitmap.restype = gdi.GetStockObject.restype = wt.HANDLE
+    width, height = user.GetSystemMetrics(0), user.GetSystemMetrics(1)
+    window = wt.HWND(user.CreateWindowExW(8, 'STATIC', '', 0x90000006, 0, 0, width, height,
+                                         None, None, None, None))
     if not window:
         raise RuntimeError('Cannot animate the desktop')
-    msg = wintypes.MSG()
-    span = max(100, user.GetSystemMetrics(0) - 360)
+    out = wt.HDC(user.GetDC(window))
+    src = wt.HDC(gdi.CreateCompatibleDC(out))
+    bitmap = wt.HANDLE(gdi.CreateCompatibleBitmap(out, width, height + 720))
+    if not bitmap or not gdi.SelectObject(src, bitmap):
+        raise RuntimeError('Cannot create clip')
+    gdi.SelectObject(src, wt.HANDLE(gdi.GetStockObject(17)))  # DEFAULT_GUI_FONT
+    gdi.SetBkMode(src, 1)
+    gdi.PatBlt(src, 0, 0, width, height + 720, 0x00FF0062)
+    for row in range((height + 720) // 20):
+        gdi.SetTextColor(src, [0x242424, 0x803500, 0x003080][row % 3])
+        for x in range(10, width, 235):
+            text = f'{row % 36:02}   TailRemote  1440 x 900   [{x}]'
+            gdi.TextOutW(src, x, row * 20, text, len(text))
+        # Chart blocks mixed with small type.
+        gdi.PatBlt(src, width // 2, row * 20, 40 + (row % 36) * 7, 17, 0x00000042)
+    msg = wt.MSG()
     print('ready', flush=True)
+    start, previous = time.perf_counter(), -1
     while True:
-        x = int(abs((time.monotonic() * 650) % (span * 2) - span))
-        user.MoveWindow(wintypes.HWND(window), x, 80, 320, 360, True)
         while user.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
             user.DispatchMessageW(ctypes.byref(msg))
-        time.sleep(0.006)
+        frame = int((time.perf_counter() - start) * 60)
+        if frame > previous:
+            if not gdi.BitBlt(out, 0, 0, width, height, src, 0, (frame % 360) * 2, 0x00CC0020):
+                raise RuntimeError('Clip blit failed')
+            gdi.GdiFlush()
+            previous = frame
+        time.sleep(0.001)
 
 
 def process_seconds(server):
@@ -181,6 +211,11 @@ def rate_checks(js, server, source):
             drops = after['dropped'] - before['dropped']
             if after.get('codec') != 'video/AV1' or decoded <= 0 or encoded <= 0:
                 raise RuntimeError(f'AV1 stalled at requested {rate}')
+            if rate in (30, 60):
+                line = end.get('videoDebug', '')
+                if 'ms p50/p95' not in line or 'libaom=' not in line or not moving or motion.poll() is not None:
+                    raise RuntimeError(f'Missing AV1 timing sample or clip {line!r}')
+                print(f'AV1 sample @{rate} {line}')
             print(f'AV1 sample {source[0]}x{source[1]} moving={moving and motion.poll() is None} '
                   f'requested={rate} sent={js("window.offerRate")} applied={applied} '
                   f'encoded/s={encoded:.1f} received/s={received:.1f} decoded/s={decoded:.1f} '

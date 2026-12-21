@@ -106,7 +106,7 @@ bool Av1Encoder::open(int w, int h, int fps, int bps, int speed, std::string* er
 }
 
 bool Av1Encoder::encode(const uint8_t* nv12, size_t pitch, uint32_t timestamp90k, bool forceKey,
-                        int bps, std::string* error) {
+                        int bps, std::string* error, Av1FrameTimes* times) {
     packet = {};
     if (!image_ || !nv12 || pitch < config_.g_w || bps <= 0)
         return fail("frame", AOM_CODEC_INVALID_PARAM, error);
@@ -119,6 +119,7 @@ bool Av1Encoder::encode(const uint8_t* nv12, size_t pitch, uint32_t timestamp90k
         config_ = next;
     }
     // Capture supplies complete NV12 surfaces, with padded rows on the GPU.
+    const auto copyStart = times ? StageTimer::Clock::now() : StageTimer::Clock::time_point{};
     const size_t w = config_.g_w, h = config_.g_h;
     for (size_t y = 0; y < h; ++y)
         std::memcpy(image_->planes[0] + y * image_->stride[0], nv12 + y * pitch, w);
@@ -132,8 +133,11 @@ bool Av1Encoder::encode(const uint8_t* nv12, size_t pitch, uint32_t timestamp90k
         }
     }
     const unsigned duration = time90k_ ? std::clamp(timestamp90k - previous_, 1u, 90000u) : frame90k_;
+    const auto encodeStart = times ? StageTimer::Clock::now() : StageTimer::Clock::time_point{};
+    if (times) times->color += std::chrono::duration<double, std::milli>(encodeStart - copyStart).count();
     const auto rc = aom_codec_encode(&ctx_, image_, time90k_, duration,
                                      forceKey || !time90k_ ? AOM_EFLAG_FORCE_KF : 0);
+    if (times) times->encode = std::chrono::duration<double, std::milli>(StageTimer::Clock::now() - encodeStart).count();
     if (rc != AOM_CODEC_OK) return fail("encode", rc, error);
     previous_ = timestamp90k;
     time90k_ += duration;

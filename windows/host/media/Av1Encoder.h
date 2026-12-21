@@ -1,4 +1,5 @@
 #pragma once
+#include "Av1Timings.h"
 #include <aom/aom_encoder.h>
 #include <aom/aomcx.h>
 #include <cstdint>
@@ -16,7 +17,7 @@ public:
 
     bool open(int width, int height, int fps, int bps, int speed, std::string* error, bool compatibility = false);
     bool encode(const uint8_t* nv12, size_t pitch, uint32_t timestamp90k, bool forceKey,
-                int bps, std::string* error);
+                int bps, std::string* error, Av1FrameTimes* times = nullptr);
     std::string settings() const;
     std::span<const uint8_t> packet;
     bool key = false;

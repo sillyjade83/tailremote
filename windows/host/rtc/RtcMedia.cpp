@@ -236,6 +236,10 @@ VideoPipeline::VideoPipeline(Display display,
                 }
 
                 if (!iterFailed) {
+                    const bool profile = stats->videoDebug && codec == VideoCodec::AV1;
+                    desktop->profileConversion = profile;
+                    Av1Timings timings;
+                    double captureMs = 0;
                     const char* lastCaptureMode = desktop->captureMode();
                     {
                         std::lock_guard lock(stats->mutex);
@@ -287,6 +291,7 @@ VideoPipeline::VideoPipeline(Display display,
                                     " bps target=" + std::to_string(appliedBitrate) +
                                     " min=300000 max=" + std::to_string(openedPolicy.ceiling) +
                                     " out=" + std::to_string(output) + " " + encoder->settings();
+                                if (profile) line += " " + std::string(lastCaptureMode) + " " + timings.report();
                                 OutputDebugStringA((line + "\n").c_str());
                                 std::lock_guard lock(stats->mutex);
                                 stats->videoLine = std::move(line);
@@ -310,8 +315,13 @@ VideoPipeline::VideoPipeline(Display display,
                                 waitMs = static_cast<unsigned>(std::clamp<long long>(stillRemMs, 1, capMs));
                             }
                         }
+                        if (profile) desktop->conversionMs = 0;
                         auto res = desktop->captureFrame(waitMs, stats->showCursor.load(std::memory_order_relaxed), &iterErr);
                         const auto now = std::chrono::steady_clock::now();
+                        if (profile) {
+                            // Include unsuccessful capture polls, excluding the pacing sleep.
+                            captureMs += std::chrono::duration<double, std::milli>(now - beforeCapture).count() - desktop->conversionMs;
+                        }
                         const char* captureMode = desktop->captureMode();
                         if (captureMode != lastCaptureMode) {
                             lastCaptureMode = captureMode;
@@ -362,6 +372,7 @@ VideoPipeline::VideoPipeline(Display display,
                             std::string encErr;
                             bool encOk = true;
                             if (!encoder) {
+                                if (profile) timings = {};
                                 openedPolicy = policy;
                                 encoder = desktop->texture()
                                     ? selectEncoder(desktop->texture(), currentDisplay.vendor, codec,
@@ -420,12 +431,18 @@ VideoPipeline::VideoPipeline(Display display,
                                     stats->frames++;
                                     stats->seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - encStart).count();
                                 };
+                                if (profile) {
+                                    encoder->profileAv1 = true;
+                                    encoder->av1Times = {std::max(0.0, captureMs), desktop->conversionMs};
+                                    captureMs = 0;
+                                }
                                 encOk = desktop->texture()
                                     ? encoder->encode(desktop->texture(), rtpTs90k, key, onEncoded, &encErr, isStaticSettle)
                                     : encoder->encodeNv12(desktop->nv12Data(), rtpTs90k, key, onEncoded, &encErr, isStaticSettle);
                             }
 
                             if (encOk) {
+                                if (profile) timings.record(encoder->av1Times);
                                 lastSent = now;
                                 if (!changed && settleRemaining > 0) --settleRemaining;
                                 encoded = true;

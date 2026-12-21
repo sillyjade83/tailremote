@@ -1,4 +1,5 @@
 #include "Desktop.h"
+#include "Av1Timings.h"
 #include "CapturePolicy.h"
 #include "DesktopSync.h"
 #include "GraphicsCapture.h"
@@ -295,6 +296,7 @@ CaptureResult Desktop::captureSoftwareGdi(unsigned timeout, bool showCursor, std
     GdiFlush();
     captureWidth_ = static_cast<UINT>(w);
     captureHeight_ = static_cast<UINT>(h);
+    StageTimer timer(profileConversion ? &conversionMs : nullptr);
     bgraToNv12Bt709Scaled(static_cast<const uint8_t*>(dibBits_), static_cast<int>(w) * 4,
                           static_cast<int>(w), static_cast<int>(h),
                           width_, height_, nv12Buffer_.data());
