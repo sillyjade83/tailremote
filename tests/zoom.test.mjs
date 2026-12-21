@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createZoom } from '../web/zoom.js';
 
-function createHarness({ stageRect = { left: 0, top: 0, width: 412, height: 915 }, videoWidth = 1920, videoHeight = 1080, dpr = 2.625 } = {}) {
+function createHarness({ stageRect = { left: 0, top: 0, width: 412, height: 915 }, videoWidth = 1920, videoHeight = 1080, dpr = 2.625, touch = true } = {}) {
   const windowListeners = new Map();
   const videoListeners = new Map();
   let resizeCallback = null;
@@ -16,7 +16,12 @@ function createHarness({ stageRect = { left: 0, top: 0, width: 412, height: 915 
   };
 
   let currentRect = { ...stageRect };
+  let canAlign = false;
   const stage = {
+    classList: { toggle(name, enabled) {
+      assert.equal(name, 'canAlignVertically');
+      canAlign = enabled;
+    } },
     getBoundingClientRect: () => ({ ...currentRect }),
   };
   const classes = new Set();
@@ -48,7 +53,7 @@ function createHarness({ stageRect = { left: 0, top: 0, width: 412, height: 915 
     addEventListener() {},
   });
 
-  const view = createZoom(stage, video);
+  const view = createZoom(stage, video, touch);
 
   function focalPoint() {
     const { viewport, frame } = view;
@@ -66,6 +71,7 @@ function createHarness({ stageRect = { left: 0, top: 0, width: 412, height: 915 
     stage,
     video,
     focalPoint,
+    get canAlign() { return canAlign; },
     setStageRect(next) {
       currentRect = { ...next };
       resizeCallback?.();
@@ -340,4 +346,69 @@ test('1:1 holds the cursor target above Send Text and restores the previous pan 
   h.view.layoutKeyboard(false, false, () => target);
   h.setStageRect(full);
   assert.deepEqual(h.view.frame, original);
+});
+
+test('tablet alignment follows the rendered frame through Split View, rotation and source changes', () => {
+  const full = { left: 8, top: 20, width: 820, height: 1180 };
+  const h = createHarness({ stageRect: full, videoWidth: 1440, videoHeight: 900, dpr: 2 });
+  h.view.setVerticalAlignment('bottom');
+  function check(available, top) {
+    assert.equal(h.canAlign, available);
+    assert.equal(h.view.frame.top, top);
+  }
+  check(true, 687.5);
+  h.setVideoSize(900, 1440);
+  check(false, 20);
+  h.setStageRect({ ...full, width: 500 });
+  check(true, 400);
+  h.setVideoSize(500, 1180);
+  check(false, 20);
+  h.setVideoSize(1440, 900);
+  check(true, 887.5);
+  h.rotate(false);
+  h.setStageRect({ ...full, width: 1180, height: 820 });
+  check(false, 61.25);
+  h.rotate(true);
+  h.setStageRect(full);
+  check(true, 687.5);
+  h.setVideoSize(0, 0, 'emptied');
+  assert.equal(h.canAlign, false);
+  h.setVideoSize(1440, 900);
+  check(true, 687.5);
+});
+
+test('a non-touch portrait viewport ignores the saved alignment even with spare height', () => {
+  const h = createHarness({ touch: false });
+  const centered = h.view.frame;
+  h.view.setVerticalAlignment('bottom');
+  h.triggerWindowResize();
+  assert.equal(h.canAlign, false);
+  assert.deepEqual(h.view.frame, centered);
+});
+
+test('zoom, manual pan and pixel density use drawn height, without losing the preferred edge', () => {
+  const h = createHarness({ stageRect: { left: 0, top: 0, width: 800, height: 1200 },
+    videoWidth: 2400, videoHeight: 1500, dpr: 1 });
+  h.view.setVerticalAlignment('bottom');
+  const middle = { x: 400, y: 600 };
+  h.view.zoomAt(2, middle);
+  assert.equal(h.canAlign, true);
+  assert.equal(h.view.frame.top, 200);
+  h.view.panBy(-80, 0);
+  const panned = h.view.frame;
+  h.triggerWindowResize();
+  assert.deepEqual(h.view.frame, panned);
+  h.view.zoomAt(3, middle);
+  assert.equal(h.canAlign, false);
+  h.view.panBy(10, -60);
+  const enlarged = h.view.frame;
+  h.triggerWindowResize();
+  assert.deepEqual(h.view.frame, enlarged);
+  h.view.setPixelPerfect(true);
+  assert.equal(h.canAlign, false);
+  window.devicePixelRatio = 2;
+  h.triggerWindowResize();
+  assert.equal(h.canAlign, true);
+  assert.equal(h.view.frame.top, 450);
+  assert.equal(h.view.verticalAlignment, 'bottom');
 });

@@ -90,11 +90,12 @@ function startViewer() {
   document.body.classList.add('view-mode');
   $('viewer').hidden = false;
   const video = $('screen');
+  // Touch screens can have a fine primary pointer, including a paired mouse.
+  const touchCapable = navigator.maxTouchPoints > 0;
   const touchViewer =
     matchMedia('(pointer: coarse)').matches ||
-    (navigator.maxTouchPoints > 0 && matchMedia('(max-width: 1024px)').matches && !matchMedia('(pointer: fine)').matches);
+    (touchCapable && matchMedia('(max-width: 1024px)').matches && !matchMedia('(pointer: fine)').matches);
   const phoneViewer = touchViewer && Math.min(screen.width, screen.height) < 600;
-  const iphoneViewer = phoneViewer && /iPhone/i.test(navigator.userAgent + ' ' + navigator.platform);
   document.body.classList.toggle('touch-mode', touchViewer);
   const stage = $('stage');
   const toolbar = $('toolbar');
@@ -403,7 +404,7 @@ function startViewer() {
         ? host.name + ' · ' + display.name + ' · TailRemote'
         : host.name + ' · TailRemote';
     if (!touchViewer) zoom.setViewMode(prefs.view);
-    if (iphoneViewer) zoom.setVerticalAlignment(prefs.verticalAlignment);
+    if (touchCapable) zoom.setVerticalAlignment(prefs.verticalAlignment);
     setLabel('displayButton', display.name);
     $('displayButton').title = t('toolbar.displayTitle');
     refreshBadges();
@@ -582,9 +583,9 @@ function startViewer() {
     if (!toolbar.classList.contains('collapsed') && !panel.open) collapse();
   });
 
-  const zoom = touchViewer ? createZoom(stage, video) : createDesktopView(stage, video, $('desktopExtent'), () => (
+  const zoom = touchViewer ? createZoom(stage, video, touchCapable) : createDesktopView(stage, video, $('desktopExtent'), () => (
     display && display.width > 0 ? display.pixelWidth / display.width : devicePixelRatio
-  ));
+  ), touchCapable);
   transfer = installTransfer({
     stage,
     zoom,
@@ -615,7 +616,7 @@ function startViewer() {
     zoom,
     touchViewer,
     phoneViewer,
-    iphoneViewer,
+    touchCapable,
     input,
     getHost,
     setHost: (next) => { host = next; },

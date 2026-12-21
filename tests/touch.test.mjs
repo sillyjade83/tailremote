@@ -957,3 +957,43 @@ test('second finger supersedes pending Trackpad hold and still allows scroll or 
     assert.deepEqual(h.sent.map(e => e.type), scroll ? ['wheel'] : []);
   }
 });
+
+test('tablet black bars pan locally and native taps follow the panned frame in each alignment', () => {
+  const h = createTouchHarness({ initialMode: 'direct', dpr: 2,
+    stageRect: { left: 0, top: 0, width: 800, height: 1200 } });
+  h.zoom.zoomAt(2, { x: 400, y: 600 });
+  for (const [choice, top, y, dx] of [
+    ['top', 0, 1100, 40], ['center', 150, 80, -40], ['center', 150, 1100, 40], ['bottom', 300, 80, -40],
+  ]) {
+    h.zoom.setVerticalAlignment(choice);
+    const before = h.zoom.frame;
+    assert.equal(before.top, top);
+    h.dispatchTouch('touchstart', [[200, y], [500, y]]);
+    h.dispatchTouch('touchmove', [[200 + dx, y], [500 + dx, y]]);
+    h.dispatchTouch('touchend', []);
+    assert.equal(h.zoom.frame.left, before.left + dx);
+    assert.equal(h.sent.length, 0);
+    h.dispatchTouch('touchstart', [[h.zoom.frame.left + 800, top + 225]]);
+    h.dispatchTouch('touchend', []);
+    assert.deepEqual(h.sent.map(m => [m.action, m.x, m.y]), [['down', 0.5, 0.25], ['up', 0.5, 0.25]]);
+    h.sent.length = 0;
+  }
+});
+
+test('a touch-capable desktop layout with a primary mouse uses one vertical offset for drawing and input', () => {
+  globalThis.window = { addEventListener() {} };
+  globalThis.devicePixelRatio = 2;
+  globalThis.matchMedia = q => ({ matches: q === '(orientation: portrait)', addEventListener() {} });
+  globalThis.ResizeObserver = class { observe() {} };
+  const stage = { clientWidth: 1100, clientHeight: 1500, classList: makeClassList(),
+    getBoundingClientRect: () => ({ left: 5, top: 20 }), scrollTop: 0, scrollLeft: 0, scrollTo() {} };
+  const video = { videoWidth: 2200, videoHeight: 1200, style: {}, addEventListener() {} };
+  const view = createDesktopView(stage, video, { style: {} }, () => 0.75, true);
+  view.setVerticalAlignment('bottom');
+  assert.ok(stage.classList.contains('canAlignVertically'));
+  assert.equal(view.frame.top, 920);
+  assert.equal(video.style.transform, 'translate(0px,900px)');
+  view.setViewMode('actual');
+  assert.equal(stage.classList.contains('canAlignVertically'), false);
+  assert.equal(view.frame.top, 20);
+});

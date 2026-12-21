@@ -66,7 +66,7 @@ export function installPanels({
   zoom,
   touchViewer,
   phoneViewer = false,
-  iphoneViewer = false,
+  touchCapable = false,
   input,
   getHost,
   setHost,
@@ -272,7 +272,7 @@ export function installPanels({
     // Render cached displays immediately on open.
     renderDisplayList(hostSnapshot);
 
-    if (iphoneViewer) {
+    if (touchCapable) {
       const alignment = selectField(content, t('panel.verticalAlignment'), [
         ['top', t('panel.alignTop')],
         ['center', t('panel.alignCenter')],

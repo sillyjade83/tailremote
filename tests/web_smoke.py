@@ -637,7 +637,7 @@ def main() -> int:
             }, session_id=session_id)
             cdp.call("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 5}, session_id=session_id)
             cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source": """
-              Object.defineProperty(navigator, 'platform', {value: 'iPhone'});
+              Object.defineProperty(navigator, 'platform', {value: sessionStorage.getItem('testPlatform') || 'iPhone'});
               // Deny the first preference read. The next reload uses actual storage.
               if (!sessionStorage.getItem('deniedQuickRead')) {
                 const read = Storage.prototype.getItem;
@@ -1193,6 +1193,11 @@ def main() -> int:
                 raise RuntimeError("Native touch dead zone was not restored on reload")
             if open_alignment() != 'top':
                 raise RuntimeError("Display alignment was not restored on reload")
+            mobile("""const video = document.querySelector('#screen');
+                Object.defineProperties(video, {videoWidth:{value:1440}, videoHeight:{value:900}});
+                video.dispatchEvent(new Event('resize'))""")
+            wait_until(lambda: mobile("!!document.querySelector('.verticalAlignment select').offsetWidth"),
+                       "Display alignment stayed hidden after video returned")
             align('center')
             mobile("panel.close()")
             wait_until(lambda: offer_requests[-1].get("followHostMute") is False,
@@ -1368,6 +1373,60 @@ def main() -> int:
                 print("PASS: AV1 preference, advisory probe, native Main gate and bounded rate recovery")
             elif mobile("RTCRtpReceiver.getCapabilities('video').codecs.some(c=>c.mimeType==='video/AV1' && !c.sdpFmtpLine?.includes('profile=1'))"):
                 raise RuntimeError("AV1 unexpectedly disabled")
+
+            # Test real panel visibility on fresh boots. iPad desktop browsing
+            # can expose a Mac platform and Split View keeps a wide screen.
+            def tablet_size(width, height):
+                cdp.call("Emulation.setDeviceMetricsOverride", {
+                    "width": width, "height": height, "screenWidth": 1024, "screenHeight": 1366,
+                    "deviceScaleFactor": 2, "mobile": True,
+                }, session_id=session_id)
+
+            def video_size(width, height):
+                mobile(f"""{{ const v = document.querySelector('#screen');
+                    Object.defineProperties(v, {{
+                      videoWidth: {{value: {width}, configurable: true}},
+                      videoHeight: {{value: {height}, configurable: true}}
+                    }});
+                    v.dispatchEvent(new Event('resize')); }}""")
+
+            def check_alignment(visible, fraction):
+                wait_until(lambda: mobile(f"""(() => {{
+                    const s = stage.getBoundingClientRect();
+                    const v = document.getElementById('screen').getBoundingClientRect();
+                    const shown = !!document.querySelector('.verticalAlignment select')?.offsetWidth;
+                    const gap = s.height - v.height;
+                    return panel.open && shown === {json.dumps(visible)} &&
+                      (!shown || gap > 0) && Math.abs(v.top - s.top - gap * {fraction}) < 1;
+                }})()"""), "Alignment visibility or rendered offset did not follow the viewport")
+
+            for platform, touch_enabled in [('MacIntel', True), ('Linux armv8l', True), ('Win32', False)]:
+                tablet_size(820, 1180)
+                cdp.call("Emulation.setTouchEmulationEnabled", {"enabled": touch_enabled}, session_id=session_id)
+                mobile(f"sessionStorage.setItem('testPlatform', '{platform}'); window.framesSent.length = 0")
+                cdp.call("Page.reload", session_id=session_id)
+                wait_until(lambda: mobile("window.framesSent?.some(m => m.type === 'InputHello')"),
+                           "Missing input hello on tablet layout")
+                mobile("connection.style.display = 'none'")
+                video_size(1440, 900)
+                open_alignment()
+                check_alignment(touch_enabled, 0.5)
+                if not touch_enabled:
+                    continue
+                for value, ratio in [('top', 0), ('center', 0.5), ('bottom', 1)]:
+                    align(value)
+                    check_alignment(True, ratio)
+                video_size(900, 1600)
+                check_alignment(False, 0)
+                tablet_size(480, 1180)
+                check_alignment(True, 1)
+                video_size(2400, 900)
+                tablet_size(1180, 820)
+                check_alignment(False, 0.5)
+                tablet_size(820, 1180)
+                check_alignment(True, 1)
+                align('center')
+            print("PASS: portrait tablet, Split View, resolution, landscape and non-touch alignment")
 
             with diag.lock:
                 errors = (

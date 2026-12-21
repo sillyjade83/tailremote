@@ -1,10 +1,41 @@
+// Opening a keyboard can make the stage wider than it is tall. The client
+// viewport determines orientation and the stage determines available space.
+function createAlignment(stage, touchCapable, reposition) {
+  const portrait = matchMedia('(orientation: portrait)');
+  let value = 'center', available = false, wasPortrait = portrait.matches;
+  return {
+    get value() { return value; },
+    get orientationChanged() { return portrait.matches !== wasPortrait; },
+    set(valueToSave) {
+      const next = valueToSave === 'top' || valueToSave === 'bottom' ? valueToSave : 'center';
+      if (next === value) return;
+      value = next;
+      if (available) reposition();
+    },
+    offset(viewHeight, imageHeight) {
+      wasPortrait = portrait.matches;
+      const gap = viewHeight - imageHeight;
+      // Ignore floating-point residue when the image exactly fills the stage.
+      const eligible = touchCapable && wasPortrait && imageHeight > 0 && gap > Number.EPSILON * viewHeight;
+      if (eligible !== available) {
+        available = eligible;
+        stage.classList.toggle('canAlignVertically', available);
+      }
+      if (eligible && value === 'top') return 0;
+      if (eligible && value === 'bottom') return gap;
+      return Math.max(0, gap / 2);
+    },
+  };
+}
+
 // Only the video moves. The same cached rectangle maps local input to the remote desktop.
-export function createZoom(stage, video) {
+export function createZoom(stage, video, touchCapable = true) {
   let viewport, frame, baseWidth, baseHeight, savedZoom = null;
   let pixelPerfect = false;
-  let verticalAlignment = 'center';
-  // The keyboard can make a portrait stage wider than it is tall.
-  const portrait = matchMedia('(orientation: portrait)');
+  const alignment = createAlignment(stage, touchCapable, () => {
+    // Reuse the current origin and scale so horizontal panning survives.
+    place(scale, 0, 0, { x: frame.left, y: frame.top });
+  });
   let scale = 1,
     maxScale = 1,
     dpr = 1,
@@ -36,12 +67,11 @@ export function createZoom(stage, video) {
     const width = pixelPerfect ? sourceWidth / dpr : baseWidth * scale;
     const height = pixelPerfect ? sourceHeight / dpr : baseHeight * scale;
     let x = offset(point.x - viewport.left - u * width, viewport.width, width);
-    let y = offset(point.y - viewport.top - v * height, viewport.height, height);
-    if (height < viewport.height) {
-      const align = keyboard?.text && keyboard.imeOpen ? 'bottom'
-        : portrait.matches ? verticalAlignment : 'center';
-      if (align === 'top') y = 0;
-      if (align === 'bottom') y = viewport.height - height;
+    let y = alignment.offset(viewport.height, height);
+    if (height > viewport.height) {
+      y = offset(point.y - viewport.top - v * height, viewport.height, height);
+    } else if (keyboard?.text && keyboard.imeOpen) {
+      y = viewport.height - height;
     }
     if (keyboard && !keyboard.manual) {
       const anchor = keyboard.getAnchor();
@@ -75,8 +105,18 @@ export function createZoom(stage, video) {
 
   function measure() {
     const next = stage.getBoundingClientRect();
+    // ResizeObserver, window and the visual viewport can report one resize.
+    if (frame && next.top === viewport.top && next.left === viewport.left &&
+        next.width === viewport.width && next.height === viewport.height &&
+        sourceWidth === video.videoWidth && sourceHeight === video.videoHeight &&
+        dpr === window.devicePixelRatio && !alignment.orientationChanged) return;
+    reflow(next);
+  }
+
+  function reflow(next) {
     if (!next.width || !next.height || !video.videoWidth || !video.videoHeight) {
       frame = null;
+      alignment.offset(0, 0);
       scale = maxScale = 1;
       onChange?.();
       return;
@@ -167,11 +207,9 @@ export function createZoom(stage, video) {
       keyboard = null;
     } else {
       // A visualViewport scroll can move the stage without resizing it.
-      const next = stage.getBoundingClientRect();
-      if (viewport && next.top === viewport.top && next.left === viewport.left &&
-          next.width === viewport.width && next.height === viewport.height) return;
+      return measure();
     }
-    measure();
+    reflow(stage.getBoundingClientRect());
   }
 
   const view = {
@@ -189,15 +227,8 @@ export function createZoom(stage, video) {
     },
     zoomAt,
     layoutKeyboard,
-    get verticalAlignment() { return verticalAlignment; },
-    setVerticalAlignment(value) {
-      const next = value === 'top' || value === 'bottom' ? value : 'center';
-      if (next === verticalAlignment) return;
-      verticalAlignment = next;
-      if (!portrait.matches || !frame || frame.height >= viewport.height) return;
-      // Reuse the current origin and scale so horizontal panning survives.
-      place(scale, 0, 0, { x: frame.left, y: frame.top });
-    },
+    get verticalAlignment() { return alignment.value; },
+    setVerticalAlignment: alignment.set,
     get pixelPerfect() { return pixelPerfect; },
     setPixelPerfect(enabled) {
       pixelPerfect = enabled;
@@ -238,9 +269,10 @@ export function createZoom(stage, video) {
 }
 
 
-export function createDesktopView(stage, video, extent, getHostScale) {
+export function createDesktopView(stage, video, extent, getHostScale, touchCapable = false) {
   let viewMode = 'fit';
-  let viewport, imageWidth = 0, imageHeight = 0;
+  let viewport, imageWidth = 0, imageHeight = 0, imageTop = 0;
+  const alignment = createAlignment(stage, touchCapable, measure);
   stage.classList.add('desktopView');
   extent.hidden = false;
 
@@ -258,10 +290,10 @@ export function createDesktopView(stage, video, extent, getHostScale) {
     extent.style.width = imageWidth + 'px';
     extent.style.height = imageHeight + 'px';
     const left = Math.max(0, (width - imageWidth) / 2);
-    const top = Math.max(0, (height - imageHeight) / 2);
+    imageTop = alignment.offset(height, imageHeight);
     video.style.width = imageWidth + 'px';
     video.style.height = imageHeight + 'px';
-    video.style.transform = 'translate(' + left + 'px,' + top + 'px)';
+    video.style.transform = 'translate(' + left + 'px,' + imageTop + 'px)';
   }
 
   new ResizeObserver(measure).observe(stage);
@@ -282,11 +314,13 @@ export function createDesktopView(stage, video, extent, getHostScale) {
       if (!imageWidth || !imageHeight) return null;
       return {
         left: viewport.left + Math.max(0, (viewport.width - imageWidth) / 2) - stage.scrollLeft,
-        top: viewport.top + Math.max(0, (viewport.height - imageHeight) / 2) - stage.scrollTop,
+        top: viewport.top + imageTop - stage.scrollTop,
         width: imageWidth,
         height: imageHeight,
       };
     },
+    get verticalAlignment() { return alignment.value; },
+    setVerticalAlignment: alignment.set,
     layoutKeyboard: measure,
     get viewMode() { return viewMode; },
     setViewMode(next) {
