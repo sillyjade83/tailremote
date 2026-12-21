@@ -269,6 +269,11 @@ int main() {
     }
     for (int fps : {-1, 0, 1, 29, 46, 101}) CHECK(!validStreamFps(fps, true));
     CHECK(!validStreamFps(0x10000002dLL, true));
+    const auto limits60 = av1RateLimits(1440, 900, 60, {level5});
+    CHECK(limits60.displayHz == 60 && limits60.pixelBudgetFps == 192);
+    CHECK(limits60.apply(60) == 60 && limits60.apply(30) == 30);
+    CHECK(av1RateLimits(1440, 900, 30, {level5}).apply(60) == 30);
+    CHECK(av1RateLimits(1440, 900, 60, {av1}).pixelBudgetFps == 48);
     CHECK(av1CaptureFps(1440, 900, 75, 100, {level5}) == 75);
     CHECK(av1CaptureFps(1440, 900, 60, 100, {av1}) == 48);
     CHECK(av1CaptureFps(3840, 2160, 120, 100, {level5}) == 30);

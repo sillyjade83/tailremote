@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { av1Available, av1Codecs, preferAv1, hasAv1Main, videoOffer, setViewerOffer } from '../web/codec.js';
-import { av1Rate, av1Rates, customAv1Rate, videoPolicy, videoReadout } from '../web/video-quality.js';
+import { av1Rate, av1Rates, av1RateReport, customAv1Rate, measuredFps, videoPolicy, videoReadout } from '../web/video-quality.js';
 
 const main = { mimeType: 'video/AV1', sdpFmtpLine: 'profile=0;level-idx=5;tier=0' };
 const high = { ...main, sdpFmtpLine: 'profile=1' };
@@ -181,6 +181,12 @@ test('AV1 probes the selected rate at native size, respects level limits and ret
   await setViewerOffer(pc, { pixelWidth: 3840, pixelHeight: 2160 }, 100, 'AV1');
   assert.deepEqual(seen.at(-1), [3840, 2160, 30]);
   max = 30;
+  const fallback = await setViewerOffer(pc, display, 60, 'AV1');
+  assert.deepEqual(fallback.probes, [
+    { levelIdx: 12, fps: 60, status: 'unsupported' },
+    { levelIdx: 12, fps: 30, status: 'supported' },
+  ]);
+  assert.equal(fallback.av1Fps, 30);
   assert.equal((await setViewerOffer(pc, display, 75, 'AV1')).av1Fps, 30);
   assert.deepEqual(seen.slice(-2), [[1440, 900, 75], [1440, 900, 30]]);
   const stats = videoReadout(new Map([['in', { kind: 'video', type: 'inbound-rtp', framesPerSecond: 41 }]]),
@@ -188,4 +194,43 @@ test('AV1 probes the selected rate at native size, respects level limits and ret
   assert.match(stats, /41.0 fps/);
   assert.match(stats, /Request 100 fps/);
   assert.match(stats, /AV1 ceiling 48 fps/);
+});
+
+test('AV1 rate trace distinguishes probe decisions, retries, live updates and host clamps', () => {
+  const probes = [{ fps: 60, levelIdx: 12, status: 'unsupported' }];
+  const session = { codec: 'AV1', requestedFps: 60, av1Trace: { sent: 30, probes } };
+  const host = { requestedFps: 30, captureFps: 30, av1DisplayHz: 60, av1PixelBudgetFps: 192, av1LevelIdx: 12 };
+  const report = () => av1RateReport(session, host, 29.98, 29.3);
+  assert.equal(report().path, '60 → 30 → 30 fps');
+  assert.equal(report().reason, 'capability probe');
+  assert.equal(report().canTest60, true);
+  assert.equal(report().measured, 'Encoded 30.0 · decoded 29.3 fps');
+  session.av1Trace.retry = { sent: 60, probes: [], reason: 'first-frame' };
+  assert.match(report().reason, /startup retry .*60 fps, first-frame/);
+  assert.equal(report().canTest60, false);
+  session.av1Trace = { sent: 60, probes: [] };
+  assert.match(report().reason, /live update/);
+  host.requestedFps = 60;
+  host.av1DisplayHz = 30;
+  assert.equal(report().path, '60 → 60 → 30 fps');
+  assert.equal(report().reason, 'display refresh');
+  host.av1PixelBudgetFps = 30;
+  assert.equal(report().reason, 'display refresh · negotiated pixel-rate budget');
+  host.av1DisplayHz = 60;
+  assert.equal(report().reason, 'negotiated pixel-rate budget');
+  host.av1PixelBudgetFps = 192;
+  assert.equal(report().reason, 'host limit unknown');
+  host.captureFps = 60;
+  assert.equal(report().reason, 'none');
+  assert.equal(av1RateReport({ ...session, codec: 'H264' }, host), null);
+});
+
+test('measured rates use counter deltas and independent monotonic clocks', () => {
+  const prev = { sampleMs: 1000, framesEncoded: 90, timestamp: 8000, framesDecoded: 12, id: 'a' };
+  const next = { sampleMs: 3000, framesEncoded: 170, timestamp: 8500, framesDecoded: 30, id: 'a' };
+  assert.equal(measuredFps(next, prev, 'framesEncoded', 'sampleMs'), 40);
+  assert.equal(measuredFps(next, prev, 'framesDecoded', 'timestamp'), 36);
+  for (const before of [null, next, { ...prev, id: 'b' }, { ...prev, framesDecoded: 50 }]) {
+    assert.equal(measuredFps(next, before, 'framesDecoded', 'timestamp'), null);
+  }
 });

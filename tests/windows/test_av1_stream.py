@@ -141,7 +141,7 @@ def rate_checks(js, server, source):
     motion = subprocess.Popen([sys.executable, __file__, '--animate'], stdout=subprocess.PIPE, text=True)
     try:
         moving = motion.stdout.readline().strip() == 'ready'
-        for rate in (60, 75, 100):
+        for rate in (60, 30, 75, 100):
             js(f"""if (!panel.open) qualityButton.click();
                 window.offerRate = 0;
                 av1Fps.value = '{rate}'; av1Fps.dispatchEvent(new Event('change'))""")
@@ -151,19 +151,28 @@ def rate_checks(js, server, source):
             applied = record['captureFps']
             if record.get('requestedFps') != rate or not 0 < applied <= rate or record['av1LevelIdx'] != 12:
                 raise RuntimeError(f'Unexpected applied AV1 rate {rate} -> {applied}')
+            js("qualityButton.click(); av1RateReport.closest('details').open = true")
             before = js('sampleVideo()')
             start, cpu = time.monotonic(), process_seconds(server)
             time.sleep(4)
             after = js('sampleVideo()')
             elapsed = time.monotonic() - start
+            end = js('hostStats()')
+            encoded = 1000 * (end['framesEncoded'] - record['framesEncoded']) / (end['sampleMs'] - record['sampleMs'])
+            trace = js("av1RateReport.textContent")
+            if (f'{rate} → {rate} → {applied} fps' not in trace or
+                    not re.search(r'Encoded [0-9.]+ · decoded [0-9.]+ fps', trace)):
+                raise RuntimeError(f'Incorrect AV1 diagnostic readout {trace!r}')
             load = 100 * (process_seconds(server) - cpu) / elapsed / (os.cpu_count() or 1)
             decoded = (after['decoded'] - before['decoded']) / elapsed
             received = (after['received'] - before['received']) / elapsed
             drops = after['dropped'] - before['dropped']
-            if after.get('codec') != 'video/AV1' or decoded <= 0:
+            if after.get('codec') != 'video/AV1' or decoded <= 0 or encoded <= 0:
                 raise RuntimeError(f'AV1 stalled at requested {rate}')
             print(f'AV1 sample {source[0]}x{source[1]} moving={moving and motion.poll() is None} '
-                  f'requested={rate} applied={applied} received/s={received:.1f} decoded/s={decoded:.1f} '
+                  f'requested={rate} sent={js("window.offerRate")} applied={applied} '
+                  f'encoded/s={encoded:.1f} received/s={received:.1f} decoded/s={decoded:.1f} '
+                  f'Hz={end["av1DisplayHz"]} budget={end["av1PixelBudgetFps"]} '
                   f'dropped={drops} hostCPU={load:.1f}% duration={elapsed:.2f}s')
     finally:
         if motion.poll() is None:
@@ -206,6 +215,8 @@ def probe(cdp, origin, server):
             if js('updateRate(45)') != 400:
                 raise RuntimeError('H264 accepted an AV1-only rate')
             js("document.getElementById('qualityButton').click()")
+            if js("!!document.getElementById('av1RateReport')") or 'av1PixelBudgetFps' in js('hostStats()'):
+                raise RuntimeError('H264 received AV1 diagnostics')
             if js("document.getElementById('videoCodec').options[1].disabled"):
                 raise RuntimeError('AV1 disabled on Windows Chrome')
             js("""const select = document.getElementById('videoCodec');

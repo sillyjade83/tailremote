@@ -1262,7 +1262,8 @@ def main() -> int:
                 # A refused high-rate start retries AV1 at 30 before H264.
                 previous = len(offer_requests)
                 mobile("""qualityButton.click();
-                  if (document.getElementById('av1Fps')) throw Error('AV1 rate shown for H264');
+                  if (document.getElementById('av1Fps') || document.getElementById('av1RateReport'))
+                    throw Error('AV1 rate shown for H264');
                   navigator.mediaCapabilities.decodingInfo = async () => ({supported:true});
                   window.refuseRate = false;
                   RTCPeerConnection.prototype.setRemoteDescription = async () => {
@@ -1295,7 +1296,33 @@ def main() -> int:
                     av1Fps.value === '75' && av1Fps.parentElement.textContent.includes('75 → 30') &&
                     JSON.parse(localStorage.getItem('tailremote.display.' + localStorage.getItem('tailremote.lastDisplay'))).av1Fps === 75"""):
                     raise RuntimeError("Requested and applied rates missing after recovery")
-                print("PASS: AV1 controls, per-display preference and bounded rate recovery")
+                mobile("av1RateReport.closest('details').open = true")
+                wait_until(lambda: mobile("av1RateReport.textContent.includes('startup retry (75 fps, remote-answer')"),
+                           "Startup retry origin lost")
+                # Reject only the capability query. Confirm the default never sends 60,
+                # then explicitly test one offer and its existing guarded retry.
+                previous = len(offer_requests)
+                mobile("""const realFetch = window.fetch.bind(window);
+                  window.fetch = (url, options) => String(url).endsWith('/stats')
+                    ? Promise.resolve(Response.json({requestedFps:30, captureFps:30, av1DisplayHz:60,
+                        av1PixelBudgetFps:192, av1LevelIdx:12})) : realFetch(url, options);
+                  navigator.mediaCapabilities.decodingInfo = async ({video}) => ({supported:video.framerate <= 30});
+                  av1Fps.value='60'; av1Fps.dispatchEvent(new Event('change'))""")
+                wait_until(lambda: len(offer_requests) > previous, "Missing probe fallback offer")
+                mobile("qualityButton.click(); av1RateReport.closest('details').open = true")
+                wait_until(lambda: mobile("""av1RateReport.textContent.includes('60 → 30 → 30 fps') &&
+                    av1RateReport.textContent.includes('capability probe') && !av1Trial.hidden"""),
+                    "Missing probe fallback trace or manual test")
+                mobile("window.refuseRate = true; av1Trial.click()")
+                wait_until(lambda: len(offer_requests) >= previous + 3, "Manual trial failed to recover")
+                rates = [(o['codec'], o['fps']) for o in offer_requests[previous:]]
+                if rates != [('AV1', 30), ('AV1', 60), ('AV1', 30)]:
+                    raise RuntimeError(f'Wrong probe/trial/retry sequence {rates}')
+                mobile("qualityButton.click(); av1RateReport.closest('details').open = true")
+                wait_until(lambda: mobile("""av1RateReport.textContent.includes('manual 60 fps trial') &&
+                    av1RateReport.textContent.includes('startup retry (60 fps') && av1Trial.hidden"""),
+                    "Manual test history missing or retry loop")
+                print("PASS: AV1 controls, per-display preference, probe trace and bounded trial recovery")
             elif mobile("RTCRtpReceiver.getCapabilities('video').codecs.some(c=>c.mimeType==='video/AV1' && !c.sdpFmtpLine?.includes('profile=1'))"):
                 raise RuntimeError("AV1 unexpectedly disabled")
 
