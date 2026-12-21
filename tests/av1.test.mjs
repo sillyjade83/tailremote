@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { av1Available, av1Codecs, preferAv1, hasAv1Main, videoOffer, setViewerOffer } from '../web/codec.js';
-import { videoPolicy, videoReadout } from '../web/video-quality.js';
+import { av1Rate, av1Rates, customAv1Rate, videoPolicy, videoReadout } from '../web/video-quality.js';
 
 const main = { mimeType: 'video/AV1', sdpFmtpLine: 'profile=0;level-idx=5;tier=0' };
 const high = { ...main, sdpFmtpLine: 'profile=1' };
@@ -135,4 +135,57 @@ test('AV1 presets bound CPU and bandwidth and report actual decoded frames', () 
   assert.match(stats, /q64=21/);
   assert.match(videoReadout(report, null, { av1AcceptedIdx: '12' }, policy, {}), /negotiated level 5\.0/);
   assert.match(videoReadout(report, null, {}, policy, { av1LevelIdx: 5 }), /negotiated level 3\.1/);
+});
+
+test('only AV1 Maxxing uses the per-display FPS limit, independent of the H264 tiers', () => {
+  assert.deepEqual(av1Rates, [15, 30, 45, 60, 75, 100]);
+  for (const value of [undefined, 0, -1, 45.5, '75', 90, 120]) assert.equal(av1Rate(value), 30);
+  for (const av1Fps of av1Rates) {
+    const prefs = { codec: 'AV1', videoQuality: 'auto', av1Fps };
+    assert.ok(customAv1Rate(prefs));
+    assert.equal(videoPolicy(prefs, 60).fps, av1Fps);
+    assert.equal(videoPolicy(prefs, 120).maxBitrateMbps, 12);
+    for (const fixed of [{ dataSaver: true }, { videoQuality: 'sharp' }, { videoQuality: 'smooth' }]) {
+      assert.equal(customAv1Rate({ ...prefs, ...fixed }), false);
+      assert.equal(videoPolicy({ ...prefs, ...fixed }).fps, 30);
+    }
+    for (const hz of [30, 60, 90, 120]) {
+      const h264 = { ...prefs, codec: 'H264' };
+      assert.equal(customAv1Rate(h264), false);
+      assert.equal(videoPolicy(h264, hz).fps, hz);
+    }
+  }
+});
+
+test('AV1 probes the selected rate at native size, respects level limits and retries 30', async t => {
+  const display = { pixelWidth: 1440, pixelHeight: 900 };
+  const pc = { createOffer: async () => ({ type: 'offer', sdp }), setLocalDescription: async () => {} };
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'navigator', original);
+    else delete globalThis.navigator;
+  });
+  const seen = [];
+  let max = 100;
+  const decodingInfo = async ({ video }) => {
+    seen.push([video.width, video.height, video.framerate]);
+    return { supported: video.framerate <= max };
+  };
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { mediaCapabilities: { decodingInfo } } });
+  for (const fps of av1Rates) {
+    const result = await setViewerOffer(pc, display, fps, 'AV1');
+    assert.equal(result.av1LevelIdx, 12);
+    assert.equal(result.av1Fps, fps);
+    assert.deepEqual(seen.at(-1), [1440, 900, fps]);
+  }
+  await setViewerOffer(pc, { pixelWidth: 3840, pixelHeight: 2160 }, 100, 'AV1');
+  assert.deepEqual(seen.at(-1), [3840, 2160, 30]);
+  max = 30;
+  assert.equal((await setViewerOffer(pc, display, 75, 'AV1')).av1Fps, 30);
+  assert.deepEqual(seen.slice(-2), [[1440, 900, 75], [1440, 900, 30]]);
+  const stats = videoReadout(new Map([['in', { kind: 'video', type: 'inbound-rtp', framesPerSecond: 41 }]]),
+    null, {}, { fps: 100 }, { captureFps: 48, av1LevelIdx: 8 });
+  assert.match(stats, /41.0 fps/);
+  assert.match(stats, /Request 100 fps/);
+  assert.match(stats, /AV1 ceiling 48 fps/);
 });

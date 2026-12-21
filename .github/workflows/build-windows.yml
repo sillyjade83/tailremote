@@ -155,7 +155,7 @@ jobs:
 
       - name: Decode packaged H264 and AV1 streams in Chrome
         shell: pwsh
-        timeout-minutes: 3
+        timeout-minutes: 6
         run: |
           $httpHost = Join-Path "${{ steps.build.outputs.out_dir }}" 'tailremote-http-test.exe'
           python tests/windows/test_av1_stream.py --host "$httpHost" *> av1-stream.log
@@ -163,6 +163,7 @@ jobs:
             Get-Content av1-stream.log -Tail 4 | ForEach-Object { Write-Host "::error::$_" }
             throw 'Browser stream check failed'
           }
+          Select-String -Path av1-stream.log -Pattern '^AV1 sample ' | ForEach-Object { Write-Host "::notice::$($_.Line)" }
           Get-Content av1-stream.log -Tail 1 | ForEach-Object { Write-Host "::notice::$_" }
 
       - name: Check Windows tray and panel lifecycle
@@ -201,6 +202,9 @@ jobs:
         shell: pwsh
         run: |
           ./windows/release.ps1 -Architecture x64 -Version "${{ steps.meta.outputs.version }}" -Cache "${{ steps.meta.outputs.cache }}" -SkipBuild
+
+          $setup = "dist/TailRemote-${{ steps.meta.outputs.version }}-windows-x64-setup.exe"
+          Write-Host "::notice::Windows x64 setup SHA-256 $((Get-FileHash -Algorithm SHA256 $setup).Hash)"
 
       - name: Upload unsigned Windows x64 binaries
         uses: actions/upload-artifact@v4

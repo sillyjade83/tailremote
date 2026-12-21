@@ -1259,6 +1259,43 @@ def main() -> int:
                 if not mobile("document.body.textContent.includes('AV1 → H.264 · remote-answer')"):
                     raise RuntimeError("Missing AV1 negotiation diagnostic")
                 print("PASS: Chromium native AV1 offer after preference refusal and labelled H264 fallback")
+                # A refused high-rate start retries AV1 at 30 before H264.
+                previous = len(offer_requests)
+                mobile("""qualityButton.click();
+                  if (document.getElementById('av1Fps')) throw Error('AV1 rate shown for H264');
+                  navigator.mediaCapabilities.decodingInfo = async () => ({supported:true});
+                  window.refuseRate = false;
+                  RTCPeerConnection.prototype.setRemoteDescription = async () => {
+                    if (window.refuseRate) { window.refuseRate = false; throw Error('mock high-rate refusal'); }
+                  };
+                  videoQuality.value='auto'; videoQuality.dispatchEvent(new Event('change'));
+                  videoCodec.value='AV1'; videoCodec.dispatchEvent(new Event('change'))""")
+                wait_until(lambda: len(offer_requests) > previous, "No default AV1 offer")
+                if not mobile("""qualityButton.click();
+                    av1Fps.value === '30' && av1Fps.offsetWidth > 0 &&
+                    [...av1Fps.options].map(o=>o.value).join() === '15,30,45,60,75,100'"""):
+                    raise RuntimeError("Missing AV1 FPS choices")
+                if not mobile("""videoQuality.value='sharp'; videoQuality.dispatchEvent(new Event('change'));
+                    av1Fps.offsetWidth === 0"""):
+                    raise RuntimeError("Sharp text exposed custom AV1 rate")
+                mobile("""videoQuality.value='auto'; videoQuality.dispatchEvent(new Event('change'));
+                    panel.querySelector('.segmented button:nth-child(2)').click()""")
+                if not mobile("av1Fps.offsetWidth === 0"):
+                    raise RuntimeError("Saver exposed custom AV1 rate")
+                previous = len(offer_requests)
+                mobile("""panel.querySelector('.segmented button').click();
+                    window.refuseRate = true;
+                    av1Fps.value='75'; av1Fps.dispatchEvent(new Event('change'))""")
+                wait_until(lambda: len(offer_requests) >= previous + 2, "AV1 30 fps retry missing")
+                rates = [(o['codec'], o['fps']) for o in offer_requests[previous:]]
+                if rates != [('AV1', 75), ('AV1', 30)]:
+                    raise RuntimeError(f'Wrong rate recovery sequence {rates}')
+                wait_until(lambda: mobile("!window.refuseRate"), "AV1 retry did not finish")
+                if not mobile("""qualityButton.click();
+                    av1Fps.value === '75' && av1Fps.parentElement.textContent.includes('75 → 30') &&
+                    JSON.parse(localStorage.getItem('tailremote.display.' + localStorage.getItem('tailremote.lastDisplay'))).av1Fps === 75"""):
+                    raise RuntimeError("Requested and applied rates missing after recovery")
+                print("PASS: AV1 controls, per-display preference and bounded rate recovery")
             elif mobile("RTCRtpReceiver.getCapabilities('video').codecs.some(c=>c.mimeType==='video/AV1' && !c.sdpFmtpLine?.includes('profile=1'))"):
                 raise RuntimeError("AV1 unexpectedly disabled")
 

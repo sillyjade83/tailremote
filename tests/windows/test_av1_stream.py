@@ -1,6 +1,9 @@
 """Exercise the packaged viewer, loopback Windows host, encoder and Chrome decoder."""
 import argparse
 import contextlib
+import ctypes
+import os
+import struct
 import queue
 import re
 import subprocess
@@ -25,6 +28,22 @@ window.RTCPeerConnection = class extends RTCPeerConnection {
     return channel;
   }
 };
+const originalFetch = window.fetch;
+window.fetch = async (url, opts) => {
+  const response = await originalFetch(url, opts);
+  if (url === '/api/offer' && response.ok) {
+    const offer = JSON.parse(opts.body);
+    const answer = await response.clone().json();
+    window.offerRate = offer.fps;
+    const path = '/api/sessions/' + encodeURIComponent(answer.sessionID);
+    window.hostStats = () => fetch(path + '/stats').then(r => r.json());
+    window.updateRate = (fps, endpoint = 'stream') => fetch(path + '/' + endpoint, {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({fps, displayId: offer.displayID}),
+    }).then(r => r.status);
+  }
+  return response;
+};
 window.sampleVideo = async () => {
   const pc = window.peer;
   if (!pc) return {};
@@ -36,12 +55,130 @@ window.sampleVideo = async () => {
     codec: report.get(video?.codecId)?.mimeType,
     packets: video?.packetsReceived || 0,
     decoded: video?.framesDecoded || 0,
+    received: video?.framesReceived,
+    dropped: video?.framesDropped,
   };
 };
 """
 
 
-def probe(cdp, origin):
+@contextlib.contextmanager
+def hosted_desktop():
+    """Only switch modes on a disposable GitHub-hosted runner."""
+    if os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
+        yield
+        return
+    user = ctypes.windll.user32
+    # DEVMODEW with only DM_PELSWIDTH and DM_PELSHEIGHT specified.
+    mode = ctypes.create_string_buffer(220)
+    struct.pack_into('<H', mode, 68, len(mode))
+    struct.pack_into('<I', mode, 72, 0x00180000)
+    struct.pack_into('<II', mode, 172, 1440, 900)
+    changed = user.ChangeDisplaySettingsW(mode, 0) == 0
+    try:
+        yield
+    finally:
+        if changed:
+            user.ChangeDisplaySettingsW(None, 0)
+
+
+def animate():
+    # Move a high-contrast window across the real Windows desktop. Chrome
+    # runs headless so the stream never contains a feedback loop.
+    from ctypes import wintypes
+    user = ctypes.windll.user32
+    user.CreateWindowExW.restype = wintypes.HWND
+    window = user.CreateWindowExW(8, 'STATIC', '', 0x90000006, 20, 80, 320, 360,
+                                  None, None, None, None)
+    if not window:
+        raise RuntimeError('Cannot animate the desktop')
+    msg = wintypes.MSG()
+    span = max(100, user.GetSystemMetrics(0) - 360)
+    print('ready', flush=True)
+    while True:
+        x = int(abs((time.monotonic() * 650) % (span * 2) - span))
+        user.MoveWindow(wintypes.HWND(window), x, 80, 320, 360, True)
+        while user.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
+            user.DispatchMessageW(ctypes.byref(msg))
+        time.sleep(0.006)
+
+
+def process_seconds(server):
+    times = [ctypes.c_ulonglong() for _ in range(4)]
+    if not ctypes.windll.kernel32.GetProcessTimes(ctypes.c_void_p(int(server._handle)),
+                                                 *(ctypes.byref(x) for x in times)):
+        raise ctypes.WinError()
+    return (times[2].value + times[3].value) / 1e7
+
+
+def rate_checks(js, server, source):
+    def wait_video(rate):
+        for _ in range(80):
+            time.sleep(0.2)
+            if js("window.offerRate") != rate:
+                continue
+            stats = js('sampleVideo()')
+            if stats.get('codec') == 'video/AV1' and stats['decoded'] >= 4:
+                return
+        raise RuntimeError(f'AV1 playback did not start at requested {rate}')
+
+    if not js("av1Fps.value === '30' && [...av1Fps.options].map(o=>o.value).join() === '15,30,45,60,75,100'"):
+        raise RuntimeError('Wrong AV1 defaults')
+    if js("updateRate(90)") != 400:
+        raise RuntimeError('AV1 incorrectly accepted H264-only rate')
+    for rate in (15, 45, 75, 100, 60, 30):
+        if js(f'updateRate({rate})') != 200:
+            raise RuntimeError(f'Live stream rejected {rate}')
+        time.sleep(0.3)
+        record = js('hostStats()')
+        if record.get('requestedFps') != rate or not (0 < record['captureFps'] <= rate):
+            raise RuntimeError(f'Incorrect live rate for {rate}')
+    # Exercise the display switch route, including validation against the negotiated codec.
+    if js("updateRate(90, 'display')") != 400 or js("updateRate(45, 'display')") != 200:
+        raise RuntimeError('Display switch rate validation failed')
+    if js('hostStats()')['requestedFps'] != 45:
+        raise RuntimeError('Lost AV1 rate during display switch')
+    motion = subprocess.Popen([sys.executable, __file__, '--animate'], stdout=subprocess.PIPE, text=True)
+    try:
+        moving = motion.stdout.readline().strip() == 'ready'
+        for rate in (60, 75, 100):
+            js(f"""if (!panel.open) qualityButton.click();
+                window.offerRate = 0;
+                av1Fps.value = '{rate}'; av1Fps.dispatchEvent(new Event('change'))""")
+            wait_video(rate)
+            time.sleep(0.7)
+            record = js('hostStats()')
+            applied = record['captureFps']
+            if record.get('requestedFps') != rate or not 0 < applied <= rate or record['av1LevelIdx'] != 12:
+                raise RuntimeError(f'Unexpected applied AV1 rate {rate} -> {applied}')
+            before = js('sampleVideo()')
+            start, cpu = time.monotonic(), process_seconds(server)
+            time.sleep(4)
+            after = js('sampleVideo()')
+            elapsed = time.monotonic() - start
+            load = 100 * (process_seconds(server) - cpu) / elapsed / (os.cpu_count() or 1)
+            decoded = (after['decoded'] - before['decoded']) / elapsed
+            received = (after['received'] - before['received']) / elapsed
+            drops = after['dropped'] - before['dropped']
+            if after.get('codec') != 'video/AV1' or decoded <= 0:
+                raise RuntimeError(f'AV1 stalled at requested {rate}')
+            print(f'AV1 sample {source[0]}x{source[1]} moving={moving and motion.poll() is None} '
+                  f'requested={rate} applied={applied} received/s={received:.1f} decoded/s={decoded:.1f} '
+                  f'dropped={drops} hostCPU={load:.1f}% duration={elapsed:.2f}s')
+    finally:
+        if motion.poll() is None:
+            motion.terminate()
+        motion.wait(timeout=5)
+    # Reload from saved per-display preferences. Check a fresh initial offer.
+    js("window.offerRate=0; setTimeout(() => location.reload(), 0)")
+    time.sleep(1)
+    wait_video(100)
+    if not js("qualityButton.click(); av1Fps.value === '100'"):
+        raise RuntimeError('Lost AV1 preference after reload')
+    js("document.querySelector('details .readings').closest('details').open = true")
+
+
+def probe(cdp, origin, server):
     target = cdp.call('Target.createTarget', {'url': 'about:blank'})['targetId']
     sid = cdp.call('Target.attachToTarget', {'targetId': target, 'flatten': True})['sessionId']
     cdp.call('Page.enable', session_id=sid)
@@ -60,6 +197,8 @@ def probe(cdp, origin):
 
     for codec in ('H264', 'AV1'):
         if codec == 'AV1':
+            if js('updateRate(45)') != 400:
+                raise RuntimeError('H264 accepted an AV1-only rate')
             js("document.getElementById('qualityButton').click()")
             if js("document.getElementById('videoCodec').options[1].disabled"):
                 raise RuntimeError('AV1 disabled on Windows Chrome')
@@ -92,6 +231,7 @@ def probe(cdp, origin):
     if max(source) <= 3840 and source[0] * source[1] <= 3840 * 2160:
         if encoded != tuple(side & ~1 for side in source):
             raise RuntimeError(f'AV1 scaled host display {source} to {encoded}')
+    rate_checks(js, server, source)
     # Exercise the same in-place recovery request a stalled receiver sends.
     decoded = js('window.sampleVideo()')['decoded']
     for _ in range(40):
@@ -135,10 +275,13 @@ def check(host):
         stack.callback(chrome.terminate)
         client = CDPClient(url, timeout=15, handshake_timeout=15)
         stack.callback(client.close)
-        return probe(client, f'http://127.0.0.1:{port}')
+        return probe(client, f'http://127.0.0.1:{port}', server)
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--animate']:
+        animate()
     parser = argparse.ArgumentParser()
     parser.add_argument('--host', type=Path, required=True)
-    print(check(parser.parse_args().host.resolve()))
+    with hosted_desktop():
+        print(check(parser.parse_args().host.resolve()))
