@@ -352,7 +352,7 @@ export function initSession({
     };
   }
 
-  connect = async (switchDirection = false) => {
+  connect = async (switchDirection = false, retryAv1 = false) => {
     suppressAutoReconnect = false;
     clearAutoReconnect(false);
     const generation = ++version;
@@ -377,8 +377,18 @@ export function initSession({
     }
     let av1Stage = '';
     const codec = prefs.codec === 'AV1' ? 'AV1' : 'H264';
+    const requestedFps = prefs.fps;
+    let attemptFps = retryAv1 ? 30 : requestedFps;
+    let firstFrameReady = false;
+    const retryRate = () => {
+      if (generation !== version || suppressAutoReconnect || codec !== 'AV1' || attemptFps === 30) return false;
+      resetStartupRecovery();
+      connect(switchDirection, true);
+      return true;
+    };
     const fallback = reason => {
       if (generation !== version || suppressAutoReconnect || codec !== 'AV1') return;
+      if (retryRate()) return;
       lastAv1Failure = reason;
       onAv1Fallback(reason);
       resetStartupRecovery();
@@ -401,6 +411,7 @@ export function initSession({
       const session = {
         codec,
         lastAv1Failure,
+        requestedFps,
         ...audioSettings,
         pc,
         sendInput: inputSender(channel, mouseChannel),
@@ -428,6 +439,10 @@ export function initSession({
       channel.onclose = () => {
         protocol.close();
         if (current !== session) return;
+        if (!firstFrameReady && codec === 'AV1' && requestedFps !== 30) {
+          fallback('startup-channel');
+          return;
+        }
         // An already closed input channel cannot deliver UP. Retire the
         // session so the host releases its keys even if video still works.
         ++version;
@@ -494,11 +509,13 @@ export function initSession({
         if (data === 'direction-switched') directionSwitched();
       };
       const stream = new MediaStream();
-      let firstFrameReady = false;
       const isStreamReady = () => video.srcObject === stream && video.videoWidth > 0 && video.readyState >= 2;
       const markFirstFrameReady = () => {
         if (firstFrameReady) return;
         firstFrameReady = true;
+        if (codec === 'AV1' && session.appliedFps && session.appliedFps !== requestedFps) {
+          getTransfer()?.showToast(t('panel.av1Applied', { requested: requestedFps, applied: session.appliedFps }), 8000);
+        }
         clearFirstFrameWatchdog(session, true);
         const acknowledge = () => session.sendRaw('video-ready');
         if (channel.readyState === 'open') acknowledge();
@@ -542,6 +559,7 @@ export function initSession({
             const hostCodecs = Array.isArray(getHost()?.codecs) ? getHost().codecs : [];
             const hostSupportsH264 = hostCodecs.length === 0 || hostCodecs.includes('H264');
             if (codec === 'AV1' && !isStreamReady()) {
+              if (retryRate()) return;
               // One in-place restart after the normal keyframe request. Reuse
               // this session's guarded watchdog so retirement cancels it.
               if (tryAv1Compatibility(session, diagAfter)) {
@@ -679,6 +697,10 @@ export function initSession({
             scheduleAutoReconnect(t('conn.lost'));
           }, 1500);
         } else if (pc.connectionState === 'failed') {
+          if (!firstFrameReady && codec === 'AV1' && requestedFps !== 30) {
+            fallback('startup-connection');
+            return;
+          }
           jb.stop();
           snapshotRtcStats(pc);
           if (!scheduleAutoReconnect(t('conn.lost'))) {
@@ -703,8 +725,9 @@ export function initSession({
       }
       if (prefs.audio) pc.addTransceiver('audio', { direction: 'recvonly' });
       av1Stage = 'local-offer';
-      const offerInfo = await setViewerOffer(pc, streamGeometry, prefs.fps, codec);
+      const offerInfo = await setViewerOffer(pc, streamGeometry, codec === 'AV1' ? attemptFps : prefs.fps, codec);
       session.av1LevelIdx = offerInfo?.av1LevelIdx;
+      if (codec === 'AV1') attemptFps = offerInfo.av1Fps;
       // The browser connects to the private UDP candidate in the host answer.
       if (generation !== version) return;
       av1Stage = 'no-AV1-Main';
@@ -714,7 +737,7 @@ export function initSession({
         sdp,
         codec,
         displayID: display.id,
-        fps: prefs.fps,
+        fps: codec === 'AV1' ? attemptFps : prefs.fps,
         audio: prefs.audio,
         ...audioSettings,
         showCursor: false,
@@ -754,6 +777,7 @@ export function initSession({
         return;
       }
       if (codec === 'AV1') {
+        session.appliedFps = answer.captureFps ?? attemptFps;
         session.av1AcceptedIdx = /\blevel-idx=(12|8)\b/i.exec(answer.sdp)?.[1];
       }
       av1Stage = 'remote-answer';

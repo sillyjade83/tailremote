@@ -2,7 +2,7 @@ import { setFollowHostMute } from './audio.js';
 import { av1Available, av1DecodeInfo } from './codec.js';
 import { maxTouchDeadZone } from './input-touch.js';
 import { api } from './api.js';
-import { av1LevelLabel } from './video-quality.js';
+import { av1LevelLabel, av1Rates, customAv1Rate } from './video-quality.js';
 import { displayModeControls, getDisplayModeVersion, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
 import { t } from './i18n.js';
 
@@ -314,7 +314,9 @@ export function installPanels({
           syncOpenDisplayPanel?.(updated);
         }
         const connState = getCurrent()?.pc?.connectionState;
-        if (applied && (updated.reconnectRequired || !getCurrent()?.id || connState === 'failed' || connState === 'disconnected' || connState === 'closed')) return connect();
+        const reprobe = customAv1Rate(getPrefs()) && getPrefs().fps !== 30;
+        if (applied && (reprobe || updated.reconnectRequired || !getCurrent()?.id ||
+            connState === 'failed' || connState === 'disconnected' || connState === 'closed')) return connect();
       };
       if (hostData.platform === 'windows') {
         disposeModes = windowsDisplayModes(modeHost, getDisplay(), modeChanged, () => getCurrent()?.id);
@@ -430,10 +432,17 @@ export function installPanels({
     if (!currentPrefs) return;
     currentPrefs.dataSaver = Boolean(enabled);
     const mode = streamMode(currentPrefs);
+    const reprobe = currentPrefs.codec === 'AV1' && mode.fps !== currentPrefs.fps;
     currentPrefs.fps = mode.fps;
     save();
     refreshBadges();
     syncDataSaverUi?.(currentPrefs.dataSaver);
+    if (reprobe) {
+      // A different AV1 rate needs a fresh decoder probe and SDP level.
+      closePanel();
+      connect();
+      return;
+    }
     updateLiveStream({
       fps: mode.fps,
       ...(getHost()?.platform === 'windows' && { videoQuality: mode.videoQuality }),
@@ -456,7 +465,9 @@ export function installPanels({
       (value) => setDataSaver(value === 'saver'),
     );
     const modeButtons = [...modeRow.querySelectorAll('.segmented button')];
+    let fpsRow;
     syncDataSaverUi = (isSaver) => {
+      if (fpsRow) fpsRow.hidden = !customAv1Rate(prefs);
       if (modeButtons[0]) modeButtons[0].setAttribute('aria-pressed', String(!isSaver));
       if (modeButtons[1]) modeButtons[1].setAttribute('aria-pressed', String(Boolean(isSaver)));
     };
@@ -508,19 +519,34 @@ export function installPanels({
       if (available) {
         const note = el('p', t('panel.av1Note'), 'sub');
         content.append(note);
-        av1DecodeInfo(getDisplay()).then(info => {
+        av1DecodeInfo(getDisplay(), prefs.codec === 'AV1' ? prefs.fps : 30).then(info => {
           if (info?.smooth != null && note.isConnected) note.textContent += ' ' + t('panel.av1Decode', {
             smooth: info.smooth ? '✓' : '✗', efficient: info.powerEfficient ? '✓' : '✗',
           });
         });
       }
-      selectField(content, t('panel.videoQuality'), [
+      const qualityRow = selectField(content, t('panel.videoQuality'), [
         ['auto', t('panel.auto')], ['sharp', t('panel.sharp')], ['smooth', t('panel.smooth')],
       ], prefs.videoQuality, value => {
         prefs.videoQuality = value;
         // Selecting a quality target explicitly leaves the 3 Mbps saver cap.
         setDataSaver(false);
       });
+      qualityRow.querySelector('select').id = 'videoQuality';
+      if (prefs.codec === 'AV1') {
+        fpsRow = selectField(content, t('panel.av1Fps'), av1Rates.map(rate => [String(rate), String(rate)]),
+          String(prefs.av1Fps), value => {
+            if (!customAv1Rate(prefs) || !av1Rates.includes(Number(value))) return;
+            prefs.av1Fps = Number(value);
+            setDataSaver(false);
+          });
+        fpsRow.querySelector('select').id = 'av1Fps';
+        fpsRow.hidden = !customAv1Rate(prefs);
+        const applied = getCurrent()?.appliedFps;
+        if (applied && applied !== prefs.fps) {
+          fpsRow.append(el('small', t('panel.av1Applied', { requested: prefs.fps, applied }), 'sub'));
+        }
+      }
     }
     if (touchViewer) {
       const pixels = el('button', zoom.pixelPerfect ? t('panel.fit') : t('panel.pixel'), 'panelActionBtn');
@@ -710,6 +736,7 @@ export function installPanels({
         record[implementation],
         record[efficient] === true && 'HW',
         record[implementation] === 'av1_libaom' && 'CPU',
+        record[implementation] === 'av1_libaom' && record.captureFps && '≤' + record.captureFps + ' fps',
         Number.isInteger(record.av1LevelIdx) &&
           'L' + av1LevelLabel(record.av1LevelIdx) + (record.av1Compatibility ? ' compat' : ' normal'),
         record.captureWidth && record.captureHeight &&

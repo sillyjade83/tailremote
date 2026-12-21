@@ -29,8 +29,8 @@ private:
     aom_image_t* image_ = nullptr;
     bool compatibility_ = false;
     int speed_ = 10;
-    unsigned frameMs_ = 0;
-    int64_t timeMs_ = 0;
+    unsigned frame90k_ = 0;
+    int64_t time90k_ = 0;
     uint32_t previous_ = 0;
 };
 }

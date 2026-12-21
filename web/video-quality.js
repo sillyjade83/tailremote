@@ -1,3 +1,8 @@
+export const av1Rates = [15, 30, 45, 60, 75, 100];
+export const av1Rate = value => av1Rates.includes(value) ? value : 30;
+export const customAv1Rate = prefs => prefs?.codec === 'AV1' && !prefs.dataSaver &&
+  prefs.videoQuality === 'auto';
+
 // The sender is a native encoder. These are policy names, not browser
 // RTCRtpSender properties. The existing bandwidth estimator owns the target.
 export function videoPolicy(prefs, availableFps = 60, display) {
@@ -8,7 +13,8 @@ export function videoPolicy(prefs, availableFps = 60, display) {
   const av1Cap = display?.pixelWidth * display?.pixelHeight > 1920 * 1080 ? 30 : 12;
   return {
     videoQuality: quality,
-    fps: av1 || saver || quality === 'sharp' ? 30 : fps,
+    fps: av1 ? (!saver && quality === 'auto' ? av1Rate(prefs.av1Fps) : 30)
+      : saver || quality === 'sharp' ? 30 : fps,
     maxBitrateMbps: saver ? 3 : av1 ? av1Cap : 50,
     degradationPreference: quality === 'sharp' ? 'maintain-resolution'
       : quality === 'smooth' ? 'maintain-framerate' : 'balanced',
@@ -59,6 +65,7 @@ export function videoReadout(report, previous, layout, policy, host) {
     'Policy ' + policy.videoQuality + ' · ' + policy.degradationPreference + ' · ' + policy.contentHint,
     'Request ' + policy.fps + ' fps / ' + (policy.maxBitrateMbps ?? 'auto') + ' Mbps · host target/max '
       + rate(host?.targetBitrate) + '/' + rate(host?.maxBitrate) + ' Mbps',
+    negotiated != null && Number.isFinite(host?.captureFps) && 'AV1 ceiling ' + host.captureFps + ' fps',
     host?.videoDebug || '',
   ].filter(Boolean).join('\n');
 }

@@ -19,10 +19,10 @@ bool generateId(std::string& out, std::string* err = nullptr) {
     for (auto c : std::wstring_view(str).substr(1, 36)) out += char(c);
     return true;
 }
-bool parseFrameRate(JsonVal value, int& out, std::string* err = nullptr) {
+bool parseFrameRate(JsonVal value, bool av1, int& out, std::string* err) {
     if (value.isInt()) {
         int64_t v = value.i64();
-        for (int fps : {30, 60, 90, 120}) if (v == fps) { out = fps; return true; }
+        if (validStreamFps(v, av1)) { out = static_cast<int>(v); return true; }
     }
     if (err) *err = "Unsupported frame rate";
     return false;
@@ -120,7 +120,10 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
         std::optional<VideoQuality> quality;
         if (!parseVideoQuality(offer, quality)) return replyError(res, "Invalid video quality", 400);
         int fps = 60, cap = 50000000;
-        if (!parseFrameRate(offer["fps"], fps, &parseErr) || !parseBitrateLimit(offer, cap, &parseErr))
+        auto codec = offer.str("codec");
+        for (auto& c : codec) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        const bool av1 = codec == "AV1";
+        if (!parseFrameRate(offer["fps"], av1, fps, &parseErr) || !parseBitrateLimit(offer, cap, &parseErr))
             return replyError(res, parseErr, 400);
 
         std::string ip, dns, key, idErr;
@@ -200,7 +203,6 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
             if (!sessions.contains(key)) return replyError(res, "Session closed", 404);
         }
         if (!offer["sdp"].isString()) return failOffer("Missing sdp");
-        std::string codec = offer.str("codec");
         std::string preferred = offer.str("preferredCodec");
         int hevcLevel = 0;
         if (offer["hevcLevel"].isInt()) {
@@ -233,6 +235,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
         auto doc = MutJsonDoc::object();
         doc.root().set("sessionID", key)
                   .set("sdp", sdp);
+        if (av1) doc.root().set("captureFps", session->stats->captureFps.load());
         reply(res, doc);
     });
     auto sessionRoute = [&, ownerOf](const Req& r, Res& res) {
@@ -277,7 +280,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
             std::string parseErr;
             if (!body["fps"].isNull()) {
                 int v = 0;
-                if (!parseFrameRate(body["fps"], v, &parseErr)) return replyError(res, parseErr, 400);
+                if (!parseFrameRate(body["fps"], session->usesAv1(), v, &parseErr)) return replyError(res, parseErr, 400);
                 fps = v;
             }
             if (body.boolean("updateBitrate",false)) {
@@ -307,7 +310,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
             std::string parseErr;
             if (!body["fps"].isNull()) {
                 int v = 0;
-                if (!parseFrameRate(body["fps"], v, &parseErr)) return replyError(res, parseErr, 400);
+                if (!parseFrameRate(body["fps"], session->usesAv1(), v, &parseErr)) return replyError(res, parseErr, 400);
                 fps = v;
             }
             if (body.boolean("updateBitrate", false)) {
@@ -360,6 +363,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
                   .set("error", s.error);
         if (s.av1LevelIdx >= 0) {
             doc.root().set("av1LevelIdx", s.av1LevelIdx)
+                      .set("requestedFps", s.av1RequestedFps.load())
                       .set("captureWidth", s.captureWidth)
                       .set("captureHeight", s.captureHeight)
                       .set("av1Compatibility", s.av1CompatActive);

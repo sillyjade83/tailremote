@@ -1,5 +1,5 @@
 import { videoOffer, hasAv1Main } from './codec.js';
-import { videoPolicy } from './video-quality.js';
+import { av1Rate, videoPolicy } from './video-quality.js';
 import { running } from './build.js';
 import { verifyViewer, watchViewer } from './version.js';
 import { api } from './api.js';
@@ -390,6 +390,7 @@ function startViewer() {
       prefs.dataSaver = Boolean(prefs.dataSaver);
     }
     prefs.codec = host.platform === 'windows' && saved.codec === 'AV1' ? 'AV1' : 'H264';
+    prefs.av1Fps = av1Rate(saved.av1Fps);
     prefs.videoQuality = streamMode(prefs).videoQuality;
     prefs.fps = streamMode(prefs).fps;
 
@@ -415,6 +416,8 @@ function startViewer() {
       current === prevSession &&
       prevSession.pc?.connectionState === 'connected' &&
       prevCodec === prefs.codec &&
+      // Re-probe the decoder at the new size/rate with the first-frame watchdog.
+      !(prefs.codec === 'AV1' && (prefs.fps !== 30 || prevSession.requestedFps !== 30)) &&
       !(prefs.audio && !prevSession.audio)
     ) {
       try {

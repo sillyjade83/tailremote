@@ -36,7 +36,8 @@ bool Av1Encoder::open(int w, int h, int fps, int bps, int speed, std::string* er
     c.g_profile = 0;
     c.g_input_bit_depth = 8;
     c.g_bit_depth = AOM_BITS_8;
-    c.g_timebase = {1, 1000};
+    // Keep the RTP clock through libaom to avoid truncating fractional milliseconds.
+    c.g_timebase = {1, 90000};
     c.g_pass = AOM_RC_ONE_PASS;
     c.g_lag_in_frames = 0;
     c.g_error_resilient = 0;
@@ -50,7 +51,7 @@ bool Av1Encoder::open(int w, int h, int fps, int bps, int speed, std::string* er
     c.rc_buf_sz = 1000;
     // Prime the reservoir at the network target, before initializing libaom.
     c.rc_target_bitrate = std::max(1, bps / 1000);
-    frameMs_ = std::max(1, (1000 + fps / 2) / fps);
+    frame90k_ = std::max(1, (90000 + fps / 2) / fps);
     rc = aom_codec_enc_init(&ctx_, codec, &c, 0);
     if (rc != AOM_CODEC_OK) return fail("init", rc, error);
 
@@ -130,12 +131,12 @@ bool Av1Encoder::encode(const uint8_t* nv12, size_t pitch, uint32_t timestamp90k
             v[x] = uv[2*x+1];
         }
     }
-    const unsigned duration = timeMs_ ? std::clamp((timestamp90k - previous_) / 90u, 1u, 1000u) : frameMs_;
-    const auto rc = aom_codec_encode(&ctx_, image_, timeMs_, duration,
-                                     forceKey || !timeMs_ ? AOM_EFLAG_FORCE_KF : 0);
+    const unsigned duration = time90k_ ? std::clamp(timestamp90k - previous_, 1u, 90000u) : frame90k_;
+    const auto rc = aom_codec_encode(&ctx_, image_, time90k_, duration,
+                                     forceKey || !time90k_ ? AOM_EFLAG_FORCE_KF : 0);
     if (rc != AOM_CODEC_OK) return fail("encode", rc, error);
     previous_ = timestamp90k;
-    timeMs_ += duration;
+    time90k_ += duration;
     aom_codec_iter_t it = nullptr;
     while (const auto* p = aom_codec_get_cx_data(&ctx_, &it)) {
         if (p->kind != AOM_CODEC_CX_FRAME_PKT) continue;

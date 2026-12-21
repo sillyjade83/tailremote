@@ -44,6 +44,15 @@ VideoPipeline::VideoPipeline(Display display,
             return policy;
         };
 
+        // A display can change refresh rate or resolution without a new offer.
+        auto captureRate = [&](const Display& d) {
+            if (codec != VideoCodec::AV1) return std::max(1, stats->captureFps.load(std::memory_order_relaxed));
+            const int requested = stats->av1RequestedFps.load();
+            const int applied = av1CaptureFps(d.bounds.right - d.bounds.left, d.bounds.bottom - d.bounds.top,
+                                              d.refreshRate, requested, fitPolicy);
+            stats->captureFps.store(applied, std::memory_order_relaxed);
+            return applied;
+        };
         auto targetSizeFor = [&](const Display& d, int fps) -> PixelSize {
             const int nativeW = std::max(2, static_cast<int>(std::max<LONG>(0, d.bounds.right - d.bounds.left)));
             const int nativeH = std::max(2, static_cast<int>(std::max<LONG>(0, d.bounds.bottom - d.bounds.top)));
@@ -154,7 +163,7 @@ VideoPipeline::VideoPipeline(Display display,
                 bool encoderIsSoftware = false;
 
                 if (pendingSwitch) {
-                    const int initFps = std::max(1, stats->captureFps.load(std::memory_order_relaxed));
+                    const int initFps = captureRate(*pendingSwitch);
                     int initRate = std::max(300000, targetBitrate_.load(std::memory_order_relaxed));
                     if (openedPolicy.av1Compatibility) initRate = std::min(initRate, openedPolicy.ceiling);
                     const auto targetSize = targetSizeFor(*pendingSwitch, initFps);
@@ -216,7 +225,7 @@ VideoPipeline::VideoPipeline(Display display,
                     if (onBoundsChanged) onBoundsChanged(currentDisplay.bounds);
                     switchCv_.notify_all();
                 } else {
-                    const int initFps = std::max(1, stats->captureFps.load(std::memory_order_relaxed));
+                    const int initFps = captureRate(currentDisplay);
                     const auto targetSize = targetSizeFor(currentDisplay, initFps);
                     desktop = Desktop::create(currentDisplay, &iterErr, targetSize.width, targetSize.height);
                     if (!desktop) {
@@ -255,7 +264,7 @@ VideoPipeline::VideoPipeline(Display display,
                                 break;
                             }
                         }
-                        const int fps = std::max(1, stats->captureFps.load(std::memory_order_relaxed));
+                        const int fps = captureRate(currentDisplay);
                         const auto desiredSize = targetSizeFor(currentDisplay, fps);
                         if (desiredSize.width != desktop->width() || desiredSize.height != desktop->height()) {
                             recreateRequested = true;
@@ -283,7 +292,8 @@ VideoPipeline::VideoPipeline(Display display,
                         }
                         const bool kfPending = stats->forceKeyFrame.load(std::memory_order_relaxed);
                         const auto beforeCapture = std::chrono::steady_clock::now();
-                        const auto frameInterval = std::chrono::microseconds(1000000 / fps);
+                        const auto frameInterval = std::chrono::microseconds(
+                            codec == VideoCodec::AV1 ? (1000000 + fps - 1) / fps : 1000000 / fps);
                         const int displayHz = currentDisplay.refreshRate > 0 ? currentDisplay.refreshRate : 60;
                         const bool nativeRate = (fps >= displayHz - 1);
                         unsigned waitMs = 100;
@@ -439,7 +449,10 @@ VideoPipeline::VideoPipeline(Display display,
 
                         if (encoded) {
                             const auto afterEncode = std::chrono::steady_clock::now();
-                            if (nativeRate && changed) {
+                            if (codec == VideoCodec::AV1) {
+                                // Enforce a ceiling even on the native-refresh fast path.
+                                next = std::max(now + frameInterval, afterEncode);
+                            } else if (nativeRate && changed) {
                                 const auto guardInterval = (frameInterval * 3) / 4;
                                 next = std::max(now + guardInterval, afterEncode);
                             } else {

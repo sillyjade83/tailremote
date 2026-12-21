@@ -305,7 +305,6 @@ bool Session::answer(const std::string& offer, const std::string& ip, bool audio
         if (av1) {
             const int level = static_cast<int>(av1LevelIndex(st.negotiated_fmtp));
             av1BitrateCeiling_ = level >= 12 ? 30000000 : 12000000;
-            configureStream(fps_, maxBitrate_);
             std::lock_guard lock(stats->mutex);
             stats->av1LevelIdx = level;
         }
@@ -315,11 +314,13 @@ bool Session::answer(const std::string& offer, const std::string& ip, bool audio
         fitPolicy_ = CaptureFitPolicy{limits, maxWidth, maxHeight};
         const int nativeW = std::max(2, static_cast<int>(std::max<LONG>(0, display_.bounds.right - display_.bounds.left)));
         const int nativeH = std::max(2, static_cast<int>(std::max<LONG>(0, display_.bounds.bottom - display_.bounds.top)));
-        const PixelSize fitted = fittedPixelSize(nativeW, nativeH, fps_, fitPolicy_.limits,
+        if (av1) configureStream(fps_, maxBitrate_);
+        const int appliedFps = stats->captureFps.load();
+        const PixelSize fitted = fittedPixelSize(nativeW, nativeH, appliedFps, fitPolicy_.limits,
                                                  fitPolicy_.maxWidth, fitPolicy_.maxHeight);
         // Sharp text normally halves capture FPS. Preserve the 60 Hz start
         // budget per second on direct links, without raising the WAN floor.
-        const int budgetFps = direct && stats->quality.load() == VideoQuality::Sharp ? std::max(60, fps_) : fps_;
+        const int budgetFps = direct && stats->quality.load() == VideoQuality::Sharp ? std::max(60, appliedFps) : appliedFps;
         startBitrate_ = std::clamp(int(double(fitted.width) * double(fitted.height) * budgetFps * 0.06), 1500000, 16000000);
         startVideoLocked(encCodec, h264Profile, fitPolicy_);
         syncAudioLocked(audio && st.audio_enabled != 0);
@@ -349,7 +350,7 @@ bool Session::answer(const std::string& offer, const std::string& ip, bool audio
 
 void Session::configureStream(int fps, int cap) {
     if (negotiatedCodec_ == TAILRTC_CODEC_AV1) {
-        fps = std::min(fps, 30);
+        stats->av1RequestedFps.store(fps);
         cap = std::min(cap, av1BitrateCeiling_);
     }
     const int previousCap = maxBitrate_;
@@ -371,6 +372,10 @@ void Session::configureStream(int fps, int cap) {
         if (video_) video_->setTargetBitrate(std::min(lastTargetBitrate_.load(), clampedCap));
     }
     std::lock_guard lock(stats->mutex);
+    if (negotiatedCodec_ == TAILRTC_CODEC_AV1) {
+        fps = av1CaptureFps(display_.bounds.right - display_.bounds.left, display_.bounds.bottom - display_.bounds.top,
+                            display_.refreshRate, fps, fitPolicy_);
+    }
     stats->captureFps.store(fps, std::memory_order_relaxed);
     stats->maxBitrate = cap;
 }
@@ -409,9 +414,11 @@ bool Session::switchDisplay(Display display, std::optional<int> fps, std::option
     const int nextCap = cap.value_or(maxBitrate_);
     const int nativeW = std::max(2, static_cast<int>(std::max<LONG>(0, display.bounds.right - display.bounds.left)));
     const int nativeH = std::max(2, static_cast<int>(std::max<LONG>(0, display.bounds.bottom - display.bounds.top)));
-    const PixelSize fitted = fittedPixelSize(nativeW, nativeH, nextFps, fitPolicy_.limits,
+    const int appliedFps = negotiatedCodec_ == TAILRTC_CODEC_AV1
+        ? av1CaptureFps(nativeW, nativeH, display.refreshRate, nextFps, fitPolicy_) : nextFps;
+    const PixelSize fitted = fittedPixelSize(nativeW, nativeH, appliedFps, fitPolicy_.limits,
                                              fitPolicy_.maxWidth, fitPolicy_.maxHeight);
-    startBitrate_ = std::clamp(int(double(fitted.width) * double(fitted.height) * nextFps * 0.06), 1500000, 16000000);
+    startBitrate_ = std::clamp(int(double(fitted.width) * double(fitted.height) * appliedFps * 0.06), 1500000, 16000000);
     const bool rateChanged = (fps_ != nextFps || maxBitrate_ != nextCap || startBitrate_ != prevStartBitrate);
     if (showCursor) stats->showCursor.store(*showCursor, std::memory_order_relaxed);
     if (rateChanged) {
