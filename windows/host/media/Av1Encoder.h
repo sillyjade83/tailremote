@@ -11,7 +11,7 @@ struct Av1Tuning {
     int speed;
     unsigned threads, logCols, logRows;
     bool rowMt, smallBlocks;
-    static Av1Tuning forFrame(int width, int height, int speed);
+    static Av1Tuning forFrame(int width, int height, int fps, int speed, bool compatibility);
 };
 
 // One realtime stream per capture size. The returned packet remains valid
@@ -36,7 +36,7 @@ private:
     aom_codec_enc_cfg_t config_{};
     aom_image_t* image_ = nullptr;
     bool compatibility_ = false;
-    int speed_ = 10;
+    Av1Tuning tuning_{};
     unsigned frame90k_ = 0;
     int64_t time90k_ = 0;
     uint32_t previous_ = 0;

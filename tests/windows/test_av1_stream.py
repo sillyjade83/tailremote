@@ -215,6 +215,10 @@ def rate_checks(js, server, source):
                 line = end.get('videoDebug', '')
                 if 'ms p50/p95' not in line or 'libaom=' not in line or not moving or motion.poll() is not None:
                     raise RuntimeError(f'Missing AV1 timing sample or clip {line!r}')
+                if source == (1440, 900) and 'threads=4 ' in line:
+                    expected = 'rowMT=0' if applied > 30 else 'rowMT=1'
+                    if expected not in line or 'tiles=2x2' not in line or 'speed=10' not in line:
+                        raise RuntimeError(f'Unexpected AV1 tuning {line!r}')
                 print(f'AV1 sample @{rate} {line}')
             print(f'AV1 sample {source[0]}x{source[1]} moving={moving and motion.poll() is None} '
                   f'requested={rate} sent={js("window.offerRate")} applied={applied} '

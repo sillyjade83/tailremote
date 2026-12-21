@@ -159,7 +159,10 @@ jobs:
         run: |
           & (Join-Path "${{ steps.build.outputs.out_dir }}" 'test_av1.exe') --benchmark *> av1-bench.log
           if ($LASTEXITCODE) { Get-Content av1-bench.log -Tail 4; throw 'AV1 benchmark failed' }
-          Select-String -Path av1-bench.log -Pattern '^AV1 bench ' | ForEach-Object { Write-Host "::notice::$($_.Line)" }
+          # Pair motion and text results to stay within the 10 notices per step.
+          $rows = @(Get-Content av1-bench.log | Where-Object { $_ -like 'AV1 bench *' })
+          if ($rows.Count -ne 16) { throw 'Incomplete AV1 trials' }
+          for ($i = 0; $i -lt 8; $i++) { Write-Host "::notice::$($rows[$i]) | $($rows[$i + 8])" }
 
       - name: Decode packaged H264 and AV1 streams in Chrome
         shell: pwsh

@@ -8,6 +8,15 @@
 #include <vector>
 
 namespace tv {
+namespace {
+// CPU time for the process hosting the encoder (all its sessions).
+double processCpuSeconds() {
+    FILETIME created{}, exited{}, kernel{}, user{};
+    if (!GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) return -1;
+    auto ticks = [](FILETIME t) { return (uint64_t{t.dwHighDateTime} << 32) | t.dwLowDateTime; };
+    return (ticks(kernel) + ticks(user)) / 1e7;
+}
+}
 
 VideoPipeline::VideoPipeline(Display display,
                              std::shared_ptr<StreamStats> stats,
@@ -35,6 +44,8 @@ VideoPipeline::VideoPipeline(Display display,
         constexpr int kMaxConsecutiveErrors = 15;
         const auto epoch = std::chrono::steady_clock::now();
         bool respawnedForDesktop = false;
+        const bool profile = stats->videoDebug && codec == VideoCodec::AV1;
+        double cpuStart = profile ? processCpuSeconds() : -1;
         auto sampleStart = epoch;
         uint64_t sampleBytes = 0;
         auto readPolicy = [&]() {
@@ -236,7 +247,6 @@ VideoPipeline::VideoPipeline(Display display,
                 }
 
                 if (!iterFailed) {
-                    const bool profile = stats->videoDebug && codec == VideoCodec::AV1;
                     desktop->profileConversion = profile;
                     Av1Timings timings;
                     double captureMs = 0;
@@ -291,7 +301,16 @@ VideoPipeline::VideoPipeline(Display display,
                                     " bps target=" + std::to_string(appliedBitrate) +
                                     " min=300000 max=" + std::to_string(openedPolicy.ceiling) +
                                     " out=" + std::to_string(output) + " " + encoder->settings();
-                                if (profile) line += " " + std::string(lastCaptureMode) + " " + timings.report();
+                                if (profile) {
+                                    const double cpuEnd = processCpuSeconds();
+                                    const unsigned processors = std::thread::hardware_concurrency();
+                                    if (cpuStart >= 0 && cpuEnd >= cpuStart && processors) {
+                                        const auto percent = 100 * (cpuEnd - cpuStart) / (processors * elapsed);
+                                        line += " hostCPU=" + std::to_string(static_cast<int>(percent + 0.5)) + "%";
+                                    }
+                                    cpuStart = cpuEnd;
+                                    line += " " + std::string(lastCaptureMode) + " " + timings.report();
+                                }
                                 OutputDebugStringA((line + "\n").c_str());
                                 std::lock_guard lock(stats->mutex);
                                 stats->videoLine = std::move(line);
@@ -315,7 +334,6 @@ VideoPipeline::VideoPipeline(Display display,
                                 waitMs = static_cast<unsigned>(std::clamp<long long>(stillRemMs, 1, capMs));
                             }
                         }
-                        desktop->externallyPacedGdi = codec == VideoCodec::AV1 && fps > 30 && !stats->av1Compatibility.load();
                         if (profile) desktop->conversionMs = 0;
                         auto res = desktop->captureFrame(waitMs, stats->showCursor.load(std::memory_order_relaxed), &iterErr);
                         const auto now = std::chrono::steady_clock::now();

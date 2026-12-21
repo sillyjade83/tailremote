@@ -138,7 +138,8 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
     if (backend == "av1_libaom") {
         av1_ = std::make_unique<Av1Encoder>();
         friendlyName_ = "libaom";
-        auto tuning = Av1Tuning::forFrame(w, h, policy.quality == VideoQuality::Smooth ? 11 : 10);
+        const auto tuning = Av1Tuning::forFrame(w, h, fps_, policy.quality == VideoQuality::Smooth ? 11 : 10,
+                                                policy.av1Compatibility);
         return av1_->open(w, h, fps_, bitrate, tuning, err, policy.av1Compatibility);
     }
     const GUID outSubtype = hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264;

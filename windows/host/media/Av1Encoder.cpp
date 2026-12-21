@@ -21,14 +21,18 @@ bool Av1Encoder::fail(const char* operation, aom_codec_err_t code, std::string* 
     return false;
 }
 
-Av1Tuning Av1Tuning::forFrame(int w, int h, int speed) {
+Av1Tuning Av1Tuning::forFrame(int w, int h, int fps, int speed, bool compatibility) {
     const int side = std::max(w, h);
     const unsigned desired = side >= 3840 ? 16 : side >= 1920 ? 8 : side >= 960 ? 4 : 2;
     const auto threads = std::clamp(std::thread::hardware_concurrency(), 1u, desired);
     const unsigned logThreads = std::bit_width(threads) - 1;
     unsigned cols = (logThreads + 1) / 2, rows = logThreads / 2;
     if (h > w) std::swap(cols, rows);
-    return {speed, threads, cols, rows, threads > 1, threads > 4};
+    // At high rates the 2x2 layout already gives each worker its own
+    // tile. Avoid row synchronization on this measured four-thread path.
+    const bool tileWorkers = !compatibility && fps > 30 && speed == 10 &&
+        threads == 4 && side >= 960 && side < 1920;
+    return {speed, threads, cols, rows, threads > 1 && !tileWorkers, threads > 4};
 }
 
 bool Av1Encoder::open(int w, int h, int fps, int bps, Av1Tuning tuning, std::string* error, bool compatibility) {
@@ -64,12 +68,13 @@ bool Av1Encoder::open(int w, int h, int fps, int bps, Av1Tuning tuning, std::str
     if (rc != AOM_CODEC_OK) return fail("init", rc, error);
 
     compatibility_ = compatibility;
-    speed_ = compatibility ? 10 : std::clamp(tuning.speed, 7, 11);
+    tuning_ = tuning;
+    tuning_.speed = compatibility ? 10 : std::clamp(tuning.speed, 7, 11);
 #define SET_AV1(id, value) do { \
     rc = AOM_CODEC_CONTROL_TYPECHECKED(&ctx_, id, value); \
     if (rc != AOM_CODEC_OK) return fail(#id, rc, error); \
 } while (false)
-    SET_AV1(AOME_SET_CPUUSED, speed_);
+    SET_AV1(AOME_SET_CPUUSED, tuning_.speed);
     SET_AV1(AV1E_SET_ROW_MT, tuning.rowMt);
     SET_AV1(AV1E_SET_MATRIX_COEFFICIENTS, AOM_CICP_MC_BT_709);
     SET_AV1(AV1E_SET_COLOR_RANGE, AOM_CR_STUDIO_RANGE);
@@ -160,8 +165,11 @@ bool Av1Encoder::encode(const uint8_t* nv12, size_t pitch, uint32_t timestamp90k
 }
 
 std::string Av1Encoder::settings() const {
-    return "rc=CBR kbps=" + std::to_string(config_.rc_target_bitrate) + " speed=" + std::to_string(speed_) +
-        " threads=" + std::to_string(config_.g_threads) + " q64=" + std::to_string(quantizer) + " range=10-50" +
+    return "rc=CBR kbps=" + std::to_string(config_.rc_target_bitrate) + " speed=" + std::to_string(tuning_.speed) +
+        " threads=" + std::to_string(config_.g_threads) + " rowMT=" + (tuning_.rowMt ? "1" : "0") +
+        " tiles=" + (compatibility_ ? std::string("default") :
+            std::to_string(1u << tuning_.logCols) + "x" + std::to_string(1u << tuning_.logRows)) +
+        " q64=" + std::to_string(quantizer) + " range=10-50" +
         (compatibility_ ? " mode=compat" : " mode=normal");
 }
 }
