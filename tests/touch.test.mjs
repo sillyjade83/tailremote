@@ -698,6 +698,32 @@ test('native pointer cancellation, pinch and teardown discard unsent motion exac
   }
 });
 
+test('both black areas pan locally after IME dismissal and the centered frame maps native taps', () => {
+  const h = createTouchHarness({ initialMode: 'direct', dpr: 3 });
+  const anchor = () => ({ x: 0.5, y: 0.5 });
+  h.zoom.zoomAt(2, { x: 200, y: 400 });
+  const original = h.zoom.frame;
+  h.zoom.layoutKeyboard(true, true, anchor, true, true);
+  h.setStageRect({ left: 0, top: 70, width: 400, height: 330 });
+  h.setStageRect({ left: 0, top: 0, width: 400, height: 800 });
+  h.zoom.layoutKeyboard(true, true, anchor, true, false);
+  assert.deepEqual(h.zoom.frame, original);
+  for (const [y, dx] of [[80, 40], [720, -40]]) {
+    const before = h.zoom.frame;
+    assert.ok(y < before.top || y > before.top + before.height);
+    h.dispatchTouch('touchstart', [[100, y], [250, y]]);
+    h.dispatchTouch('touchmove', [[100 + dx, y], [250 + dx, y]]);
+    h.dispatchTouch('touchend', []);
+    assert.equal(h.zoom.frame.left, before.left + dx);
+    assert.equal(h.zoom.frame.top, original.top);
+    assert.equal(h.zoom.scale, 2);
+  }
+  assert.equal(h.sent.length, 0);
+  h.dispatchTouch('touchstart', [[200, 400]]);
+  h.dispatchTouch('touchend', []);
+  assert.deepEqual(h.sent.map(m => [m.action, m.x, m.y]), [['down', 0.5, 0.5], ['up', 0.5, 0.5]]);
+});
+
 test('native touch ignores letterbox taps and maps CSS positions independently of device DPI', () => {
   for (const dpr of [1, 1.5, 3]) {
     const h = createTouchHarness({ initialMode: 'direct', dpr });

@@ -986,19 +986,23 @@ def main() -> int:
             wait_until(lambda: mobile("document.activeElement === localDraft"), "Missing local draft focus")
             # Model keyboard resize and focus scroll separately, as WebKit can
             # deliver the offset change after the size change. No real OS IME here.
-            def check_text_bounds():
+            def check_text_bounds(ime_open=False):
                 wait_until(lambda: mobile("""(() => {
+                  const ime = """ + json.dumps(ime_open) + """;
                   const root = viewer.getBoundingClientRect();
                   const bar = keyboardDeck.getBoundingClientRect();
                   const surface = stage.getBoundingClientRect();
                   const quick = quickKeyBar.getBoundingClientRect();
                   const video = document.getElementById('screen').getBoundingClientRect();
-                  return viewportDebug.textContent.includes('offsetTop') &&
+                  const above = video.top - surface.top, below = surface.bottom - video.bottom;
+                  return !composer.hidden && viewer.classList.contains('ime-open') === ime &&
+                    (ime ? below <= 1 : above > 0 && below > 0 && Math.abs(above - below) < 1) &&
+                    viewportDebug.textContent.includes('offsetTop') &&
                     getComputedStyle(viewportDebug).pointerEvents === 'none' &&
                     Math.abs(root.top - visualViewport.offsetTop) < 1 &&
                     Math.abs(root.height - visualViewport.height) < 1 &&
                     Math.abs(bar.bottom - root.bottom) < 1 &&
-                    Math.abs(surface.bottom - quick.top) < 1 && Math.abs(quick.bottom - bar.top) < 1 && video.bottom >= surface.bottom - 1;
+                    Math.abs(surface.bottom - quick.top) < 1 && Math.abs(quick.bottom - bar.top) < 1;
                 })()"""), "Viewport, video, stage and text bar do not meet")
 
             check_text_bounds()
@@ -1006,14 +1010,27 @@ def main() -> int:
                 height:{configurable:true,value:356.5}, offsetTop:{configurable:true,value:0}
               });
               visualViewport.dispatchEvent(new Event('resize'))""")
-            check_text_bounds()
+            check_text_bounds(ime_open=True)
             mobile("""Object.defineProperties(visualViewport, {
                 offsetTop:{configurable:true,value:91.5}, pageTop:{configurable:true,value:123}
               });
               visualViewport.dispatchEvent(new Event('scroll'))""")
-            check_text_bounds()
+            check_text_bounds(ime_open=True)
             if not mobile("getComputedStyle(keyboardDeck).paddingBottom === '0px'"):
                 raise RuntimeError("Extra bottom padding above the native keyboard")
+            # iOS can dismiss the keyboard without blurring the textarea.
+            cdp.call("Input.insertText", {"text": "draft"}, session_id=session_id)
+            mobile("""delete visualViewport.height; delete visualViewport.offsetTop; delete visualViewport.pageTop;
+              visualViewport.dispatchEvent(new Event('resize'))""")
+            check_text_bounds()
+            if not mobile("document.activeElement === localDraft && localDraft.value === 'draft'"):
+                raise RuntimeError("Keyboard dismissal lost focus or changed the draft")
+            mobile("""Object.defineProperty(visualViewport, 'height', {configurable:true,value:620});
+              visualViewport.dispatchEvent(new Event('resize'))""")
+            check_text_bounds(ime_open=True)
+            if not mobile("document.activeElement === localDraft && localDraft.value === 'draft'"):
+                raise RuntimeError("Keyboard reopening lost focus or changed the draft")
+            mobile("localDraft.value = ''; localDraft.dispatchEvent(new Event('input'))")
             mobile("""viewer.dispatchEvent(new PointerEvent('pointerdown'));
               delete visualViewport.height; delete visualViewport.offsetTop; delete visualViewport.pageTop;
               visualViewport.dispatchEvent(new Event('resize'))""")

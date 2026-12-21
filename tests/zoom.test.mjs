@@ -166,15 +166,23 @@ test('switching to a different display resolution clears savedZoom', () => {
   assert.ok(Math.abs(after.v - 0.5) < 1e-9);
 });
 
-test('Send Text bottom-aligns a fitted desktop and restores centering on return to keys', () => {
-  const h = createHarness();
+test('IME visibility repositions a fitted frame even with unchanged stage, composer and focus', () => {
+  const stageRect = { left: 0, top: 112, width: 390, height: 362 };
+  const h = createHarness({ stageRect });
   const anchor = () => ({ x: 0.5, y: 0.9 });
-  h.view.layoutKeyboard(true, true, anchor);
-  h.setStageRect({ left: 0, top: 112, width: 390, height: 362 });
-  const { frame } = h.view;
-  assert.equal(frame.top + frame.height, 474);
-  h.view.layoutKeyboard(true, false, anchor);
-  assert.equal(h.view.frame.top, 112 + (362 - frame.height) / 2);
+  const centered = h.view.frame;
+  const transform = h.video.style.transform;
+  for (const visible of [true, false, true]) {
+    h.view.layoutKeyboard(true, true, anchor, true, visible);
+    if (visible) {
+      assert.equal(h.view.frame.top + h.view.frame.height, 474);
+    } else {
+      assert.deepEqual(h.view.frame, centered);
+      assert.equal(h.video.style.transform, transform);
+    }
+  }
+  h.view.layoutKeyboard(true, false, anchor, false, true);
+  assert.deepEqual(h.view.frame, centered);
 });
 
 test('last touch remains visible after resize and scroll, with no cumulative keyboard inset', () => {
