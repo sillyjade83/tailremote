@@ -66,9 +66,15 @@ The client preserves the browser touch identifier on the wire. Windows injection
 
 The portable host runs in the interactive session. With Remote Unlock, [Service.cpp](../windows/host/Service.cpp) launches a separate `--host` process on the active console session's default desktop using a session-specific duplicate of its service token. Touch requires a nonzero session, an attached default input desktop and successful initialization of the Windows 8+ injection APIs. TailRemote targets Windows 10/11. Session 0, UAC secure desktops and the lock screen are outside native touch support. Windows integrity restrictions can block injection into elevated apps. UIAccess requires an appropriately signed, trusted installation. This change grants no UIAccess or elevation. Secure or elevated targets have not been verified.
 
+### Calibrating native press and hold
+
+On Windows, **Stream → Native touch dead zone** saves a radius locally for this display. It starts at 4 CSS pixels and offers Off or 1–10 px. DOWN goes out immediately. Inside the radius, heartbeats and UP stay at the original point. Moving beyond it enables normal movement for the rest of that contact. Larger values hide more jitter but also hide the beginning of slow drags. Windows decides whether a hold opens a menu. The viewer adds no mouse click.
+
+On an iPhone, open `?touchDebug=1` in Touch mode. Compare Off and 4 px on the same Explorer item with Windows press-and-hold enabled. **Peak** measures the largest distance from the starting point. Check for exactly one menu, no stray click, and an **anchored** result through release. If a stationary hold shows **moving**, try the smallest whole radius covering the observed drift. Check quick taps and slow and fast drags again. If a hold still fails, record Peak, state, duration and the host result.
+
 ### Tracing a swipe
 
-Use **Stream** to check the version and build against `/version.json`. Install the complete matching Windows package. The injection fix lives in the Windows executable. Add `?touchDebug=1` to the display URL (or `&touchDebug=1` after other parameters) and reconnect. Remove the flag and reload to disable diagnostics. No settings or traces are saved in browser storage.
+Use **Stream** to check the version and build against `/version.json`. Install the complete matching Windows package. Add `?touchDebug=1` to the display URL (or `&touchDebug=1` after other parameters) and reconnect. Remove the flag and reload to disable diagnostics. The viewer does not save the debug flag or traces in browser storage.
 
 - **Surface** counts touch pointers on the viewer. The DOM pointer ID, Touch.identifier on the wire and Windows injection slot are different identifiers. The stage uses non-passive Touch Events and prevents the browser default. Touch targets stay bound to their starting surface. A tap wholly in a letterbox margin has no remote coordinate. Start inside the displayed desktop.
 - **Sent** counts accepted data-channel sends. Movement keeps the latest sample per animation frame and flushes pending motion before UP. DOWN and CANCEL are immediate. A second surface finger discards pending motion and cancels the contact before local pan/zoom. Lifting one finger cannot resume the swipe. The keyboard is a separate target. Opening or closing it releases active input.

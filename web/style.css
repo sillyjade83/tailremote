@@ -1315,6 +1315,9 @@ dialog select:hover {
   padding: 7px 0;
   gap: 12px;
 }
+@media (orientation: landscape) {
+  .field.verticalAlignment { display: none; }
+}
 #panelContent .sub {
   margin: 8px 0 4px;
 }

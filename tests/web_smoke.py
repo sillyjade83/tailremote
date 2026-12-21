@@ -637,6 +637,7 @@ def main() -> int:
             }, session_id=session_id)
             cdp.call("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 5}, session_id=session_id)
             cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source": """
+              Object.defineProperty(navigator, 'platform', {value: 'iPhone'});
               // Deny the first preference read. The next reload uses actual storage.
               if (!sessionStorage.getItem('deniedQuickRead')) {
                 const read = Storage.prototype.getItem;
@@ -707,9 +708,37 @@ def main() -> int:
             wait_until(lambda: offer_requests[-1].get("videoDebug") is True, "Missing Windows debug flag")
             if not mobile("!!document.querySelector('#videoDebug button')"):
                 raise RuntimeError("Missing decoded frame control")
+
+            def open_alignment():
+                return mobile("""displayButton.click();
+                    document.querySelector('#panel .verticalAlignment select')?.value""")
+
+            def align(value):
+                mobile(f"""{{ const field = document.querySelector('#panel .verticalAlignment select');
+                    field.value = '{value}'; field.dispatchEvent(new Event('change')) }}""")
+
+            if open_alignment() != 'center':
+                raise RuntimeError("Missing iPhone Display alignment or wrong default")
+            stage_bounds = mobile("stage.getBoundingClientRect().toJSON()")
+            for choice, ratio in [('top', 0), ('bottom', 1), ('center', 0.5)]:
+                align(choice)
+                rect = mobile("document.getElementById('screen').getBoundingClientRect().toJSON()")
+                gap = stage_bounds['height'] - rect['height']
+                if (gap <= 0 or abs(rect['top'] - stage_bounds['top'] - ratio * gap) >= 1 or
+                        mobile("stage.getBoundingClientRect().toJSON()") != stage_bounds):
+                    raise RuntimeError(f"Incorrect portrait placement or stage moved for {choice}")
+            for width, height in [(780, 360), (360, 780)]:
+                cdp.call("Emulation.setDeviceMetricsOverride", {
+                    "width": width, "height": height, "deviceScaleFactor": 1, "mobile": True,
+                }, session_id=session_id)
+                wait_until(lambda: mobile("!!document.querySelector('.verticalAlignment select').getClientRects().length")
+                           == (height > width), "Display alignment visibility did not follow rotation")
             about = mobile("qualityButton.click(); viewerVersion.hidden ? '' : viewerVersion.textContent")
             if not mobile("videoCodec.value === 'H264' && videoCodec.options[1].disabled"):
                 raise RuntimeError("AV1 enabled for an H264-only host")
+            if not mobile("touchDeadZone.value === '4'"):
+                raise RuntimeError("Unexpected default native touch dead zone")
+            mobile("touchDeadZone.value = '5'; touchDeadZone.dispatchEvent(new Event('change'))")
             initial_offers = len(offer_requests)
             if offer_requests[-1].get("followHostMute") is not True or not mobile(
                     "followHostMute.value === 'on' && !followHostMute.disabled"):
@@ -817,6 +846,27 @@ def main() -> int:
               }""")
             wait_until(lambda: mobile(f"touchDebug.textContent.includes('Sent {len(swipe)} · acked {len(swipe)}')"),
                        "Touch acknowledgments were not counted")
+            # Exercise TouchEvent through the real protocol on a recording channel.
+            # Chromium can filter tiny CDP moves, so supply exact CSS positions.
+            mobile("""window.nativeSample = (type, offset, force) => {
+              const point = new Touch({identifier: 37, target: stage, clientX: 170 + offset,
+                clientY: 390, force, radiusX: 1 + force * 8, radiusY: 3});
+              const live = type === 'touchend' ? [] : [point];
+              stage.dispatchEvent(new TouchEvent(type, {cancelable:true, touches:live,
+                targetTouches:live, changedTouches:[point]}));
+            }; nativeSample('touchstart', 0, 0.2); nativeSample('touchmove', 5, 0.95)""")
+            wait_until(lambda: mobile("framesSent.some(m => m.type === 'TouchInput' && m.id === 37 && m.action === 'update')"),
+                       "Missing native touch heartbeat")
+            mobile("nativeSample('touchend', -2, 0)")
+            wait_until(lambda: mobile("touchDebug.textContent.includes('Peak 5.0 / 5 CSS px · anchored')"),
+                       "Missing native dead zone diagnostic")
+            if not mobile("""(() => {
+              const stream = framesSent.filter(m => m.type === 'TouchInput' && m.id === 37);
+              return stream[0].action === 'down' && stream.at(-1).action === 'up' &&
+                stream.every(m => m.x === stream[0].x && m.y === stream[0].y &&
+                  !('force' in m || 'pressure' in m || 'radiusX' in m || 'radiusY' in m));
+            })()"""):
+                raise RuntimeError("A jittering hold moved the wire contact or sent pressure data")
             mobile("framesSent.splice(0,framesSent.length,...framesSent.filter(m => m.type !== 'TouchInput'));true")
             touch("Start", (120, 390))
             touch("Start", (120, 390), (240, 390))
@@ -1037,6 +1087,26 @@ def main() -> int:
             check_text_bounds()
             if mobile("document.activeElement === localDraft"):
                 raise RuntimeError("Outside press kept draft focus")
+            # The previous pinch left horizontal room for panning. Start a
+            # two-finger drag in each black area, without touching the video.
+            margins = mobile("""(() => {
+              const image = document.getElementById('screen').getBoundingClientRect();
+              // Stay clear of the floating toolbar at the top of the stage.
+              return [Math.round(image.top - 32), Math.round(image.bottom + 32)];
+            })()""")
+            count_contacts = "framesSent.filter(m => m.type === 'TouchInput').length"
+            before = mobile(count_contacts)
+            for y, dx in zip(margins, [32, -32]):
+                if not mobile(f"[100, 220].every(x => document.elementFromPoint(x, {y}) === stage)"):
+                    raise RuntimeError("Black area did not reach the stage")
+                left = "document.getElementById('screen').getBoundingClientRect().left"
+                start_left = mobile(left)
+                touch("Start", (100, y), (220, y))
+                touch("Move", (100 + dx, y), (220 + dx, y))
+                touch("End")
+                if abs(mobile(left) - start_left - dx) >= 1 or mobile(count_contacts) != before:
+                    raise RuntimeError("Black area pan failed or sent a native contact")
+                check_text_bounds()
             tap("#localDraft")
             wait_until(lambda: mobile("document.activeElement === localDraft"), "Draft did not refocus")
             tap("#draftEnter")
@@ -1114,9 +1184,17 @@ def main() -> int:
             wait_until(lambda: mobile("!keyboardDeck.hidden"), "Keyboard did not reopen")
             tap("#quickHandle")
             check_quick_bounds()
+            open_alignment()
+            align('top')
             mobile("framesSent.length = 0")
             cdp.call("Page.reload", session_id=session_id)
             wait_until(lambda: mobile("window.framesSent?.some(m => m.type === 'InputHello')"), "No hello after reload")
+            if not mobile("qualityButton.click(); touchDeadZone.value === '5'"):
+                raise RuntimeError("Native touch dead zone was not restored on reload")
+            if open_alignment() != 'top':
+                raise RuntimeError("Display alignment was not restored on reload")
+            align('center')
+            mobile("panel.close()")
             wait_until(lambda: offer_requests[-1].get("followHostMute") is False,
                        "Saved audio preference missing after reload")
             wait_until(lambda: mobile("!keyboardDeck.hidden") and center("#keyboardSwitch")[0] < 80,

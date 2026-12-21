@@ -17,7 +17,7 @@ export const isTapModifier = code => /^(Control|Alt|Shift)(Left|Right)$/.test(co
 const buttonBits = [1, 4, 2, 8, 16];
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
-export function installInput({ stage, zoom, touchViewer, touchCursor, send, cancelPending, mode, getPrefs, getHost, getProtocol, onBeforePaste, onRemoteClipboardAction }) {
+export function installInput({ stage, zoom, touchViewer, touchCursor, touchDebug, send, cancelPending, mode, getPrefs, getHost, getProtocol, onBeforePaste, onRemoteClipboardAction }) {
   let features = null;
   const capabilityListeners = new Set();
   const rawTransmit = send;
@@ -529,6 +529,8 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, send, canc
     touchCursor,
     mode: effectiveMode,
     getPrefs,
+    getHost,
+    touchDebug,
     state,
     modifiers,
     pointAt,

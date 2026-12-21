@@ -1,5 +1,6 @@
 import { setFollowHostMute } from './audio.js';
 import { av1Available, av1DecodeInfo } from './codec.js';
+import { maxTouchDeadZone } from './input-touch.js';
 import { api } from './api.js';
 import { av1LevelLabel } from './video-quality.js';
 import { displayModeControls, getDisplayModeVersion, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
@@ -65,6 +66,7 @@ export function installPanels({
   zoom,
   touchViewer,
   phoneViewer = false,
+  iphoneViewer = false,
   input,
   getHost,
   setHost,
@@ -269,6 +271,19 @@ export function installPanels({
 
     // Render cached displays immediately on open.
     renderDisplayList(hostSnapshot);
+
+    if (iphoneViewer) {
+      const alignment = selectField(content, t('panel.verticalAlignment'), [
+        ['top', t('panel.alignTop')],
+        ['center', t('panel.alignCenter')],
+        ['bottom', t('panel.alignBottom')],
+      ], zoom.verticalAlignment, value => {
+        zoom.setVerticalAlignment(value);
+        getPrefs().verticalAlignment = zoom.verticalAlignment;
+        save();
+      });
+      alignment.classList.add('verticalAlignment');
+    }
 
     const showModes = !phoneViewer && hostSnapshot.displayModes !== false;
     let modeHost = null;
@@ -534,6 +549,13 @@ export function installPanels({
     );
     if (touchViewer) {
       if (getHost()?.platform === 'windows') {
+        const zones = Array.from({ length: maxTouchDeadZone + 1 }, (_, px) =>
+          [String(px), px ? px + ' px' : t('panel.off')]);
+        const zone = selectField(content, t('panel.touchDeadZone'), zones, String(prefs.touchDeadZone), value => {
+          prefs.touchDeadZone = Number(value);
+          save();
+        });
+        zone.querySelector('select').id = 'touchDeadZone';
         segmentedField(content, t('panel.secureMouse'), [['off', t('panel.off')], ['on', t('panel.on')]],
           prefs.secureMouse ? 'on' : 'off', v => {
             input.releaseAll();

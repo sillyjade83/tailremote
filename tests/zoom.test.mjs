@@ -42,7 +42,9 @@ function createHarness({ stageRect = { left: 0, top: 0, width: 412, height: 915 
     }
     observe() {}
   };
-  globalThis.matchMedia = () => ({
+  let portrait = stageRect.height > stageRect.width;
+  globalThis.matchMedia = query => ({
+    get matches() { return query === '(orientation: portrait)' && portrait; },
     addEventListener() {},
   });
 
@@ -72,6 +74,10 @@ function createHarness({ stageRect = { left: 0, top: 0, width: 412, height: 915 
       video.videoWidth = w;
       video.videoHeight = h;
       emit(videoListeners, event);
+    },
+    rotate(toPortrait) {
+      portrait = toPortrait;
+      emit(windowListeners, 'resize');
     },
     triggerWindowResize() {
       emit(windowListeners, 'resize');
@@ -164,6 +170,68 @@ test('switching to a different display resolution clears savedZoom', () => {
   const after = h.focalPoint();
   assert.ok(Math.abs(after.u - 0.5) < 1e-9);
   assert.ok(Math.abs(after.v - 0.5) < 1e-9);
+});
+
+for (const [alignment, fraction] of [['top', 0], ['center', 0.5], ['bottom', 1]]) {
+  test('portrait ' + alignment + ' uses stage slack and returns after focused keyboard dismissal', () => {
+    const full = { left: 10, top: 30, width: 400, height: 780 };
+    const h = createHarness({ stageRect: full, videoWidth: 1440, videoHeight: 900 });
+    const anchor = () => ({ x: 0.5, y: 0.9 });
+    assert.equal(h.view.verticalAlignment, 'center');
+    h.view.setVerticalAlignment(alignment);
+    function check(rect, ratio) {
+      const y = (rect.height - 250) * ratio;
+      assert.deepEqual(h.view.viewport, rect);
+      assert.deepEqual(h.view.frame, { left: rect.left, top: rect.top + y, width: 400, height: 250 });
+      assert.equal(h.video.style.transform, 'translate3d(0px,' + y + 'px,0) scale(1)');
+    }
+    check(full, fraction);
+    const short = { ...full, top: 90, height: 336 };
+    h.view.layoutKeyboard(true, true, anchor, true, true);
+    h.setStageRect(short);
+    check(short, 1);
+    // WebKit can restore the stage before reporting the end of IME occlusion.
+    const restored = { ...full, height: 680 };
+    h.setStageRect(restored);
+    h.view.layoutKeyboard(true, true, anchor, true, false);
+    check(restored, fraction);
+    h.view.layoutKeyboard(true, true, anchor, true, true);
+    check(restored, 1);
+    h.view.layoutKeyboard(true, true, anchor, false, false);
+    check(restored, fraction);
+  });
+}
+
+test('landscape ignores portrait preference and invalid saved settings fall back to center', () => {
+  const portrait = { left: 0, top: 0, width: 400, height: 800 };
+  const h = createHarness({ stageRect: portrait, videoWidth: 2400, videoHeight: 900 });
+  h.view.setVerticalAlignment('top');
+  h.rotate(false);
+  h.setStageRect({ ...portrait, width: 800, height: 400 });
+  assert.equal(h.view.frame.top, 50);
+  h.rotate(true);
+  h.setStageRect(portrait);
+  assert.equal(h.view.frame.top, 0);
+  h.view.setVerticalAlignment('unknown');
+  assert.equal(h.view.verticalAlignment, 'center');
+  assert.equal(h.view.frame.top, 325);
+});
+
+test('alignment preserves zoom and horizontal pan and never overrides a movable vertical axis', () => {
+  const h = createHarness({ stageRect: { left: 0, top: 0, width: 400, height: 800 } });
+  const middle = { x: 200, y: 400 };
+  h.view.zoomAt(2, middle);
+  h.view.panBy(60, 0);
+  const before = h.view.frame;
+  h.view.setVerticalAlignment('top');
+  assert.equal(h.view.frame.left, before.left);
+  assert.equal(h.view.scale, 2);
+  h.view.zoomAt(5, middle);
+  h.view.panBy(20, 50);
+  const zoomed = h.view.frame;
+  h.view.setVerticalAlignment('bottom');
+  assert.deepEqual(h.view.frame, zoomed);
+  assert.equal(h.view.scale, 5);
 });
 
 test('IME visibility repositions a fitted frame even with unchanged stage, composer and focus', () => {

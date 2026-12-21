@@ -2,6 +2,9 @@
 export function createZoom(stage, video) {
   let viewport, frame, baseWidth, baseHeight, savedZoom = null;
   let pixelPerfect = false;
+  let verticalAlignment = 'center';
+  // The keyboard can make a portrait stage wider than it is tall.
+  const portrait = matchMedia('(orientation: portrait)');
   let scale = 1,
     maxScale = 1,
     dpr = 1,
@@ -34,7 +37,12 @@ export function createZoom(stage, video) {
     const height = pixelPerfect ? sourceHeight / dpr : baseHeight * scale;
     let x = offset(point.x - viewport.left - u * width, viewport.width, width);
     let y = offset(point.y - viewport.top - v * height, viewport.height, height);
-    if (keyboard?.text && keyboard.imeOpen && height < viewport.height) y = viewport.height - height;
+    if (height < viewport.height) {
+      const align = keyboard?.text && keyboard.imeOpen ? 'bottom'
+        : portrait.matches ? verticalAlignment : 'center';
+      if (align === 'top') y = 0;
+      if (align === 'bottom') y = viewport.height - height;
+    }
     if (keyboard && !keyboard.manual) {
       const anchor = keyboard.getAnchor();
       x = reveal(x, anchor?.x, width, viewport.width);
@@ -181,6 +189,15 @@ export function createZoom(stage, video) {
     },
     zoomAt,
     layoutKeyboard,
+    get verticalAlignment() { return verticalAlignment; },
+    setVerticalAlignment(value) {
+      const next = value === 'top' || value === 'bottom' ? value : 'center';
+      if (next === verticalAlignment) return;
+      verticalAlignment = next;
+      if (!portrait.matches || !frame || frame.height >= viewport.height) return;
+      // Reuse the current origin and scale so horizontal panning survives.
+      place(scale, 0, 0, { x: frame.left, y: frame.top });
+    },
     get pixelPerfect() { return pixelPerfect; },
     setPixelPerfect(enabled) {
       pixelPerfect = enabled;

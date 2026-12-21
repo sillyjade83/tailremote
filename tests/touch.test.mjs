@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { installTouchInput, trackpadGain } from '../web/input-touch.js';
+import { installTouchInput, touchDeadZone, trackpadGain } from '../web/input-touch.js';
 import { createZoom, createDesktopView } from '../web/zoom.js';
 
 function createFakeClock() {
@@ -73,6 +73,7 @@ function createTouchHarness({
   videoHeight = 900,
   dpr = 2,
   initialMode = 'trackpad',
+  platform = 'windows',
   prefs = {},
   touchViewer = true,
   initialPos = { x: 0.5, y: 0.5 },
@@ -115,7 +116,10 @@ function createTouchHarness({
   globalThis.MutationObserver = class {
     observe() {}
   };
-  globalThis.matchMedia = () => ({ addEventListener() {} });
+  globalThis.matchMedia = query => ({
+    matches: query === '(orientation: portrait)' && stageRect.height > stageRect.width,
+    addEventListener() {},
+  });
 
   const stage = {
     style: {},
@@ -170,6 +174,7 @@ function createTouchHarness({
     touchViewer,
     touchCursor,
     mode: () => curMode,
+    getHost: () => ({ platform }),
     getPrefs: () => prefs,
     state,
     modifiers: () => 0,
@@ -187,12 +192,14 @@ function createTouchHarness({
     releaseLatchedCodes() {},
   });
 
-  function dispatchTouch(type, coords) {
-    const targetTouches = coords.map(([clientX, clientY], idx) => ({ identifier: idx + 1, clientX, clientY }));
+  function dispatchTouch(type, coords, changed = []) {
+    const sample = ([clientX, clientY, extra], idx) => ({ identifier: idx + 1, clientX, clientY, ...extra });
+    const targetTouches = coords.map(sample);
     let prevented = false;
     emit(stageListeners, type, {
       type,
       targetTouches,
+      changedTouches: changed.map(sample),
       preventDefault() { prevented = true; },
     });
     return { prevented };
@@ -698,6 +705,20 @@ test('native pointer cancellation, pinch and teardown discard unsent motion exac
   }
 });
 
+test('native taps use the drawn rectangle and ignore black areas in every portrait placement', () => {
+  const h = createTouchHarness({ initialMode: 'direct', dpr: 3 });
+  for (const [alignment, top, gap] of [['top', 0, 700], ['center', 287.5, 50], ['bottom', 575, 50]]) {
+    h.zoom.setVerticalAlignment(alignment);
+    h.dispatchTouch('touchstart', [[200, gap]]);
+    h.dispatchTouch('touchend', []);
+    assert.equal(h.sent.length, 0);
+    h.dispatchTouch('touchstart', [[100, top + 112.5]]);
+    h.dispatchTouch('touchend', []);
+    assert.deepEqual(h.sent.map(m => [m.action, m.x, m.y]), [['down', 0.25, 0.5], ['up', 0.25, 0.5]]);
+    h.sent.length = 0;
+  }
+});
+
 test('both black areas pan locally after IME dismissal and the centered frame maps native taps', () => {
   const h = createTouchHarness({ initialMode: 'direct', dpr: 3 });
   const anchor = () => ({ x: 0.5, y: 0.5 });
@@ -736,6 +757,99 @@ test('native touch ignores letterbox taps and maps CSS positions independently o
     h.dispatchTouch('touchend', []);
     assert.deepEqual(h.sent.map(m => [m.x, m.y]), [[0.5, 0.5], [0.5, 1], [0.5, 1]]);
   }
+});
+
+test('native touch dead zone accepts whole CSS pixels including Off and rejects invalid preferences', () => {
+  for (const value of [0, 1, 5, 10]) assert.equal(touchDeadZone(value), value);
+  for (const value of [undefined, null, NaN, -1, 2.5, 11, '5']) assert.equal(touchDeadZone(value), 4);
+});
+
+test('Windows native tap sends down and up synchronously at the original position', () => {
+  const h = createTouchHarness({ initialMode: 'direct' });
+  h.dispatchTouch('touchstart', [[100, 400]]);
+  assert.deepEqual(h.sent, [{ id: 1, action: 'down', x: 0.25, y: 0.5 }]);
+  h.dispatchTouch('touchend', [], [[101, 398]]);
+  assert.deepEqual(h.sent[1], { id: 1, action: 'up', x: 0.25, y: 0.5 });
+  assert.deepEqual(h.pointerEvents, []);
+});
+
+test('native hold anchors jitter through heartbeat and lift, ignoring force and contact size', t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const h = createTouchHarness({ initialMode: 'direct', dpr: 3 });
+  h.dispatchTouch('touchstart', [[100, 400, { force: 0.1, radiusX: 2 }]]);
+  for (const [x, y] of [[100, 400], [102, 401], [97, 402], [104, 400]]) {
+    h.dispatchTouch('touchmove', [[x, y, { force: 0.9, radiusX: 9, radiusY: 12 }]]);
+    h.frame();
+    t.mock.timers.tick(250);
+  }
+  h.dispatchTouch('touchend', [], [[98, 399, { force: 0 }]]);
+  t.mock.timers.tick(2500);
+  h.frame();
+  assert.deepEqual(h.sent, ['down', 'update', 'update', 'up'].map(action =>
+    ({ action, id: 1, x: 0.25, y: 0.5 })));
+  assert.deepEqual(h.pointerEvents, []);
+});
+
+test('Windows slow drag crosses the initial CSS radius once, then tracks back inside it', () => {
+  const prefs = { touchDeadZone: 5 };
+  const h = createTouchHarness({ initialMode: 'direct', prefs, dpr: 3 });
+  h.zoom.zoomAt(2, { x: 200, y: 400 });
+  h.dispatchTouch('touchstart', [[200, 400]]);
+  prefs.touchDeadZone = 0; // A preference change only affects the next contact.
+  for (const [x, y] of [[201, 401], [202, 403], [203, 404], [204, 404], [201, 400]]) {
+    h.dispatchTouch('touchmove', [[x, y]]);
+    h.frame();
+  }
+  h.dispatchTouch('touchend', [], [[202, 400]]);
+  assert.deepEqual(h.sent.map(m => [m.action, m.x]), [
+    ['down', 0.5], ['update', 404 / 800], ['update', 401 / 800], ['up', 402 / 800],
+  ]);
+  h.sent.length = 0;
+  h.dispatchTouch('touchstart', [[200, 400]]);
+  h.dispatchTouch('touchmove', [[201, 400]]);
+  h.dispatchTouch('touchend', [], [[202, 400]]);
+  assert.deepEqual(h.sent.map(m => m.x), [0.5, 402 / 800, 402 / 800]);
+});
+
+test('Windows native flick flushes before lift and honors a crossing seen only on lift', () => {
+  const h = createTouchHarness({ initialMode: 'direct' });
+  h.dispatchTouch('touchstart', [[100, 400]]);
+  h.dispatchTouch('touchmove', [[225, 400]]);
+  h.dispatchTouch('touchend', [], [[240, 400]]);
+  h.frame();
+  h.dispatchTouch('touchstart', [[100, 400]]);
+  h.dispatchTouch('touchend', [], [[150, 400]]);
+  assert.deepEqual(h.sent.map(m => [m.action, m.x]), [
+    ['down', 0.25], ['update', 0.6], ['up', 0.6], ['down', 0.25], ['up', 0.375],
+  ]);
+});
+
+test('cancel or second finger during jitter sends one anchored cancel and stops heartbeat', t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  for (const second of [false, true]) {
+    const h = createTouchHarness({ initialMode: 'direct' });
+    h.dispatchTouch('touchstart', [[100, 400]]);
+    h.dispatchTouch('touchmove', [[103, 401]]);
+    if (second) {
+      h.dispatchTouch('touchstart', [[103, 401], [200, 400]]);
+      h.dispatchTouch('touchend', [[103, 401]]);
+      h.dispatchTouch('touchmove', [[150, 410]]);
+    } else h.pointerCancel();
+    h.dispatchTouch('touchend', [], [[150, 410]]);
+    h.frame();
+    t.mock.timers.tick(2500);
+    assert.deepEqual(h.sent, ['down', 'cancel'].map(action => ({ id: 1, action, x: 0.25, y: 0.5 })));
+    assert.deepEqual(h.pointerEvents, []);
+  }
+});
+
+test('non-Windows native contact retains unfiltered motion', () => {
+  const h = createTouchHarness({ initialMode: 'direct', platform: 'other', prefs: { touchDeadZone: 8 } });
+  h.dispatchTouch('touchstart', [[100, 400]]);
+  h.dispatchTouch('touchmove', [[101, 400]]);
+  h.frame();
+  h.dispatchTouch('touchend', [], [[102, 400]]);
+  assert.deepEqual(h.sent.map(m => m.x), [0.25, 101 / 400, 102 / 400]);
 });
 
 test('stationary native contact is refreshed until release', t => {

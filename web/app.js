@@ -6,6 +6,7 @@ import { api } from './api.js';
 import { viewerMatchTarget } from './display-mode.js';
 import { initLanguage, onLanguageChange, t } from './i18n.js';
 import { createZoom, createDesktopView } from './zoom.js';
+import { touchDeadZone } from './input-touch.js';
 import { installTouchDebug } from './touch-debug.js';
 import { installInput } from './input.js';
 import { installTransfer } from './transfer.js';
@@ -77,6 +78,7 @@ const DEFAULTS = {
   tapDrag: true,
   secureMouse: true,
   view: 'fit',
+  verticalAlignment: 'center',
   hud: false,
 };
 
@@ -92,6 +94,7 @@ function startViewer() {
     matchMedia('(pointer: coarse)').matches ||
     (navigator.maxTouchPoints > 0 && matchMedia('(max-width: 1024px)').matches && !matchMedia('(pointer: fine)').matches);
   const phoneViewer = touchViewer && Math.min(screen.width, screen.height) < 600;
+  const iphoneViewer = phoneViewer && /iPhone/i.test(navigator.userAgent + ' ' + navigator.platform);
   document.body.classList.toggle('touch-mode', touchViewer);
   const stage = $('stage');
   const toolbar = $('toolbar');
@@ -379,6 +382,7 @@ function startViewer() {
     } catch {}
     prefs = Object.fromEntries(Object.entries(DEFAULTS).map(([key, value]) => [key, saved[key] ?? value]));
     prefs.secureMouse = saved.secureMouse !== false;
+    prefs.touchDeadZone = touchDeadZone(saved.touchDeadZone);
     if (saved.dataSaver === undefined) {
       const oldBitrate = String(saved.maxBitrate ?? '');
       prefs.dataSaver = oldBitrate === '1' || oldBitrate === '6' || (typeof saved.fps === 'number' && saved.fps <= 30);
@@ -398,6 +402,7 @@ function startViewer() {
         ? host.name + ' · ' + display.name + ' · TailRemote'
         : host.name + ' · TailRemote';
     if (!touchViewer) zoom.setViewMode(prefs.view);
+    if (iphoneViewer) zoom.setVerticalAlignment(prefs.verticalAlignment);
     setLabel('displayButton', display.name);
     $('displayButton').title = t('toolbar.displayTitle');
     refreshBadges();
@@ -499,6 +504,7 @@ function startViewer() {
     reveal,
     load,
   });
+  const touchDebug = installTouchDebug(stage, running);
   initSession({
     onAv1Fallback(reason) {
       prefs.codec = 'H264';
@@ -509,7 +515,7 @@ function startViewer() {
     },
     debugVideo,
     touchViewer,
-    touchDebug: installTouchDebug(stage, running),
+    touchDebug,
     getHost,
     getDisplay,
     getPrefs,
@@ -588,6 +594,7 @@ function startViewer() {
     touchViewer,
     stage,
     touchCursor: $('touchCursor'),
+    touchDebug,
     getPrefs,
     mode: () => prefs?.touch || 'trackpad',
     getProtocol: () => current?.protocol,
@@ -605,6 +612,7 @@ function startViewer() {
     zoom,
     touchViewer,
     phoneViewer,
+    iphoneViewer,
     input,
     getHost,
     setHost: (next) => { host = next; },
