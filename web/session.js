@@ -352,7 +352,7 @@ export function initSession({
     };
   }
 
-  connect = async (switchDirection = false, { retry, test60 = false } = {}) => {
+  connect = async (switchDirection = false, { retry } = {}) => {
     suppressAutoReconnect = false;
     clearAutoReconnect(false);
     const generation = ++version;
@@ -378,11 +378,11 @@ export function initSession({
     let av1Stage = '';
     const codec = prefs.codec === 'AV1' ? 'AV1' : 'H264';
     const requestedFps = prefs.fps;
-    const av1Trace = codec === 'AV1' ? { retry, test60, probes: [] } : null;
+    const av1Trace = codec === 'AV1' ? { retry, probes: [] } : null;
     let attemptFps = retry ? 30 : requestedFps;
     let firstFrameReady = false;
     const retryRate = reason => {
-      if (generation !== version || suppressAutoReconnect || codec !== 'AV1' || attemptFps === 30) return false;
+      if (generation !== version || suppressAutoReconnect || codec !== 'AV1' || retry || attemptFps === 30) return false;
       resetStartupRecovery();
       // Preserve the first attempt across just this one guarded reconnect.
       connect(switchDirection, { retry: { ...av1Trace, reason } });
@@ -390,7 +390,8 @@ export function initSession({
     };
     const fallback = reason => {
       if (generation !== version || suppressAutoReconnect || codec !== 'AV1') return;
-      if (retryRate(reason)) return;
+      // A different frame rate cannot add a missing native AV1 Main payload.
+      if (av1Stage !== 'no-AV1-Main' && retryRate(reason)) return;
       lastAv1Failure = reason;
       onAv1Fallback(reason);
       resetStartupRecovery();
@@ -733,10 +734,7 @@ export function initSession({
       if (av1Trace) {
         av1Trace.probes = offerInfo.probes;
         av1Trace.info = offerInfo.info;
-        // An explicit one-session diagnostic trial still uses the negotiated
-        // level, host limits, first-frame watchdog and 30 fps recovery.
-        attemptFps = test60 && debugVideo && requestedFps === 60 && offerInfo.av1LevelIdx === 12
-          ? 60 : offerInfo.av1Fps;
+        attemptFps = offerInfo.av1Fps;
       }
       // The browser connects to the private UDP candidate in the host answer.
       if (generation !== version) return;

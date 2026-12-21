@@ -1266,7 +1266,8 @@ def main() -> int:
                     throw Error('AV1 rate shown for H264');
                   navigator.mediaCapabilities.decodingInfo = async () => ({supported:true});
                   window.refuseRate = false;
-                  RTCPeerConnection.prototype.setRemoteDescription = async () => {
+                  RTCPeerConnection.prototype.setRemoteDescription = async function() {
+                    window.lastPeer = this;
                     if (window.refuseRate) { window.refuseRate = false; throw Error('mock high-rate refusal'); }
                   };
                   videoQuality.value='auto'; videoQuality.dispatchEvent(new Event('change'));
@@ -1299,30 +1300,72 @@ def main() -> int:
                 mobile("av1RateReport.closest('details').open = true")
                 wait_until(lambda: mobile("av1RateReport.textContent.includes('startup retry (75 fps, remote-answer')"),
                            "Startup retry origin lost")
-                # Reject only the capability query. Confirm the default never sends 60,
-                # then explicitly test one offer and its existing guarded retry.
+                # An unsupported probe is advisory. Check the actual offer separately
+                # from the mocked stats and the simulated answer failure below.
                 previous = len(offer_requests)
                 mobile("""const realFetch = window.fetch.bind(window);
                   window.fetch = (url, options) => String(url).endsWith('/stats')
-                    ? Promise.resolve(Response.json({requestedFps:30, captureFps:30, av1DisplayHz:60,
+                    ? Promise.resolve(Response.json({requestedFps:window.mockRate, captureFps:window.mockRate, av1DisplayHz:60,
                         av1PixelBudgetFps:192, av1LevelIdx:12})) : realFetch(url, options);
-                  navigator.mediaCapabilities.decodingInfo = async ({video}) => ({supported:video.framerate <= 30});
+                  window.mockRate = 60;
+                  navigator.mediaCapabilities.decodingInfo = async () => ({supported:false});
                   av1Fps.value='60'; av1Fps.dispatchEvent(new Event('change'))""")
-                wait_until(lambda: len(offer_requests) > previous, "Missing probe fallback offer")
+                wait_until(lambda: len(offer_requests) > previous, "Missing selected AV1 offer")
                 mobile("qualityButton.click(); av1RateReport.closest('details').open = true")
-                wait_until(lambda: mobile("""av1RateReport.textContent.includes('60 → 30 → 30 fps') &&
-                    av1RateReport.textContent.includes('capability probe') && !av1Trial.hidden"""),
-                    "Missing probe fallback trace or manual test")
-                mobile("window.refuseRate = true; av1Trial.click()")
-                wait_until(lambda: len(offer_requests) >= previous + 3, "Manual trial failed to recover")
+                wait_until(lambda: mobile("""av1RateReport.textContent.includes('60 → 60 → 60 fps') &&
+                    av1RateReport.textContent.includes('unsupported (advisory)') &&
+                    av1RateReport.textContent.includes('Reason · none')"""),
+                    "Negative capability probe incorrectly reported as playback failure")
                 rates = [(o['codec'], o['fps']) for o in offer_requests[previous:]]
-                if rates != [('AV1', 30), ('AV1', 60), ('AV1', 30)]:
-                    raise RuntimeError(f'Wrong probe/trial/retry sequence {rates}')
-                mobile("qualityButton.click(); av1RateReport.closest('details').open = true")
-                wait_until(lambda: mobile("""av1RateReport.textContent.includes('manual 60 fps trial') &&
-                    av1RateReport.textContent.includes('startup retry (60 fps') && av1Trial.hidden"""),
-                    "Manual test history missing or retry loop")
-                print("PASS: AV1 controls, per-display preference, probe trace and bounded trial recovery")
+                if rates != [('AV1', 60)]:
+                    raise RuntimeError(f'Probe changed the AV1 ceiling {rates}')
+
+                # Signal connected but never deliver a frame. Run the real watchdog.
+                mobile("""window.mockRate = 30;
+                    Object.defineProperty(lastPeer, 'connectionState', {value:'connected'});
+                    lastPeer.onconnectionstatechange()""")
+                wait_until(lambda: len(offer_requests) >= previous + 2, "First-frame watchdog failed")
+                if [(o['codec'], o['fps']) for o in offer_requests[previous:]] != [('AV1', 60), ('AV1', 30)]:
+                    raise RuntimeError("Wrong first-frame retry")
+                mobile("""if (!panel.open) qualityButton.click();
+                    av1RateReport.closest('details').open = true""")
+                wait_until(lambda: mobile("""av1RateReport.textContent.includes('60 → 30 → 30 fps') &&
+                    av1RateReport.textContent.includes('startup retry (60 fps, first-frame')"""),
+                    "Watchdog retry misreported as capability failure")
+
+                # Refuse both AV1 answers. Even with a negative probe the exact
+                # sequence must be 60, 30, then the standard H264 recovery.
+                mobile("av1Fps.value='30'; av1Fps.dispatchEvent(new Event('change'))")
+                wait_until(lambda: len(offer_requests) == previous + 3, "Missing reset to 30")
+                previous = len(offer_requests)
+                mobile("""qualityButton.click();
+                  RTCPeerConnection.prototype.setRemoteDescription = async function() {
+                    if (this.localDescription.sdp.includes('AV1/90000')) throw Error('mock refusal');
+                  };
+                  av1Fps.value='60'; av1Fps.dispatchEvent(new Event('change'))""")
+                wait_until(lambda: len(offer_requests) >= previous + 3, "Missing H264 recovery")
+                rates = [(o['codec'], o['fps']) for o in offer_requests[previous:]]
+                if rates[:2] != [('AV1', 60), ('AV1', 30)] or len(rates) != 3 or rates[2][0] != 'H264':
+                    raise RuntimeError(f'Wrong AV1 retry sequence {rates}')
+                # Receiver capabilities alone are insufficient. Remove Main from
+                # the native offer, without touching the answer or signaling.
+                previous = len(offer_requests)
+                mobile("""qualityButton.click();
+                  const createOffer = RTCPeerConnection.prototype.createOffer;
+                  window.createdOffers = 0;
+                  RTCPeerConnection.prototype.createOffer = async function(...args) {
+                    window.createdOffers++;
+                    const video = this.getTransceivers().find(t => t.receiver.track.kind === 'video');
+                    const codecs = RTCRtpReceiver.getCapabilities('video').codecs;
+                    video.setCodecPreferences(codecs.filter(c => c.mimeType === 'video/H264'));
+                    return createOffer.apply(this, args);
+                  };
+                  videoCodec.value='AV1'; videoCodec.dispatchEvent(new Event('change'))""")
+                wait_until(lambda: len(offer_requests) > previous, "Missing fallback for absent AV1 Main")
+                if (len(offer_requests) != previous + 1 or offer_requests[-1]['codec'] != 'H264' or
+                        not mobile("createdOffers === 2 && document.body.textContent.includes('AV1 → H.264 · no-AV1-Main')")):
+                    raise RuntimeError("Retried or signaled AV1 without native Main")
+                print("PASS: AV1 preference, advisory probe, native Main gate and bounded rate recovery")
             elif mobile("RTCRtpReceiver.getCapabilities('video').codecs.some(c=>c.mimeType==='video/AV1' && !c.sdpFmtpLine?.includes('profile=1'))"):
                 raise RuntimeError("AV1 unexpectedly disabled")
 

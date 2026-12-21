@@ -59,7 +59,6 @@ function selectField(parent, label, choices, selected, onChange) {
 }
 
 export function installPanels({
-  debugVideo,
   refreshTouchMode,
   panel,
   toolbar,
@@ -638,22 +637,7 @@ export function installPanels({
     const sender = reading('Host Encoder');
     const receiver = reading('Browser Decoder');
     const av1 = prefs.codec === 'AV1' ? reading('AV1 FPS · Selected → sent → host ceiling') : null;
-    let trial;
-    if (av1) {
-      av1.id = 'av1RateReport';
-      if (debugVideo) {
-        trial = el('button', 'Test 60 fps once (reconnect)', 'panelActionBtn');
-        trial.type = 'button';
-        trial.id = 'av1Trial';
-        trial.hidden = true;
-        trial.onclick = () => {
-          if (trial.hidden || previousSession !== getCurrent() || !customAv1Rate(getPrefs())) return;
-          closePanel();
-          connect(false, { test60: true });
-        };
-        details.append(trial);
-      }
-    }
+    if (av1) av1.id = 'av1RateReport';
     const network = reading('Connection');
     const relayFixRow = el('dd', null, 'relay-fix-row');
     relayFixRow.hidden = true;
@@ -835,7 +819,6 @@ export function installPanels({
             av1.textContent = [report.path, 'Reason · ' + report.reason, 'Probe · ' + report.probe,
               'Display · ' + report.limits, report.measured].join('\n');
           } else av1.textContent = '—';
-          if (trial) trial.hidden = !report?.canTest60;
         }
         for (const [i, result] of results.entries()) {
           if (result.status === 'rejected')

@@ -249,10 +249,10 @@ async function probeAv1(display, levelIdx, requested, probes) {
 export async function av1DecodeInfo(display, requested = 30, probes) {
   // Index 12 is Level 5.0, index 8 is Level 4.0. If probing is
   // unavailable, the existing in-place startup recovery guards the trial.
-  for (const fps of requested === 30 ? [30] : [requested, 30]) {
+  // Probe 30 for a high-rate stream only if startup actually needs a retry.
+  for (const fps of requested < 30 ? [requested, 30] : [requested]) {
     for (const levelIdx of [12, 8]) {
-      // A lower level can cap the request. Prefer 5.0 at 30 over
-      // downscaling an unsupported high rate to a smaller profile.
+      // Don't choose a lower level that can't carry this display rate.
       if (fps > 30 && levelIdx === 8 && display.pixelWidth * display.pixelHeight * fps > 62208000) continue;
       const info = await probeAv1(display, levelIdx, fps, probes);
       if (info?.supported !== false) {
@@ -271,11 +271,11 @@ export async function setViewerOffer(pc, display, fps, codec) {
     await pc.setLocalDescription(offer);
     const probes = [];
     const info = await av1DecodeInfo(display, fps, probes);
-    // MediaCapabilities may reject both parameterized queries even when
-    // WebRTC offers Main and actually decodes it. On explicit selection,
-    // try the host-sized stream under the existing first-frame guard.
-    // videoOffer still requires Main and respects explicit lower levels.
-    return { av1LevelIdx: info?.levelIdx ?? 12, av1Fps: info?.fps ?? 30, probes, info };
+    // WebKit can report unsupported even for a working WebRTC stream.
+    // videoOffer checks native Main and preserves explicit level limits.
+    // Leave high-rate recovery to negotiation and the first-frame watchdog.
+    const av1Fps = fps > 30 ? fps : info?.fps ?? 30;
+    return { av1LevelIdx: info?.levelIdx ?? 12, av1Fps, probes, info };
   }
   const wantH264 = normalizedCodec === 'AUTO' || normalizedCodec === 'H264';
   const wantH265 = normalizedCodec === 'AUTO' || normalizedCodec === 'H265' || normalizedCodec === 'HEVC';

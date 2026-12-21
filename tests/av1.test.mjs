@@ -157,7 +157,7 @@ test('only AV1 Maxxing uses the per-display FPS limit, independent of the H264 t
   }
 });
 
-test('AV1 probes the selected rate at native size, respects level limits and retries 30', async t => {
+test('AV1 tries each selected ceiling with native Main even when the probe rejects playback', async t => {
   const display = { pixelWidth: 1440, pixelHeight: 900 };
   const pc = { createOffer: async () => ({ type: 'offer', sdp }), setLocalDescription: async () => {} };
   const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
@@ -180,15 +180,22 @@ test('AV1 probes the selected rate at native size, respects level limits and ret
   }
   await setViewerOffer(pc, { pixelWidth: 3840, pixelHeight: 2160 }, 100, 'AV1');
   assert.deepEqual(seen.at(-1), [3840, 2160, 30]);
-  max = 30;
-  const fallback = await setViewerOffer(pc, display, 60, 'AV1');
-  assert.deepEqual(fallback.probes, [
-    { levelIdx: 12, fps: 60, status: 'unsupported' },
-    { levelIdx: 12, fps: 30, status: 'supported' },
-  ]);
-  assert.equal(fallback.av1Fps, 30);
-  assert.equal((await setViewerOffer(pc, display, 75, 'AV1')).av1Fps, 30);
-  assert.deepEqual(seen.slice(-2), [[1440, 900, 75], [1440, 900, 30]]);
+  for (max of [30, 0]) {
+    for (const fps of [45, 60, 75, 100]) {
+      const attempt = await setViewerOffer(pc, display, fps, 'AV1');
+      assert.equal(attempt.av1Fps, fps);
+      assert.deepEqual(attempt.probes[0], { levelIdx: 12, fps, status: 'unsupported' });
+      assert.ok(attempt.probes.every(p => p.fps === fps));
+      const limited = sdp.replace('idx=5', 'idx=8');
+      assert.equal(videoOffer(limited, 'AV1', attempt.av1LevelIdx), limited);
+      assert.throws(() => videoOffer(sdp.replace('profile=0', 'profile=1'), 'AV1', attempt.av1LevelIdx),
+        /AV1 Main unavailable/);
+    }
+  }
+  const count = seen.length;
+  assert.deepEqual(await setViewerOffer(pc, display, 60, 'H264'), { hevcLevel: null });
+  assert.equal(seen.length, count);
+  assert.doesNotMatch(videoOffer(sdp, 'H264'), /AV1/);
   const stats = videoReadout(new Map([['in', { kind: 'video', type: 'inbound-rtp', framesPerSecond: 41 }]]),
     null, {}, { fps: 100 }, { captureFps: 48, av1LevelIdx: 8 });
   assert.match(stats, /41.0 fps/);
@@ -198,16 +205,21 @@ test('AV1 probes the selected rate at native size, respects level limits and ret
 
 test('AV1 rate trace distinguishes probe decisions, retries, live updates and host clamps', () => {
   const probes = [{ fps: 60, levelIdx: 12, status: 'unsupported' }];
-  const session = { codec: 'AV1', requestedFps: 60, av1Trace: { sent: 30, probes } };
-  const host = { requestedFps: 30, captureFps: 30, av1DisplayHz: 60, av1PixelBudgetFps: 192, av1LevelIdx: 12 };
-  const report = () => av1RateReport(session, host, 29.98, 29.3);
+  const session = { codec: 'AV1', requestedFps: 60, av1Trace: { sent: 60, probes } };
+  const host = { requestedFps: 60, captureFps: 60, av1DisplayHz: 60, av1PixelBudgetFps: 192, av1LevelIdx: 12 };
+  const report = () => av1RateReport(session, host, 40.5, 39.2);
+  assert.equal(report().path, '60 → 60 → 60 fps');
+  assert.equal(report().reason, 'none');
+  assert.equal(report().probe, 'L5.0 @60 unsupported (advisory)');
+  assert.equal(report().measured, 'Encoded 40.5 · decoded 39.2 fps');
+  Object.assign(host, { captureFps: 48, av1PixelBudgetFps: 48, av1LevelIdx: 8 });
+  assert.equal(report().path, '60 → 60 → 48 fps');
+  assert.equal(report().reason, 'negotiated pixel-rate budget');
+  Object.assign(host, { requestedFps: 30, captureFps: 30, av1PixelBudgetFps: 192, av1LevelIdx: 12 });
+  session.av1Trace = { sent: 30, probes: [], retry: { sent: 60, probes, reason: 'first-frame' } };
   assert.equal(report().path, '60 → 30 → 30 fps');
-  assert.equal(report().reason, 'capability probe');
-  assert.equal(report().canTest60, true);
-  assert.equal(report().measured, 'Encoded 30.0 · decoded 29.3 fps');
-  session.av1Trace.retry = { sent: 60, probes: [], reason: 'first-frame' };
-  assert.match(report().reason, /startup retry .*60 fps, first-frame/);
-  assert.equal(report().canTest60, false);
+  assert.equal(report().reason, 'startup retry (60 fps, first-frame)');
+  assert.match(report().probe, /unsupported/);
   session.av1Trace = { sent: 60, probes: [] };
   assert.match(report().reason, /live update/);
   host.requestedFps = 60;

@@ -49,7 +49,6 @@ export function av1RateReport(session, host, encoded, decoded) {
   const reasons = [];
   const probes = [...(trace.retry?.probes ?? []), ...trace.probes];
   const rejected = probes.some(p => p.fps === selected && p.status === 'unsupported');
-  if (trace.test60 || trace.retry?.test60) reasons.push('manual 60 fps trial');
   if (trace.retry) {
     const first = trace.retry.sent ? trace.retry.sent + ' fps' : 'before offer';
     reasons.push('startup retry (' + first + ', ' + trace.retry.reason + ')');
@@ -63,7 +62,8 @@ export function av1RateReport(session, host, encoded, decoded) {
     if (ceiling === budget) reasons.push('negotiated pixel-rate budget');
     if (ceiling !== refresh && ceiling !== budget) reasons.push('host limit unknown');
   }
-  const probe = probes.map(p => 'L' + av1LevelLabel(p.levelIdx) + ' @' + p.fps + ' ' + p.status);
+  const probe = probes.map(p => 'L' + av1LevelLabel(p.levelIdx) + ' @' + p.fps + ' ' + p.status +
+    (p.status === 'unsupported' && selected > 30 ? ' (advisory)' : ''));
   return {
     path: [selected, sent, ceiling].map(n => number(n)).join(' → ') + ' fps',
     reason: reasons.join(' · ') || 'none',
@@ -71,8 +71,6 @@ export function av1RateReport(session, host, encoded, decoded) {
     limits: (hz > 1 ? hz + ' Hz' : hz != null ? 'default 60 Hz' : '— Hz') +
       ' · pixel budget ' + (budget > 0 ? budget : '—') + ' fps',
     measured: 'Encoded ' + number(encoded, 1) + ' · decoded ' + number(decoded, 1) + ' fps',
-    canTest60: selected === 60 && sent === 30 && ceiling === 30 && rejected &&
-      !trace.retry && !trace.test60 && host?.av1LevelIdx === 12 && hz >= 60 && budget >= 60,
   };
 }
 

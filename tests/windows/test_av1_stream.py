@@ -142,10 +142,19 @@ def rate_checks(js, server, source):
     try:
         moving = motion.stdout.readline().strip() == 'ready'
         for rate in (60, 30, 75, 100):
+            # Simulate only the negative capability result seen on iPhone.
+            # Keep Chrome's native SDP, real Windows host and decoder intact.
+            if rate == 60:
+                js("""const caps = navigator.mediaCapabilities;
+                    const original = caps.decodingInfo.bind(caps);
+                    caps.decodingInfo = q => q.video?.contentType.startsWith('video/AV1')
+                      ? Promise.resolve({supported:false}) : original(q)""")
             js(f"""if (!panel.open) qualityButton.click();
                 window.offerRate = 0;
                 av1Fps.value = '{rate}'; av1Fps.dispatchEvent(new Event('change'))""")
             wait_video(rate)
+            if rate == 60:
+                js('delete navigator.mediaCapabilities.decodingInfo')
             time.sleep(0.7)
             record = js('hostStats()')
             applied = record['captureFps']
@@ -154,12 +163,15 @@ def rate_checks(js, server, source):
             js("qualityButton.click(); av1RateReport.closest('details').open = true")
             before = js('sampleVideo()')
             start, cpu = time.monotonic(), process_seconds(server)
-            time.sleep(4)
+            time.sleep(15 if rate == 60 else 4)
             after = js('sampleVideo()')
             elapsed = time.monotonic() - start
             end = js('hostStats()')
             encoded = 1000 * (end['framesEncoded'] - record['framesEncoded']) / (end['sampleMs'] - record['sampleMs'])
             trace = js("av1RateReport.textContent")
+            if rate == 60 and ('unsupported (advisory)' not in trace or
+                               (record['av1DisplayHz'] >= 60 and record['av1PixelBudgetFps'] >= 60 and applied != 60)):
+                raise RuntimeError(f'AV1 probe incorrectly affected playback {trace!r}')
             if (f'{rate} → {rate} → {applied} fps' not in trace or
                     not re.search(r'Encoded [0-9.]+ · decoded [0-9.]+ fps', trace)):
                 raise RuntimeError(f'Incorrect AV1 diagnostic readout {trace!r}')
