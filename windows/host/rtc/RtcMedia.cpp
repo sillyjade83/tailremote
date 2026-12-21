@@ -315,6 +315,7 @@ VideoPipeline::VideoPipeline(Display display,
                                 waitMs = static_cast<unsigned>(std::clamp<long long>(stillRemMs, 1, capMs));
                             }
                         }
+                        desktop->externallyPacedGdi = codec == VideoCodec::AV1 && fps > 30 && !stats->av1Compatibility.load();
                         if (profile) desktop->conversionMs = 0;
                         auto res = desktop->captureFrame(waitMs, stats->showCursor.load(std::memory_order_relaxed), &iterErr);
                         const auto now = std::chrono::steady_clock::now();

@@ -62,6 +62,8 @@ public:
     int height() const { return height_; }
     bool cursorEmbedded() const { return cursorEmbedded_; }
     const char* cursorShape() const { return cursorShape_; }
+    // Only set by a pipeline which already enforces the applied AV1 ceiling.
+    bool externallyPacedGdi = false;
     bool profileConversion = false;
     double conversionMs = 0;
     const char* captureMode() const;

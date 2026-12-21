@@ -303,7 +303,9 @@ CaptureResult Desktop::captureSoftwareGdi(unsigned timeout, bool showCursor, std
     cursorEmbedded_ = false;
     lastShowCursor_ = showCursor;
     received_ = true;
-    nextGdiCaptureAt_ = GetTickCount64() + 33;
+    // The high-rate AV1 loop already waits between frames. A second
+    // post-conversion delay here limited software capture to under 30 fps.
+    nextGdiCaptureAt_ = externallyPacedGdi ? 0 : GetTickCount64() + 33;
     return CaptureResult::Frame;
 }
 } // namespace tv
