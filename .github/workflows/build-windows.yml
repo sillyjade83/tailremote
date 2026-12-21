@@ -153,6 +153,14 @@ jobs:
           }
           Get-Content http.log -Tail 3
 
+      - name: Compare AV1 throughput and luma quality at 1440x900
+        if: github.head_ref == 'fix/ios-keyboard-301'
+        shell: pwsh
+        run: |
+          & (Join-Path "${{ steps.build.outputs.out_dir }}" 'test_av1.exe') --benchmark *> av1-bench.log
+          if ($LASTEXITCODE) { Get-Content av1-bench.log -Tail 4; throw 'AV1 benchmark failed' }
+          Select-String -Path av1-bench.log -Pattern '^AV1 bench ' | ForEach-Object { Write-Host "::notice::$($_.Line)" }
+
       - name: Decode packaged H264 and AV1 streams in Chrome
         shell: pwsh
         timeout-minutes: 6

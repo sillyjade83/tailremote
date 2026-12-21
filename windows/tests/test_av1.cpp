@@ -5,7 +5,10 @@
 #include <cstdio>
 #include <vector>
 
-int main() {
+#include "av1_benchmark.h"
+
+int main(int argc, char** argv) {
+    if (argc == 2 && std::string(argv[1]) == "--benchmark") return benchmarkAv1();
     std::string error;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "AV1 line %d: %s\n", __LINE__, error.c_str()); return 1; } } while (false)
     struct Case { int w, h, speed; bool compatibility; int fps = 30; };
@@ -16,7 +19,7 @@ int main() {
                           {3840, 2160, 10, false}, {360, 640, 11, false}, {1280, 720, 10, true}};
     for (const auto& [w, h, speed, compatibility, fps] : cases) {
         tv::Av1Encoder encoder;
-        CHECK(encoder.open(w, h, fps, 4000000, speed, &error, compatibility));
+        CHECK(encoder.open(w, h, fps, 4000000, tv::Av1Tuning::forFrame(w, h, speed), &error, compatibility));
         CHECK(encoder.settings().find(compatibility ? "mode=compat" : "mode=normal") != std::string::npos);
         aom_codec_ctx_t decoder{};
         CHECK(aom_codec_dec_init(&decoder, aom_codec_av1_dx(), nullptr, 0) == AOM_CODEC_OK);

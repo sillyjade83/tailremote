@@ -7,6 +7,13 @@
 #include <string>
 
 namespace tv {
+struct Av1Tuning {
+    int speed;
+    unsigned threads, logCols, logRows;
+    bool rowMt, smallBlocks;
+    static Av1Tuning forFrame(int width, int height, int speed);
+};
+
 // One realtime stream per capture size. The returned packet remains valid
 // until the next encode call. No lookahead or delayed output.
 class Av1Encoder {
@@ -15,7 +22,7 @@ public:
     Av1Encoder(const Av1Encoder&) = delete;
     ~Av1Encoder();
 
-    bool open(int width, int height, int fps, int bps, int speed, std::string* error, bool compatibility = false);
+    bool open(int width, int height, int fps, int bps, Av1Tuning tuning, std::string* error, bool compatibility = false);
     bool encode(const uint8_t* nv12, size_t pitch, uint32_t timestamp90k, bool forceKey,
                 int bps, std::string* error, Av1FrameTimes* times = nullptr);
     std::string settings() const;
