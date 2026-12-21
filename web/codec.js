@@ -225,23 +225,28 @@ export function av1Available(host, receiver = globalThis.RTCRtpReceiver) {
   }
 }
 
-async function probeAv1(display, levelIdx, requested) {
-  if (!globalThis.navigator?.mediaCapabilities?.decodingInfo) return null;
+async function probeAv1(display, levelIdx, requested, probes) {
   const side = levelIdx === 12 ? 3840 : 1920;
   const pixels = side * side * 9 / 16;
   const [width, height] = fittedSize(display.pixelWidth, display.pixelHeight, 30, 1, pixels, pixels * 30, side);
+  const framerate = Math.min(requested, Math.floor(pixels * 30 / (width * height)));
+  const sample = { levelIdx, fps: framerate, status: 'unavailable' };
+  probes?.push(sample);
+  if (!globalThis.navigator?.mediaCapabilities?.decodingInfo) return null;
   try {
-    const framerate = Math.min(requested, Math.floor(pixels * 30 / (width * height)));
     const video = { contentType: 'video/AV1;profile=0;level-idx=' + levelIdx + ';tier=0', width, height,
       framerate, bitrate: width * height > 1920 * 1080 ? 30000000 : 12000000 };
-    return await navigator.mediaCapabilities.decodingInfo({ type: 'webrtc', video });
+    const info = await navigator.mediaCapabilities.decodingInfo({ type: 'webrtc', video });
+    if (typeof info?.supported === 'boolean') sample.status = info.supported ? 'supported' : 'unsupported';
+    return info;
   } catch {
+    sample.status = 'error';
     // Some browsers expose WebRTC AV1 without MediaCapabilities.
     return null;
   }
 }
 
-export async function av1DecodeInfo(display, requested = 30) {
+export async function av1DecodeInfo(display, requested = 30, probes) {
   // Index 12 is Level 5.0, index 8 is Level 4.0. If probing is
   // unavailable, the existing in-place startup recovery guards the trial.
   for (const fps of requested === 30 ? [30] : [requested, 30]) {
@@ -249,7 +254,7 @@ export async function av1DecodeInfo(display, requested = 30) {
       // A lower level can cap the request. Prefer 5.0 at 30 over
       // downscaling an unsupported high rate to a smaller profile.
       if (fps > 30 && levelIdx === 8 && display.pixelWidth * display.pixelHeight * fps > 62208000) continue;
-      const info = await probeAv1(display, levelIdx, fps);
+      const info = await probeAv1(display, levelIdx, fps, probes);
       if (info?.supported !== false) {
         return { levelIdx, fps, smooth: info?.smooth, powerEfficient: info?.powerEfficient };
       }
@@ -264,12 +269,13 @@ export async function setViewerOffer(pc, display, fps, codec) {
   if (normalizedCodec === 'AV1') {
     // Keep native local SDP for receive-only WebKit.
     await pc.setLocalDescription(offer);
-    const info = await av1DecodeInfo(display, fps);
+    const probes = [];
+    const info = await av1DecodeInfo(display, fps, probes);
     // MediaCapabilities may reject both parameterized queries even when
     // WebRTC offers Main and actually decodes it. On explicit selection,
     // try the host-sized stream under the existing first-frame guard.
     // videoOffer still requires Main and respects explicit lower levels.
-    return { av1LevelIdx: info?.levelIdx ?? 12, av1Fps: info?.fps ?? 30 };
+    return { av1LevelIdx: info?.levelIdx ?? 12, av1Fps: info?.fps ?? 30, probes, info };
   }
   const wantH264 = normalizedCodec === 'AUTO' || normalizedCodec === 'H264';
   const wantH265 = normalizedCodec === 'AUTO' || normalizedCodec === 'H265' || normalizedCodec === 'HEVC';

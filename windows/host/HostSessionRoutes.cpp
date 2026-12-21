@@ -364,6 +364,9 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
         if (s.av1LevelIdx >= 0) {
             doc.root().set("av1LevelIdx", s.av1LevelIdx)
                       .set("requestedFps", s.av1RequestedFps.load())
+                      .set("av1DisplayHz", s.av1Limits.displayHz)
+                      .set("av1PixelBudgetFps", s.av1Limits.pixelBudgetFps)
+                      .set("sampleMs", static_cast<int64_t>(GetTickCount64()))
                       .set("captureWidth", s.captureWidth)
                       .set("captureHeight", s.captureHeight)
                       .set("av1Compatibility", s.av1CompatActive);

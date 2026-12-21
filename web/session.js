@@ -352,7 +352,7 @@ export function initSession({
     };
   }
 
-  connect = async (switchDirection = false, retryAv1 = false) => {
+  connect = async (switchDirection = false, { retry, test60 = false } = {}) => {
     suppressAutoReconnect = false;
     clearAutoReconnect(false);
     const generation = ++version;
@@ -378,17 +378,19 @@ export function initSession({
     let av1Stage = '';
     const codec = prefs.codec === 'AV1' ? 'AV1' : 'H264';
     const requestedFps = prefs.fps;
-    let attemptFps = retryAv1 ? 30 : requestedFps;
+    const av1Trace = codec === 'AV1' ? { retry, test60, probes: [] } : null;
+    let attemptFps = retry ? 30 : requestedFps;
     let firstFrameReady = false;
-    const retryRate = () => {
+    const retryRate = reason => {
       if (generation !== version || suppressAutoReconnect || codec !== 'AV1' || attemptFps === 30) return false;
       resetStartupRecovery();
-      connect(switchDirection, true);
+      // Preserve the first attempt across just this one guarded reconnect.
+      connect(switchDirection, { retry: { ...av1Trace, reason } });
       return true;
     };
     const fallback = reason => {
       if (generation !== version || suppressAutoReconnect || codec !== 'AV1') return;
-      if (retryRate()) return;
+      if (retryRate(reason)) return;
       lastAv1Failure = reason;
       onAv1Fallback(reason);
       resetStartupRecovery();
@@ -412,6 +414,7 @@ export function initSession({
         codec,
         lastAv1Failure,
         requestedFps,
+        av1Trace,
         ...audioSettings,
         pc,
         sendInput: inputSender(channel, mouseChannel),
@@ -559,7 +562,7 @@ export function initSession({
             const hostCodecs = Array.isArray(getHost()?.codecs) ? getHost().codecs : [];
             const hostSupportsH264 = hostCodecs.length === 0 || hostCodecs.includes('H264');
             if (codec === 'AV1' && !isStreamReady()) {
-              if (retryRate()) return;
+              if (retryRate('first-frame · ' + av1StartupStats(diagAfter))) return;
               // One in-place restart after the normal keyframe request. Reuse
               // this session's guarded watchdog so retirement cancels it.
               if (tryAv1Compatibility(session, diagAfter)) {
@@ -727,7 +730,14 @@ export function initSession({
       av1Stage = 'local-offer';
       const offerInfo = await setViewerOffer(pc, streamGeometry, codec === 'AV1' ? attemptFps : prefs.fps, codec);
       session.av1LevelIdx = offerInfo?.av1LevelIdx;
-      if (codec === 'AV1') attemptFps = offerInfo.av1Fps;
+      if (av1Trace) {
+        av1Trace.probes = offerInfo.probes;
+        av1Trace.info = offerInfo.info;
+        // An explicit one-session diagnostic trial still uses the negotiated
+        // level, host limits, first-frame watchdog and 30 fps recovery.
+        attemptFps = test60 && debugVideo && requestedFps === 60 && offerInfo.av1LevelIdx === 12
+          ? 60 : offerInfo.av1Fps;
+      }
       // The browser connects to the private UDP candidate in the host answer.
       if (generation !== version) return;
       av1Stage = 'no-AV1-Main';
@@ -765,6 +775,7 @@ export function initSession({
           request.maxHeight = maxH;
         }
       }
+      if (av1Trace) av1Trace.sent = request.fps;
       av1Stage = 'host-offer';
       const answer = await api('/api/offer', 'POST', request);
       session.id = answer.sessionID;

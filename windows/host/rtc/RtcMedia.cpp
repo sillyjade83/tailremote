@@ -45,11 +45,13 @@ VideoPipeline::VideoPipeline(Display display,
         };
 
         // A display can change refresh rate or resolution without a new offer.
+        Av1RateLimits av1Limits;
         auto captureRate = [&](const Display& d) {
             if (codec != VideoCodec::AV1) return std::max(1, stats->captureFps.load(std::memory_order_relaxed));
             const int requested = stats->av1RequestedFps.load();
-            const int applied = av1CaptureFps(d.bounds.right - d.bounds.left, d.bounds.bottom - d.bounds.top,
-                                              d.refreshRate, requested, fitPolicy);
+            av1Limits = av1RateLimits(d.bounds.right - d.bounds.left, d.bounds.bottom - d.bounds.top,
+                                      d.refreshRate, fitPolicy);
+            const int applied = av1Limits.apply(requested);
             stats->captureFps.store(applied, std::memory_order_relaxed);
             return applied;
         };
@@ -412,6 +414,7 @@ VideoPipeline::VideoPipeline(Display display,
                                     if (codec == VideoCodec::AV1) {
                                         stats->captureWidth = static_cast<int>(desktop->captureWidth());
                                         stats->captureHeight = static_cast<int>(desktop->captureHeight());
+                                        stats->av1Limits = av1Limits;
                                         stats->av1CompatActive = openedPolicy.av1Compatibility;
                                     }
                                     stats->frames++;

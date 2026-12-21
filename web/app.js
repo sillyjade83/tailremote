@@ -608,6 +608,7 @@ function startViewer() {
     onRemoteClipboardAction: transfer.noteRemoteClipboardAction,
   });
   panels = installPanels({
+    debugVideo,
     refreshTouchMode: () => refreshTouchMode(),
     panel,
     toolbar,

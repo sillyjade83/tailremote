@@ -30,6 +30,7 @@ struct StreamStats {
     std::string videoLine;
     int width = 0, height = 0;
     int captureWidth = 0, captureHeight = 0, av1LevelIdx = -1;
+    Av1RateLimits av1Limits{};
     bool av1CompatActive = false;
     double seconds = 0;
 };

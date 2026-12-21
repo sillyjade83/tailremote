@@ -2,7 +2,7 @@ import { setFollowHostMute } from './audio.js';
 import { av1Available, av1DecodeInfo } from './codec.js';
 import { maxTouchDeadZone } from './input-touch.js';
 import { api } from './api.js';
-import { av1LevelLabel, av1Rates, customAv1Rate } from './video-quality.js';
+import { av1LevelLabel, av1RateReport, av1Rates, customAv1Rate, measuredFps } from './video-quality.js';
 import { displayModeControls, getDisplayModeVersion, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
 import { t } from './i18n.js';
 
@@ -59,6 +59,7 @@ function selectField(parent, label, choices, selected, onChange) {
 }
 
 export function installPanels({
+  debugVideo,
   refreshTouchMode,
   panel,
   toolbar,
@@ -519,7 +520,9 @@ export function installPanels({
       if (available) {
         const note = el('p', t('panel.av1Note'), 'sub');
         content.append(note);
-        av1DecodeInfo(getDisplay(), prefs.codec === 'AV1' ? prefs.fps : 30).then(info => {
+        const probe = prefs.codec === 'AV1' ? Promise.resolve(getCurrent()?.av1Trace?.info)
+          : av1DecodeInfo(getDisplay());
+        probe.then(info => {
           if (info?.smooth != null && note.isConnected) note.textContent += ' ' + t('panel.av1Decode', {
             smooth: info.smooth ? '✓' : '✗', efficient: info.powerEfficient ? '✓' : '✗',
           });
@@ -634,6 +637,23 @@ export function installPanels({
     }
     const sender = reading('Host Encoder');
     const receiver = reading('Browser Decoder');
+    const av1 = prefs.codec === 'AV1' ? reading('AV1 FPS · Selected → sent → host ceiling') : null;
+    let trial;
+    if (av1) {
+      av1.id = 'av1RateReport';
+      if (debugVideo) {
+        trial = el('button', 'Test 60 fps once (reconnect)', 'panelActionBtn');
+        trial.type = 'button';
+        trial.id = 'av1Trial';
+        trial.hidden = true;
+        trial.onclick = () => {
+          if (trial.hidden || previousSession !== getCurrent() || !customAv1Rate(getPrefs())) return;
+          closePanel();
+          connect(false, { test60: true });
+        };
+        details.append(trial);
+      }
+    }
     const network = reading('Connection');
     const relayFixRow = el('dd', null, 'relay-fix-row');
     relayFixRow.hidden = true;
@@ -742,7 +762,7 @@ export function installPanels({
         record.captureWidth && record.captureHeight &&
           'source ' + record.captureWidth + ' × ' + record.captureHeight,
         record.frameWidth && record.frameHeight && record.frameWidth + ' × ' + record.frameHeight,
-        Number.isFinite(record.framesPerSecond) && Math.round(record.framesPerSecond) + ' fps',
+        !av1 && Number.isFinite(record.framesPerSecond) && Math.round(record.framesPerSecond) + ' fps',
         count > 0 && seconds >= 0 && `${((seconds * 1000) / count).toFixed(1)} ms/f`,
       );
     }
@@ -760,7 +780,9 @@ export function installPanels({
         ) || 'Waiting for encoder…';
       lastNetworkPath = record.networkPath || '';
       renderNetwork();
+      const fps = av1 && measuredFps(record, previousSender, 'framesEncoded', 'sampleMs');
       previousSender = record;
+      return fps;
     }
     async function readReceiver(session) {
       const report = await session.pc.getStats();
@@ -791,7 +813,9 @@ export function installPanels({
         : '';
       lastMbpsText = dt > 0 && bits >= 0 ? (bits / 1e6 / dt).toFixed(1) + ' Mbps' : '';
       renderNetwork();
+      const fps = av1 && measuredFps(inbound, previousReceiver, 'framesDecoded', 'timestamp');
       previousReceiver = inbound;
+      return fps;
     }
     async function sample() {
       const session = getCurrent();
@@ -804,6 +828,15 @@ export function installPanels({
       sampling = true;
       const results = await Promise.allSettled([readSender(session), readReceiver(session)]);
       if (isVisible(session)) {
+        if (av1) {
+          const host = results[0].status === 'fulfilled' ? previousSender : null;
+          const report = av1RateReport(session, host, results[0].value, results[1].value);
+          if (report) {
+            av1.textContent = [report.path, 'Reason · ' + report.reason, 'Probe · ' + report.probe,
+              'Display · ' + report.limits, report.measured].join('\n');
+          } else av1.textContent = '—';
+          if (trial) trial.hidden = !report?.canTest60;
+        }
         for (const [i, result] of results.entries()) {
           if (result.status === 'rejected')
             [sender, receiver][i].textContent = result.reason?.message || String(result.reason);
@@ -813,6 +846,7 @@ export function installPanels({
     }
     details.ontoggle = () => {
       clearInterval(statTimer);
+      if (av1) previousSender = previousReceiver = null;
       if (!details.open) return;
       sample();
       statTimer = setInterval(sample, 1000);

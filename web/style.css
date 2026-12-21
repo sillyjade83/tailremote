@@ -1389,6 +1389,10 @@ dialog select:hover {
   color: var(--faint);
   margin: 2px 0;
 }
+#av1RateReport {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
 .readings dd.relay-fix-row {
   margin-top: 6px;
 }
