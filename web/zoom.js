@@ -34,7 +34,7 @@ export function createZoom(stage, video) {
     const height = pixelPerfect ? sourceHeight / dpr : baseHeight * scale;
     let x = offset(point.x - viewport.left - u * width, viewport.width, width);
     let y = offset(point.y - viewport.top - v * height, viewport.height, height);
-    if (keyboard?.text && height < viewport.height) y = viewport.height - height;
+    if (keyboard?.text && keyboard.imeOpen && height < viewport.height) y = viewport.height - height;
     if (keyboard && !keyboard.manual) {
       const anchor = keyboard.getAnchor();
       x = reveal(x, anchor?.x, width, viewport.width);
@@ -137,16 +137,20 @@ export function createZoom(stage, video) {
     keyboard.fitWidth = 0;
   }
 
-  function layoutKeyboard(open, text, getAnchor, focused = false) {
+  function layoutKeyboard(open, text, getAnchor, focused = false, imeOpen = false) {
+    // iOS can dismiss the IME without closing or blurring the draft. Reflow
+    // on that transition even if the stage already reported its new bounds.
+    const modeChanged = keyboard && (keyboard.text !== text || keyboard.focused !== focused);
     if (open && !keyboard) {
       keyboard = {
-        text, getAnchor, focused, manual: false, origin: savedZoom,
+        text, getAnchor, focused, imeOpen, manual: false, origin: savedZoom,
         fitWidth: scale === 1 ? frame?.width : 0,
       };
-    } else if (open && (keyboard.text !== text || keyboard.focused !== focused)) {
+    } else if (open && (modeChanged || keyboard.imeOpen !== imeOpen)) {
       keyboard.text = text;
       keyboard.focused = focused;
-      if (focused || !text) keyboard.manual = false;
+      keyboard.imeOpen = imeOpen;
+      if (modeChanged && (focused || !text)) keyboard.manual = false;
     } else if (!open && keyboard) {
       if (keyboard.origin || keyboard.fitWidth) {
         savedZoom = keyboard.origin;
