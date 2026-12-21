@@ -170,9 +170,15 @@ def rate_checks(js, server, source):
             motion.terminate()
         motion.wait(timeout=5)
     # Reload from saved per-display preferences. Check a fresh initial offer.
-    js("window.offerRate=0; setTimeout(() => location.reload(), 0)")
+    # Selecting /display/<id> replaces the initial URL and drops its query.
+    # Restore the diagnostic flag for the compatibility assertion after reload.
+    js("""window.offerRate = 0;
+          history.replaceState(null, '', location.pathname + '?debug=1');
+          setTimeout(() => location.reload(), 0)""")
     time.sleep(1)
     wait_video(100)
+    if not js("!!document.getElementById('videoDebug')"):
+        raise RuntimeError('Video diagnostics missing after reload')
     if not js("qualityButton.click(); av1Fps.value === '100'"):
         raise RuntimeError('Lost AV1 preference after reload')
     js("document.querySelector('details .readings').closest('details').open = true")

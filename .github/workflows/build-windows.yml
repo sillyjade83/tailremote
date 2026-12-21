@@ -159,11 +159,11 @@ jobs:
         run: |
           $httpHost = Join-Path "${{ steps.build.outputs.out_dir }}" 'tailremote-http-test.exe'
           python tests/windows/test_av1_stream.py --host "$httpHost" *> av1-stream.log
+          Select-String -Path av1-stream.log -Pattern '^AV1 sample ' | ForEach-Object { Write-Host "::notice::$($_.Line)" }
           if ($LASTEXITCODE) {
             Get-Content av1-stream.log -Tail 4 | ForEach-Object { Write-Host "::error::$_" }
             throw 'Browser stream check failed'
           }
-          Select-String -Path av1-stream.log -Pattern '^AV1 sample ' | ForEach-Object { Write-Host "::notice::$($_.Line)" }
           Get-Content av1-stream.log -Tail 1 | ForEach-Object { Write-Host "::notice::$_" }
 
       - name: Check Windows tray and panel lifecycle
