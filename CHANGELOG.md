@@ -4,14 +4,13 @@
 
 ### Highlights
 
-- TailRemote Touch builds a Windows x64 host with a cross-platform web viewer and PWA. The 3.0.3 touch, keyboard, alignment and H.264/AV1 controls carry forward.
-- The independent Touch installer, service, CLI, registry, IPC, settings and firewall identities allow separate installation alongside the original host. Credentials are never imported automatically.
-- The viewer, tray, setup and localized help identify the fork. Source and license links accompany the packages.
-- The Windows installer and portable ZIP share a version, SHA-256 checklist and Windows-only manifest. Host auto-update remains disabled. Browser refresh still checks the connected host.
+Select **Touch** to tap directly on the Windows desktop. Swipe to scroll or drag, and press and hold for a context menu in supported apps. Two fingers pan and zoom the local view.
 
-### Installation
+### Known limitations
 
-Upgrade the Phase 4 Touch build in place. Older builds using the original TailRemote identity require a separate installation. Preserve access to the original host until the new connection has been tested.
+Windows receives one touch at a time without pressure data. Apps decide how they handle gestures. The lock screen, UAC prompts and elevated apps may require mouse emulation or local input.
+
+TailRemote Touch is an independent fork of [TailRemote](https://github.com/LewisOrton/tailremote) by Lewis Orton and contributors, distributed under the GNU AGPL v3.0.
 
 ## Upstream TailRemote history
 
