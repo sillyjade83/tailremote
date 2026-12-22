@@ -1,0 +1,59 @@
+{
+  "name": "TailRemote Touch main",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": {
+    "ref_name": {
+      "include": [
+        "refs/heads/main"
+      ],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {
+      "type": "deletion"
+    },
+    {
+      "type": "non_fast_forward"
+    },
+    {
+      "type": "pull_request",
+      "parameters": {
+        "required_approving_review_count": 1,
+        "dismiss_stale_reviews_on_push": true,
+        "require_code_owner_review": false,
+        "require_last_push_approval": true,
+        "required_review_thread_resolution": true
+      }
+    },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": true,
+        "required_status_checks": [
+          {
+            "context": "Build Windows x64",
+            "integration_id": 15368
+          },
+          {
+            "context": "Windows installer upgrade and rollback",
+            "integration_id": 15368
+          },
+          {
+            "context": "Windows side-by-side installation",
+            "integration_id": 15368
+          },
+          {
+            "context": "Web Minifier & JS Tests",
+            "integration_id": 15368
+          },
+          {
+            "context": "TailRTC C Unit Tests (ASan/UBSan)",
+            "integration_id": 15368
+          }
+        ]
+      }
+    }
+  ]
+}
