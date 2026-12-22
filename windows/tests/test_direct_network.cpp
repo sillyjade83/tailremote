@@ -14,6 +14,9 @@ using namespace tv;
     } while (0)
 
 int main() {
+    CHECK(DirectConfig::kDefaultPort == 7454);
+    CHECK(isValidDirectPort(7454));
+    for (int port : {7443, 7444, 17581, 17583, 7453}) CHECK(!isValidDirectPort(port));
     // 1. Excluded IPv4 ranges (loopback, link-local, RFC 2544 benchmark/proxy TUN 198.18.0.0/15)
     CHECK(isExcludedDirectIPv4("127.0.0.1"));
     CHECK(isExcludedDirectIPv4("169.254.1.2"));

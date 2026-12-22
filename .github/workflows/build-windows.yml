@@ -312,3 +312,45 @@ jobs:
           }
           $previous = Join-Path $fixture "TailRemoteTouch-$base-windows-x64-setup.exe"
           ./tests/windows/test_upgrade.ps1 -N $previous -N1 $candidate -SkipConnection -Uninstall
+
+  coexistence:
+    name: Windows side-by-side installation
+    if: github.event_name == 'pull_request'
+    needs: build-windows
+    permissions:
+      contents: read
+      actions: read
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64-unsigned-packages
+          path: candidate
+      - uses: actions/checkout@v4
+        with:
+          # Last verified pre-isolation installer with the original Windows identity.
+          ref: edd5f4c85eb1ddf5a6dc7f1a5a5fe624005ede19
+          path: legacy
+          persist-credentials: false
+      - name: Build original-identity fixture and test both installation orders
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content VERSION -Raw).Trim()
+          $log = Join-Path $env:RUNNER_TEMP legacy.log
+          try {
+            npm install -g esbuild@0.28.2 *> $log
+            if ($LASTEXITCODE) { throw 'Cannot install esbuild' }
+            ./legacy/windows/release.ps1 -Architecture x64 -OutputDir "$PWD/legacy-dist" *>> $log
+          } catch {
+            Get-Content $log -Tail 10
+            throw
+          }
+          try {
+            ./tests/windows/test_identity.ps1 -Original 'legacy-dist/TailRemote-3.0.3-windows-x64-setup.exe' -Touch "candidate/TailRemoteTouch-$version-windows-x64-setup.exe"
+          } catch {
+            Write-Host "::error::Identity test $($_.ScriptStackTrace.Split([char]10)[0]) $($_.Exception.Message)"
+            throw
+          }

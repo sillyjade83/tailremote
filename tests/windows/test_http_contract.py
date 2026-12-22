@@ -258,7 +258,7 @@ class HTTPContract(unittest.TestCase):
 
     def test_version_handshake(self):
         def handshake(viewer):
-            return self.request('/version.json', headers={'X-TailRemoteTouch-Viewer': viewer})[1]
+            return self.request('/version.json', headers={'X-TailRemote-Viewer': viewer})[1]
         headers = handshake('1.0.0+12345678')
         self.assertEqual(headers['x-tailremote-viewer-match'], '0')
         host = headers['x-tailremote-host']
@@ -295,6 +295,7 @@ class HTTPContract(unittest.TestCase):
         self.assertEqual(r[0], 200); self.assertIn('text/html', r[1]['content-type'])
         for text in ['TailRemoteTouch_direct='+token, 'HttpOnly', 'SameSite=Lax', 'Path=/']: self.assertIn(text,r[1]['set-cookie'])
         self.assertEqual(self.request('/api/status', port=p)[0],401)
+        self.assertEqual(self.request('/api/status',headers={'Cookie':'tr_direct='+token},port=p)[0],401)
         r = self.request('/api/status', headers={'Cookie':'other=a; TailRemoteTouch_direct='+token,'X-Forwarded-For':'203.0.113.5'},port=p)
         self.assertEqual(r[0],200); self.assertFalse(json.loads(r[2])['localSettings'])
         for path in ['/api/direct','/api/settings','/api/peers']:

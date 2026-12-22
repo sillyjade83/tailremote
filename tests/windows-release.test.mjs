@@ -64,3 +64,10 @@ for (const suffix of suffixes) {
     }
   });
 }
+
+test('original TailRemote packages cannot satisfy Touch manifest inputs', t => {
+  const { cwd, run } = fixture(t);
+  for (const suffix of suffixes) writeFileSync(join(cwd, `TailRemote-${version}-${suffix}`), suffix);
+  assert.notEqual(run().status, 0);
+  assert.equal(existsSync(join(cwd, 'latest.json')), false);
+});

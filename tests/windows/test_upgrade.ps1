@@ -90,7 +90,7 @@ function Assert-Deployment([string]$Version) {
     }
     Assert-Upgrade (@(Get-ScheduledTask | Where-Object TaskName -like '*TailRemoteTouch*').Count -eq 0) 'Unexpected scheduled task'
     $saved = [IO.File]::ReadAllText($config) | ConvertFrom-Json
-    Assert-Upgrade ($saved.upgradeProbe -eq $marker -and $saved.directNetwork.port -eq 17583) 'Config lost'
+    Assert-Upgrade ($saved.upgradeProbe -eq $marker -and $saved.directNetwork.port -eq 17585) 'Config lost'
     if ($preservedNetwork) {
         Assert-Upgrade ($saved.directNetwork.enabled -eq $preservedNetwork.enabled -and
             $saved.directNetwork.token -ceq $preservedNetwork.token) 'Network settings or token changed'
@@ -128,7 +128,7 @@ $settings = if (Test-Path $config) { [IO.File]::ReadAllText($config) | ConvertFr
 if (!$settings.directNetwork) {
     $settings | Add-Member -NotePropertyName directNetwork -NotePropertyValue ([pscustomobject]@{enabled=$false})
 }
-$settings.directNetwork | Add-Member -NotePropertyName port -NotePropertyValue 17583 -Force
+$settings.directNetwork | Add-Member -NotePropertyName port -NotePropertyValue 17585 -Force
 $settings | Add-Member -NotePropertyName upgradeProbe -NotePropertyValue $marker
 [IO.File]::WriteAllText($config, ($settings | ConvertTo-Json -Depth 100), $utf8)
 Start-Service TailRemoteTouch
