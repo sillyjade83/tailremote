@@ -24,7 +24,13 @@ Extract the artifact together into `dist`. Compare its files against the trusted
 
 The manifest retains `product: TailRemoteTouch`, `version`, `notes` and the updater's `platforms` keys `windows-x64-setup` and `windows-x64`. Each has version, filename, size in bytes, SHA-256 and a URL array. `source` records repository, checkout commit and tracked modifications. `status: test` has empty URL arrays. Future production metadata uses only versioned GitHub Release URLs. Source identity and checksums are verified again after artifact transfer.
 
-## Publication remains blocked
+## Public Windows previews
+
+Use **Windows public preview** on main after both main push workflows pass. Enter the exact tag, for example `v3.1.0-preview.1`. The number after `preview.` must be positive and the numeric version must match VERSION. The default stages files for inspection. Select **Publish** only with explicit preview approval. This workflow never signs a build or calls the production workflow.
+
+The workflow verifies the Windows artifacts from the exact main commit. The installer and portable ZIP keep their original bytes and numeric internal version. The preview tag appears in their distribution filenames. The public SHA256SUMS.txt covers only those two files. The CI test manifest remains in the Actions build artifact and is omitted from the release. GitHub checksums, the pre-release flag and the draft target are checked before publication. The workflow never selects Latest. A failed upload can leave a draft. Inspect that draft and its assets before retrying. Never replace a published tag.
+
+## Production publication remains blocked
 
 The manual release workflow defaults to testing. It requires the exact version and extracts the [draft notes](../CHANGELOG.md). No push or tag publishes. In Phase 5 an explicit request to publish also fails before signing. No production credentials are configured by these workflows.
 
