@@ -96,7 +96,7 @@ rm -rf "$SRC_DIR" "$BUILD_DIR" "$BUILD_SRV_DIR"
 tar -xjf "$TARBALL_PATH" -C "$SRC_PARENT"
 
 # Replace the default config header so installed headers match the compiled static libraries
-# without requiring consumers (CMakeLists.txt / Package.swift) to pass -DMBEDTLS_CONFIG_FILE.
+# without requiring CMake consumers to pass -DMBEDTLS_CONFIG_FILE.
 cp "$CONFIG_FILE" "$SRC_DIR/include/mbedtls/mbedtls_config.h"
 if [[ "$(uname -s)" == "Darwin" && -d "$APPLE_ALT_DIR" ]]; then
     cp "$APPLE_ALT_DIR"/*.h "$SRC_DIR/include/mbedtls/"
