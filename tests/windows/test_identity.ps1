@@ -60,6 +60,10 @@ function AssertRunning($p, $samePid=0) {
     Check ((Get-Command $p.Cli).Source -eq "$($p.Dir)\$($p.Cli)") 'CLI resolution conflict'
     $help = & $p.Cli --help | Out-String
     Check ($LASTEXITCODE -eq 0 -and $help.Contains([IO.Path]::GetFileNameWithoutExtension($p.Cli))) 'CLI launcher failed'
+    if ($p.Id -eq 'TailRemoteTouch') {
+        Check ($help.Contains('TailRemote Touch') -and $help.Contains('AGPL-3.0')) 'Missing CLI attribution'
+        Check ($service.DisplayName -ceq 'TailRemote Touch Remote Unlock Service') 'Service display name mismatch'
+    }
     $rules = @(RulesOf $p)
     Check ($rules.Count -eq 2) 'Incorrect firewall rule count'
     foreach ($rule in $rules) {

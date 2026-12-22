@@ -91,17 +91,7 @@ static void syncPeerNameTooltip(int idx) {
 }
 
 void openTroubleshootingDocs() {
-    const wchar_t *path = L"/docs#troubleshooting";
-    if (model.language == "zh-Hans") path = L"/zh/docs#troubleshooting";
-    else if (model.language == "zh-Hant") path = L"/zh-tw/docs#troubleshooting";
-    else if (model.language == "ja") path = L"/ja/docs#troubleshooting";
-    else if (model.language == "ko") path = L"/ko/docs#troubleshooting";
-    else if (model.language == "de") path = L"/de/docs#troubleshooting";
-    else if (model.language == "fr") path = L"/fr/docs#troubleshooting";
-    else if (model.language == "es") path = L"/es/docs#troubleshooting";
-    else if (model.language == "pt") path = L"/pt/docs#troubleshooting";
-    std::wstring url = std::wstring(L"https://tailremote.com") + path;
-    openUrl(url);
+    openUrl(L"https://github.com/sillyjade83/tailremote/blob/custom-ui/SKILL.md");
 }
 
 static int hitControl(POINT pt) {

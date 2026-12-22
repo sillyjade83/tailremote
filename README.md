@@ -1,107 +1,61 @@
-<div align="center">
+# TailRemote Touch
 
-<br />
+Control a Windows PC from a phone, tablet or desktop browser. TailRemote Touch is an independently maintained fork of [TailRemote](https://github.com/LewisOrton/tailremote), created by [Lewis Orton](https://lewiso.com/about) and contributors. This fork focuses on touch input, a readable desktop on small screens and a separate Windows installation that can coexist with the original.
 
-<img src="docs/assets/logo.png" width="88" height="88" alt="TailRemote" />
+[繁體中文](docs/i18n/README.zh-TW.md) · [简体中文](docs/i18n/README.zh-CN.md) · [日本語](docs/i18n/README.ja.md) · [한국어](docs/i18n/README.ko.md) · [Deutsch](docs/i18n/README.de.md) · [Français](docs/i18n/README.fr.md) · [Español](docs/i18n/README.es.md) · [Português](docs/i18n/README.pt.md)
 
-# TailRemote
+**Status** — 3.0.3 development builds for testing. No public Touch release is offered here. The Windows host does not install upstream application updates. Inherited icons are temporary.
 
-**Control a Windows PC from a browser over Tailscale or LAN.**
+| Component | Supported platform |
+|---|---|
+| Host | Windows 10 or 11 x64 |
+| Viewer | iPhone and iPad Safari, Android Chrome, compatible WebRTC browsers on Windows, macOS and Linux |
+| Home Screen / PWA | Where the browser permits installation. A live connection to the host is required. |
 
-<sub>
-<b>English</b> ·
-<a href="docs/i18n/README.zh-CN.md">简体中文</a> ·
-<a href="docs/i18n/README.zh-TW.md">繁體中文</a> ·
-<a href="docs/i18n/README.ja.md">日本語</a> ·
-<a href="docs/i18n/README.ko.md">한국어</a> ·
-<a href="docs/i18n/README.de.md">Deutsch</a> ·
-<a href="docs/i18n/README.fr.md">Français</a> ·
-<a href="docs/i18n/README.es.md">Español</a> ·
-<a href="docs/i18n/README.pt.md">Português</a>
-</sub>
+## Connect to your PC
 
-</div>
+1. Build the [Windows packages](#build-from-source) or obtain a trusted test package built from this fork. Verify its SHA-256 against the corresponding CI run. Test packages are unsigned.
+2. Run `TailRemoteTouch-3.0.3-windows-x64-setup.exe` with administrator approval. For portable use, extract the entire ZIP and run `TailRemoteTouch.exe` beside its `Web` folder in the signed-in session.
+3. Open **TailRemote Touch** in the tray. Choose a connection method below, then open the displayed URL on your other device or scan the QR code. Keep access links private.
+4. In the viewer, select a display. Choose **Touch** to act directly on the screen or **Trackpad** to move a relative pointer.
 
-This `custom-ui` fork of [TailRemote by Lewis Orton](https://github.com/LewisOrton/tailremote) builds the host for **Windows 10/11 x64 only**. The viewer works in a WebRTC browser on iPhone, iPad, Android, Windows, macOS and Linux. Safari on iPhone and iPad also supports opening the viewer from the Home Screen as a PWA.
+**Tailscale** — Connect both devices to your tailnet. Enable MagicDNS and HTTPS certificates for Tailscale Serve. The default viewer URL is `https://<device>.<tailnet>.ts.net:7453`. Restrict access to trusted devices. Allow TCP 7453 and WebRTC's dynamic UDP traffic in applicable network policies.
 
-## Quick start
+**LAN Direct** — Enable Direct Network in the panel and choose the correct interface. The default TCP port is 7454. Use the generated link on a trusted LAN or encrypted VPN. Direct HTTP can expose credentials to observers. Never forward this port to the public internet. See [security guidance](SECURITY.md).
 
-1. On the Windows PC, run the installer or extract the portable ZIP and open `TailRemoteTouch.exe`. Keep the `Web` directory beside the executable. See [Windows setup and Remote Unlock](windows/README.md).
-2. Connect both devices to the same tailnet and [enable HTTPS certificates](https://login.tailscale.com/admin/dns), or choose Direct Network for a trusted LAN or VPN.
-3. Open the URL or scan the QR code shown by the host. Use the host's displayed address and access controls. Avoid exposing Direct Network to the public internet.
+**Existing installs** — Older custom-ui builds shared the original Windows identity. Touch installs separately and does not import credentials. Use the [coexistence and migration guide](docs/windows-identity.md) before changing an existing setup.
 
-> **Restrictive Tailscale grants / firewalls:** the web UI uses `tcp:7453`, while WebRTC media uses ephemeral peer-to-peer UDP (`udp:*`). Allow both from viewer to host so ICE does not stall at `checking`.
+## Using the viewer
 
-For test packages, choose a successful [Windows build for custom-ui](https://github.com/sillyjade83/tailremote/actions/workflows/build-windows.yml?query=branch%3Acustom-ui) and download `windows-x64-unsigned-packages`. These are unsigned artifacts. This fork disables upstream host application updates. [Viewer refresh](docs/viewer-updates.md) checks the connected host.
+- In Touch mode, tap or scroll with one finger. Use two fingers to pan or pinch locally. Native touch depends on Windows desktop permissions.
+- In Trackpad mode, hold to drag and use two fingers to scroll. The Quick Key Bar and on-screen keyboard support shortcuts. Use Send Text for composed text.
+- On portrait touch screens with spare vertical space, choose Top, Center or Bottom under Display. The black areas remain available for panning.
+- The viewer supports H.264 and software AV1 where negotiation succeeds. The AV1 FPS setting limits the requested frame rate. CPU speed, capture rate, decoder capability and network conditions affect the measured rate.
+- Remote Unlock uses a Windows service and an interactive helper. It can expose the lock screen and elevation prompts to authorized viewers. Secure desktops may require mouse emulation. Enable this feature only where appropriate.
 
-## How It Compares
+See [input details](docs/input.md), [video diagnostics](docs/video-quality.md) and [troubleshooting](SKILL.md).
 
-| | **TailRemote** | TeamViewer / AnyDesk | RustDesk | Parsec | Moonlight + Sunshine |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **Browser viewer (no viewer app)** | **Yes (any browser)** | Web (account / cloud) | Web (Pro / preview) | No | No |
-| **No vendor cloud & no paywall** | **Yes** (AGPL-3.0, Tailscale / LAN) | No (paid / popups) | Self-host or relay | Account / Warp paid | **Yes** (LAN / VPN) |
-| **Virtual display + Match screen** | **Yes** (native / 1-click VDD) | Limited / paid | Manual setup | Paid (Warp) | Manual setup |
-| **Remote unlock (Lock / UAC)** | **Yes** (native helper) | **Yes** | **Yes** | Limited | **Yes** |
-| **Agent-ready CLI + `SKILL.md`** | **Yes** | No | No | No | No |
-| **Ad-hoc support for non-tech users** | No (needs Tailscale or LAN/VPN) | **Yes** | **Yes** | Account | No (LAN / VPN) |
-| **HDR / 4:4:4 / Gamepad streaming** | No (4:2:0 SDR desktop focus) | No | No | **Yes** (4:4:4 paid) | **Yes** |
+## Build from source
 
-## How it works
-
-- Windows captures the desktop and sends H.264 through Media Foundation or AV1 through libaom. Check [video quality and diagnostics](docs/video-quality.md) for rate and resolution controls.
-- [TailRTC](tailrtc/README.md) carries WebRTC media and data. The Windows host also uses shared Opus, QR code and transfer pacing code.
-- The [browser controls](docs/input.md) include native touch, trackpad gestures, a Quick Key Bar and portrait alignment. No native viewer installation is required.
-
-[Historical upstream benchmarks](docs/historical-benchmarks.md) cover earlier implementations.
-
-## CLI and development
-
-See [SKILL.md](SKILL.md) for setup guidance. Run the CLI on the Windows host.
+Use the `custom-ui` branch for accepted changes. For a test build, check out the exact reviewed commit. Use x64 PowerShell on Windows with Visual Studio 2022 C++ Build Tools, Windows SDK, CMake, Python 3 and vcpkg. See [Windows setup](windows/README.md) for prerequisites and offline builds.
 
 ```powershell
-tailremote-touch start
-tailremote-touch status
-tailremote-touch wake <peer|mac>
-tailremote-touch stop
+.\windows\build.ps1 -Architecture x64 -UnitTests -HttpTests
+ctest --test-dir "$env:LOCALAPPDATA\TailRemoteTouchBuild\build-x64" -C Release --output-on-failure
+.\windows\release.ps1 -Architecture x64 -SkipBuild
+Get-FileHash dist\TailRemoteTouch-*.exe, dist\TailRemoteTouch-*.zip -Algorithm SHA256
 ```
 
-```powershell
-.\windows\build.ps1 -Architecture x64
-```
+The setup file in `dist` contains the payload. The bootstrap executable in the build directory does not. [Development and packaging](docs/DEVELOPMENT.md) covers viewer tests and checksum generation.
 
-See [development, packaging and tests](docs/DEVELOPMENT.md) and the [changelog](CHANGELOG.md).
+## Updates and limitations
 
-## Philosophy
+The host serves its own viewer. Reload an open tab after same-version repairs. Only a higher version can offer an in-app viewer refresh. iOS may retain the old Home Screen label and icon. Reopen the site in Safari and check the Stream version before considering a new Home Screen entry. Keep your access link and preferences safe. See [viewer updates](docs/viewer-updates.md).
 
-TailRemote is an **opinionated, open-source** (not open-contribution) project maintained clean-room, so external pull requests and suggested code patches or implementations are not needed or accepted (PRs are closed automatically). What genuinely helps is opening an [Issue](https://github.com/LewisOrton/tailremote/issues) with clear bug reports and reproduction steps, test cases, real-world diagnostics (including `tailremote-touch status`), or feature and design directions.
+Windows CI exercises installation, input and streaming. Hardware performance, secure desktop access and mobile browser behavior depend on the device. Two host installations share the physical desktop, clipboard, audio and display drivers.
 
-<br />
+## License and source
 
-## Star History
+TailRemote Touch is distributed under the [GNU Affero General Public License v3.0](LICENSE). See [third-party notices](THIRD_PARTY_LICENSES.md) and the [branding and source audit](docs/branding.md). The original authors retain their rights. The fork is independent and makes no claim of endorsement or affiliation.
 
-<div align="center">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://tailremote.com/api/stars.svg?theme=dark" />
-  <source media="(prefers-color-scheme: light)" srcset="https://tailremote.com/api/stars.svg?theme=light" />
-  <img src="https://tailremote.com/api/stars.svg?theme=dark" width="900" alt="TailRemote GitHub Star History chart" />
-</picture>
-</div>
-
-<br />
-
-## Support
-
-If TailRemote replaced a paid remote desktop subscription or saved you a headache, consider supporting ongoing development:
-
-[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support%20TailRemote-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=000000)](https://buymeacoffee.com/lewisorton)
-
----
-
-<div align="center">
-
-<sub>
-Licensed under <a href="LICENSE">AGPL-3.0</a> · <a href="SECURITY.md">Security</a> · <a href="THIRD_PARTY_LICENSES.md">Third-Party Licenses</a><br />
-Built by <a href="https://lewiso.com/about">Lewis Orton</a> · <a href="https://x.com/mumblinglewis">X (@mumblinglewis)</a> · <a href="https://buymeacoffee.com/lewisorton">Support</a>
-</sub>
-
-</div>
+The Stream panel provides a source link. When distributing a modified build or offering network access to it, make its exact corresponding source and build instructions available to recipients and remote users. Preserve notices, identify changes and dates, and verify that the source link remains accessible.

@@ -61,6 +61,11 @@ foreach ($file in 'TailRemoteTouch.exe','tailremote-touch.com','TailRemoteTouch.
     if ($info.ProductName -cne 'TailRemote Touch' -or $info.OriginalFilename -cne $file) {
         throw "Wrong Windows product or original filename for $file"
     }
+    if ($info.CompanyName -cne 'TailRemote Touch contributors' -or
+        $info.FileDescription -cnotlike 'TailRemote Touch*' -or
+        $info.LegalCopyright -cne 'TailRemote Contributors (AGPL-3.0)') {
+        throw "Wrong product attribution for $file"
+    }
     $actualVer="$($info.FileMajorPart).$($info.FileMinorPart).$($info.FileBuildPart)"
     if ($actualVer -ne $expectedVer -or $info.FilePrivatePart -ne 0 -or $info.ProductVersion -ne $expectedVer) {
         throw "$file version mismatch. Expected $expectedVer, got $actualVer ($($info.ProductVersion))"
@@ -117,7 +122,7 @@ try {
     }
     foreach($doc in @('LICENSE','THIRD_PARTY_LICENSES.md')){
         $src=Join-Path $out $doc
-        if(Test-Path -LiteralPath $src){ Copy-Item -LiteralPath $src -Destination $bundle -Force }
+        Copy-Item -LiteralPath $src -Destination $bundle -Force
     }
     $zipPath=Join-Path (Resolve-Path $OutputDir).Path "TailRemoteTouch-$Version-windows-$Architecture.zip"
     if(Test-Path -LiteralPath $zipPath){ Remove-Item -LiteralPath $zipPath -Force }
@@ -190,6 +195,16 @@ with zipfile.ZipFile(dst) as z:
     info = json.loads(z.read(web + "version.json"))
     key = info["build"].encode("ascii")
     index = z.read(web + "index.html")
+    manifest = json.loads(z.read(web + "viewer.webmanifest"))
+    if b"<title>TailRemote Touch</title>" not in index or any(
+            manifest[k] != "TailRemote Touch" for k in ("name", "short_name")):
+        raise RuntimeError("ZIP viewer identity mismatch")
+    if b"GNU AFFERO GENERAL PUBLIC LICENSE" not in z.read("TailRemoteTouch/LICENSE"):
+        raise RuntimeError("Missing AGPL license")
+    notices = z.read("TailRemoteTouch/THIRD_PARTY_LICENSES.md")
+    for notice in (b"Apache License", b"Xiph.Org", b"Alliance for Open Media"):
+        if notice not in notices:
+            raise RuntimeError(f"Missing third-party notice: {notice!r}")
     for resource in (b"/app.js?build=", b"/style.css?build="):
         if resource + key not in index:
             raise RuntimeError("ZIP contains an unversioned or mismatched viewer document")

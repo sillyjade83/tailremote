@@ -648,7 +648,7 @@ export function installPanels({
       const path = formatNetworkPath(lastNetworkPath) || 'DERP';
       const detail = lastRttText ? ' (' + lastRttText + ')' : '';
       const host = getHost().name || 'this host';
-      const prompt = t('panel.relayFixPrompt', { path, detail, host });
+      const prompt = t('panel.relayFixPrompt', { path, detail, host, guide: 'https://github.com/sillyjade83/tailremote/blob/custom-ui/SKILL.md' });
       try {
         await navigator.clipboard.writeText(prompt);
       } catch {

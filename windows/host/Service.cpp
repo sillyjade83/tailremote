@@ -115,10 +115,10 @@ HANDLE launchHostInSession(DWORD sessionId) {
 void logChildExit(DWORD pid, DWORD sessionId, bool hasExitCode, DWORD exitCode, DWORD queryErr) {
     wchar_t buf[256]{};
     if (hasExitCode) {
-        swprintf_s(buf, L"TailRemote host child (pid=%lu, session=%lu) exited unexpectedly with code 0x%08lX (%lu)",
+        swprintf_s(buf, L"TailRemote Touch host child (pid=%lu, session=%lu) exited unexpectedly with code 0x%08lX (%lu)",
                    pid, sessionId, exitCode, exitCode);
     } else {
-        swprintf_s(buf, L"TailRemote host child (pid=%lu, session=%lu) exited unexpectedly (GetExitCodeProcess failed: %lu)",
+        swprintf_s(buf, L"TailRemote Touch host child (pid=%lu, session=%lu) exited unexpectedly (GetExitCodeProcess failed: %lu)",
                    pid, sessionId, queryErr);
     }
     std::wstring dbg = std::wstring(buf) + L"\n";
@@ -569,12 +569,12 @@ ServiceStartResult ensureServiceRunning(bool allowElevation, const std::atomic_b
         if (GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST) {
             return {ServiceStartStatus::NotManaged, ""};
         }
-        return {ServiceStartStatus::Failed, "Could not query the TailRemote service."};
+        return {ServiceStartStatus::Failed, "Could not query the TailRemote Touch service."};
     }
 
     SERVICE_STATUS_PROCESS ssp{};
     if (!queryServiceStatus(svc, ssp)) {
-        return {ServiceStartStatus::Failed, "Could not query the TailRemote service status."};
+        return {ServiceStartStatus::Failed, "Could not query the TailRemote Touch service status."};
     }
     if (ssp.dwCurrentState == SERVICE_RUNNING) {
         return {ServiceStartStatus::AlreadyRunning, ""};
@@ -591,7 +591,7 @@ ServiceStartResult ensureServiceRunning(bool allowElevation, const std::atomic_b
     }
 
     if (!queryServiceStatus(svc, ssp)) {
-        return {ServiceStartStatus::Failed, "Could not query the TailRemote service status."};
+        return {ServiceStartStatus::Failed, "Could not query the TailRemote Touch service status."};
     }
     if (ssp.dwCurrentState == SERVICE_RUNNING) {
         return {ServiceStartStatus::AlreadyRunning, ""};
@@ -603,7 +603,7 @@ ServiceStartResult ensureServiceRunning(bool allowElevation, const std::atomic_b
         }
         if (isCancelled(cancel)) return {ServiceStartStatus::Cancelled, ""};
         if (lastState != SERVICE_STOPPED) {
-            return {ServiceStartStatus::Failed, "Timed out waiting for the TailRemote service to start."};
+            return {ServiceStartStatus::Failed, "Timed out waiting for the TailRemote Touch service to start."};
         }
         ssp.dwCurrentState = SERVICE_STOPPED;
     }
@@ -614,7 +614,7 @@ ServiceStartResult ensureServiceRunning(bool allowElevation, const std::atomic_b
         DWORD state = ssp.dwCurrentState;
         if (!waitWhileServiceState(svc, SERVICE_STOP_PENDING, 5000, cancel, state)) {
             if (isCancelled(cancel)) return {ServiceStartStatus::Cancelled, ""};
-            return {ServiceStartStatus::Failed, "Timed out waiting for the TailRemote service to stop."};
+            return {ServiceStartStatus::Failed, "Timed out waiting for the TailRemote Touch service to stop."};
         }
         if (state == SERVICE_RUNNING) {
             return {ServiceStartStatus::AlreadyRunning, ""};
@@ -628,14 +628,14 @@ ServiceStartResult ensureServiceRunning(bool allowElevation, const std::atomic_b
             if (err == ERROR_ACCESS_DENIED) {
                 needElevation = true;
             } else if (err != ERROR_SERVICE_ALREADY_RUNNING) {
-                return {ServiceStartStatus::Failed, "Could not start the TailRemote service."};
+                return {ServiceStartStatus::Failed, "Could not start the TailRemote Touch service."};
             }
         }
     }
 
     if (needElevation) {
         if (!allowElevation) {
-            return {ServiceStartStatus::Failed, "Administrator privileges are required to start the TailRemote service."};
+            return {ServiceStartStatus::Failed, "Administrator privileges are required to start the TailRemote Touch service."};
         }
         auto dir = executableDirectory();
         auto exe = fs::join(dir, TRT_EXE);
@@ -647,7 +647,7 @@ ServiceStartResult ensureServiceRunning(bool allowElevation, const std::atomic_b
         PROCESS_INFORMATION pi{};
         if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE,
                             CREATE_NO_WINDOW, nullptr, dir.c_str(), &si, &pi)) {
-            return {ServiceStartStatus::Failed, "Could not start the TailRemote service (administrator privileges required)."};
+            return {ServiceStartStatus::Failed, "Could not start the TailRemote Touch service (administrator privileges required)."};
         }
         CloseHandle(pi.hThread);
         WinHandle proc{pi.hProcess};
@@ -655,28 +655,28 @@ ServiceStartResult ensureServiceRunning(bool allowElevation, const std::atomic_b
             const DWORD wait = WaitForSingleObject(proc, 100);
             if (wait == WAIT_OBJECT_0) break;
             if (wait != WAIT_TIMEOUT) {
-                return {ServiceStartStatus::Failed, "Could not start the TailRemote service."};
+                return {ServiceStartStatus::Failed, "Could not start the TailRemote Touch service."};
             }
             if (isCancelled(cancel)) return {ServiceStartStatus::Cancelled, ""};
         }
         DWORD exitCode = 1;
         if (!GetExitCodeProcess(proc, &exitCode)) {
-            return {ServiceStartStatus::Failed, "Could not start the TailRemote service."};
+            return {ServiceStartStatus::Failed, "Could not start the TailRemote Touch service."};
         }
         if (exitCode == 2) {
-            return {ServiceStartStatus::Cancelled, "Administrator approval was cancelled while starting the TailRemote service."};
+            return {ServiceStartStatus::Cancelled, "Administrator approval was cancelled while starting the TailRemote Touch service."};
         }
         if (exitCode == 3) {
-            return {ServiceStartStatus::Failed, "Timed out waiting for the TailRemote service to start."};
+            return {ServiceStartStatus::Failed, "Timed out waiting for the TailRemote Touch service to start."};
         }
         if (exitCode != 0) {
-            return {ServiceStartStatus::Failed, "Could not start the TailRemote service (administrator privileges required)."};
+            return {ServiceStartStatus::Failed, "Could not start the TailRemote Touch service (administrator privileges required)."};
         }
     }
 
     if (!waitForServiceRunning(svc, 10000, cancel)) {
         if (isCancelled(cancel)) return {ServiceStartStatus::Cancelled, ""};
-        return {ServiceStartStatus::Failed, "Timed out waiting for the TailRemote service to start."};
+        return {ServiceStartStatus::Failed, "Timed out waiting for the TailRemote Touch service to start."};
     }
     return {ServiceStartStatus::Started, ""};
 }

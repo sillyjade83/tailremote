@@ -1,36 +1,15 @@
-# Security Policy
+# TailRemote Touch security guidance
 
-## Security Model
+A viewer with control of the host can access sensitive applications and Windows prompts. Restrict access to devices and users you trust.
 
-TailRemote is designed around peer-to-peer, end-to-end encrypted remote access:
+- Tailscale Serve uses HTTPS (default TCP 7453) on the tailnet. Review grants and keep Funnel off. WebRTC encrypts media and data channels. It does not protect an HTTP page or its signaling.
+- LAN Direct uses an access token, rate limiting and an HttpOnly cookie. Treat the QR code, URL and CLI diagnostics as sensitive. Use Direct HTTP only on a trusted network or inside an encrypted VPN. Rotate an exposed token in the host panel. Never expose the listener to the public internet.
+- Cookies are scoped to a host, independent of port. Separate products use distinct cookie names. Use separate hostnames or profiles to prevent a browser sending both cookies to the same host.
+- The Remote Unlock service runs as LocalSystem. Enable it only if needed. Protect all local accounts and the shared ProgramData settings. See [Windows identity](docs/windows-identity.md).
+- Verify package origin, checksums and any signatures. CI test packages are unsigned. Host automatic updates are disabled. Viewer refresh and the optional pinned virtual display driver are separate mechanisms.
 
-- **Tailscale mode (default)**: All signaling and media run directly over your private Tailscale WireGuard tailnet via Tailscale Serve HTTPS (`7453`) and WebRTC DTLS/SRTP, with no third-party relay servers and no TailRemote account.
-- **LAN / VPN mode**: Uses a host-generated access token with per-IP rate limiting, HttpOnly/SameSite session cookies, and optional TLS. Do not expose the LAN / VPN port directly to the public internet.
-- **Remote Unlock** uses the Windows service and a helper in the interactive session. Only the host needs to run on Windows.
+## Reporting a problem
 
-## Release Integrity & Privacy
+Do not post vulnerabilities publicly. Contact the fork maintainer privately through a verified channel. No dedicated reporting channel or response time is promised. Identify the affected build, Windows version and viewer platform. Remove private addresses, access links, cookies, credentials, screen content and input data from any diagnostic material.
 
-- This fork builds unsigned Windows test packages in CI. For distribution, the manual release workflow requires SignPath and generates package checksums and GitHub provenance attestations. The host has no upstream application update feed. Verify the source and checksums of any installer before running it.
-- TailRemote collects zero telemetry, analytics, or user data. All video, audio, and input stays peer-to-peer on your own network.
-
-## Supported Versions
-
-Security fixes are released for the latest version of TailRemote.
-
-| Version | Supported |
-| :--- | :--- |
-| Latest release | Yes |
-| Older releases | No (please update to the latest release) |
-
-## Reporting a Vulnerability
-
-**Please do not report security vulnerabilities through public GitHub issues.**
-
-Instead, use **[GitHub Private Vulnerability Reporting (Security Advisories)](https://github.com/LewisOrton/tailremote/security/advisories/new)** to send a private report directly to Lewis Orton.
-
-Please include:
-- A clear description of the vulnerability and potential impact
-- Steps to reproduce or a minimal proof of concept
-- Windows host version, TailRemote version and viewer device, OS and browser
-
-I aim to acknowledge reports within 48 hours and coordinate a fix before public disclosure.
+This document describes the fork's security boundaries. The upstream website's privacy policy does not describe this fork.

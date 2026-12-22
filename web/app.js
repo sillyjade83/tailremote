@@ -401,8 +401,8 @@ function startViewer() {
     else if (location.pathname !== path) history.replaceState(null, '', path);
     document.title =
       host.displays.length > 1
-        ? host.name + ' · ' + display.name + ' · TailRemote'
-        : host.name + ' · TailRemote';
+        ? host.name + ' · ' + display.name + ' · TailRemote Touch'
+        : host.name + ' · TailRemote Touch';
     if (!touchViewer) zoom.setViewMode(prefs.view);
     if (touchCapable) zoom.setVerticalAlignment(prefs.verticalAlignment);
     setLabel('displayButton', display.name);

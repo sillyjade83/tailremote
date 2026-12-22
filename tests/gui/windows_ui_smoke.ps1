@@ -66,6 +66,15 @@ public static class WinGuiHarness {
     public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowTextW(IntPtr hWnd, StringBuilder text, int capacity);
+
+    public static string WindowTitle(IntPtr hWnd) {
+        var text = new StringBuilder(256);
+        GetWindowTextW(hWnd, text, text.Capacity);
+        return text.ToString();
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassNameW(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -693,6 +702,10 @@ function Test-TrayLifecycle {
         $panel = $session.Hwnd
         $tray = [WinGuiHarness]::FindWindowForPid($proc.Id, 'TailRemoteTouchHost')
         if ($tray -eq [IntPtr]::Zero) { throw 'No tray owner in the panel process' }
+        if ([WinGuiHarness]::WindowTitle($panel) -cne 'TailRemote Touch' -or
+            [WinGuiHarness]::WindowTitle($tray) -cne "TailRemote Touch.$($server.Port)") {
+            throw 'Unexpected native panel or isolated tray title'
+        }
         [void][WinGuiHarness]::PostMessageW($panel, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
         Wait-Until -Label 'hidden panel' -Condition { -not [WinGuiHarness]::IsWindowVisible($panel) } | Out-Null
 

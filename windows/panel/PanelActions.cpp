@@ -157,14 +157,14 @@ void copyAiPrompt(const std::wstring &context, const std::wstring &rawError, con
     const std::wstring cleanStatus = redactTokens(status);
     std::wstring prompt;
     if (isZh) {
-        prompt = L"参考 https://tailremote.com/SKILL.md 排查以下问题：\r\n"
+        prompt = L"参考 https://github.com/sillyjade83/tailremote/blob/custom-ui/SKILL.md 排查以下问题：\r\n"
                  L"平台: Windows\r\n"
                  L"版本: " + ver + L"\r\n"
                  L"场景: " + cleanCtx + L"\r\n"
                  L"错误: " + cleanErr + L"\r\n"
                  L"状态: " + cleanStatus;
     } else {
-        prompt = L"Troubleshoot this issue using https://tailremote.com/SKILL.md:\r\n"
+        prompt = L"Troubleshoot this issue using https://github.com/sillyjade83/tailremote/blob/custom-ui/SKILL.md:\r\n"
                  L"Platform: Windows\r\n"
                  L"Version: " + ver + L"\r\n"
                  L"Context: " + cleanCtx + L"\r\n"
@@ -354,7 +354,7 @@ void wakePeerAt(size_t i) {
                 : tv::i18n::toWide(res.via);
             payload->text = tv::i18n::format(tv::i18n::tr(lang, tv::i18n::Key::DeviceWakeSentViaFmt), L"{host}", host);
         } else {
-            const bool noRelay = res.error.find("no online TailRemote peer") != std::string::npos
+            const bool noRelay = res.error.find("no online TailRemote Touch peer") != std::string::npos
                 || res.error.find("Not on ") != std::string::npos;
             payload->text = tv::i18n::tr(lang, noRelay ? tv::i18n::Key::DeviceWakeNoRelay : tv::i18n::Key::DeviceWakeFailed);
         }

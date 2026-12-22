@@ -91,15 +91,16 @@ HttpResult localApi(const wchar_t* method, const wchar_t* path, const std::strin
 
 void printHelp() {
     std::fputs(
-        "TailRemote Touch - Remote desktop over Tailscale\n"
+        "TailRemote Touch - Windows remote desktop over Tailscale or LAN\n"
+        "Independent fork of TailRemote by Lewis Orton and contributors | AGPL-3.0\n"
         "\n"
         "Usage:\n"
-        "  tailremote-touch                   Open the TailRemote desktop window\n"
+        "  tailremote-touch                         Open the TailRemote Touch desktop window\n"
         "  tailremote-touch start [--headless]      Launch host in background and wait until ready\n"
-        "  tailremote-touch stop                    Stop the running TailRemote host\n"
+        "  tailremote-touch stop                    Stop the running TailRemote Touch host\n"
         "  tailremote-touch status                  Show host status, URL, displays, and online peers\n"
         "  tailremote-touch url                     Print this device's HTTPS remote desktop URL\n"
-        "  tailremote-touch update                  Check for updates and install if available\n"
+        "  tailremote-touch update                  Host updates are disabled in this build\n"
         "  tailremote-touch direct on [--port N]    Enable Direct Network (LAN / VPN) listener\n"
         "  tailremote-touch direct off              Disable Direct Network listener\n"
         "  tailremote-touch direct rotate-token     Generate a new Direct Network passcode\n"
@@ -109,7 +110,7 @@ void printHelp() {
         "  tailremote-touch wake <peer|mac>         Send Wake-on-LAN packet to an offline peer or MAC\n"
         "  tailremote-touch --help                  Show this help message\n"
         "\n"
-        "Troubleshooting & agent guide: https://tailremote.com/SKILL.md\n",
+        "Troubleshooting & agent guide: https://github.com/sillyjade83/tailremote/blob/custom-ui/SKILL.md\n",
         stdout);
     std::fflush(stdout);
 }
@@ -117,7 +118,7 @@ void printHelp() {
 int runUrl() {
     auto status = fetchStatus();
     if (!status) {
-        return fail("TailRemote is not running. Run `tailremote-touch start` first.");
+        return fail("TailRemote Touch is not running. Run `tailremote-touch start` first.");
     }
     auto url = status->root().str("url");
     if (url.empty()) {
@@ -133,11 +134,11 @@ int runUpdate() {
     auto checkRes = localApi(L"POST", L"/api/update/check", R"({"manual":true})", 15000);
     if (checkRes.status == 0) {
         if (isHostNotRunningError(checkRes.winHttpError)) {
-            return fail("TailRemote is not running. Run `tailremote-touch start` first.");
+            return fail("TailRemote Touch is not running. Run `tailremote-touch start` first.");
         }
         return fail(checkRes.winHttpError == ERROR_WINHTTP_TIMEOUT
-                        ? "Timed out waiting for TailRemote host to check for updates."
-                        : ("Could not communicate with TailRemote host (WinHTTP error " +
+                        ? "Timed out waiting for TailRemote Touch host to check for updates."
+                        : ("Could not communicate with TailRemote Touch host (WinHTTP error " +
                            std::to_string(checkRes.winHttpError) + ")."));
     }
     auto checkDoc = JsonDoc::parse(checkRes.body);
@@ -168,11 +169,11 @@ int runUpdate() {
     auto installRes = localApi(L"POST", L"/api/update/install", {}, 15000);
     if (installRes.status == 0) {
         if (isHostNotRunningError(installRes.winHttpError)) {
-            return fail("TailRemote is not running. Run `tailremote-touch start` first.");
+            return fail("TailRemote Touch is not running. Run `tailremote-touch start` first.");
         }
         return fail(installRes.winHttpError == ERROR_WINHTTP_TIMEOUT
-                        ? "Timed out waiting for TailRemote host to start update."
-                        : ("Could not communicate with TailRemote host (WinHTTP error " +
+                        ? "Timed out waiting for TailRemote Touch host to start update."
+                        : ("Could not communicate with TailRemote Touch host (WinHTTP error " +
                            std::to_string(installRes.winHttpError) + ")."));
     }
     auto installDoc = JsonDoc::parse(installRes.body);
@@ -232,8 +233,8 @@ int runDirect(const std::vector<std::string>& args) {
     if (res.status == 0) {
         if (!isHostNotRunningError(res.winHttpError)) {
             return fail(res.winHttpError == ERROR_WINHTTP_TIMEOUT
-                            ? "Timed out waiting for TailRemote host to update Direct Network settings."
-                            : ("Could not communicate with TailRemote host (WinHTTP error " +
+                            ? "Timed out waiting for TailRemote Touch host to update Direct Network settings."
+                            : ("Could not communicate with TailRemote Touch host (WinHTTP error " +
                                std::to_string(res.winHttpError) + ")."));
         }
         DirectConfig cfg = loadDirectConfig();
@@ -294,7 +295,7 @@ int runDisplay(const std::vector<std::string>& args) {
     if (action == "remove") {
         auto res = localApi(L"DELETE", L"/api/displays/virtual", {}, 15000);
         if (res.status == 0) {
-            return fail("TailRemote is not running. Run `tailremote-touch start` first.");
+            return fail("TailRemote Touch is not running. Run `tailremote-touch start` first.");
         }
         auto parsed = JsonDoc::parse(res.body);
         if (res.status != 200) {
@@ -329,7 +330,7 @@ int runDisplay(const std::vector<std::string>& args) {
     payloadDoc.root().set("width", width).set("height", height).set("hiDPI", hiDPI);
     auto res = localApi(L"POST", L"/api/displays", payloadDoc.dump(), 15000);
     if (res.status == 0) {
-        return fail("TailRemote is not running. Run `tailremote-touch start` first.");
+        return fail("TailRemote Touch is not running. Run `tailremote-touch start` first.");
     }
     auto parsed = JsonDoc::parse(res.body);
     if (res.status != 200 || !parsed.isObject()) {

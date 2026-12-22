@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to TailRemote are documented in this file.
+The historical entries below describe upstream TailRemote. TailRemote Touch is an independent fork. The Windows identity and branding changes of 2026-12-22 are development changes at 3.0.3, without a public release.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
 ## v2.1.0 (2026-12-15)

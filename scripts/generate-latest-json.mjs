@@ -23,7 +23,11 @@ function parseArgs(argv) {
 const args = parseArgs(process.argv);
 const version = String(args.version || '').replace(/^v/, '');
 const tag = args.tag || `v${version}`;
-const repo = args.repo || process.env.GITHUB_REPOSITORY || 'sillyjade83/tailremote';
+const repo = args.repo || process.env.GITHUB_REPOSITORY;
+if (typeof repo !== 'string' || !/^[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+$/.test(repo)) {
+  console.error('Provide --repo owner/repository or set GITHUB_REPOSITORY.');
+  process.exit(1);
+}
 const artifactsDir = args['artifacts-dir'] || 'release-artifacts';
 const r2Base = (args['r2-base'] || process.env.R2_RELEASE_BASE || '').replace(/\/+$/, '');
 const outputPath = args.output || 'latest.json';

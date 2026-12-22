@@ -71,3 +71,16 @@ test('original TailRemote packages cannot satisfy Touch manifest inputs', t => {
   assert.notEqual(run().status, 0);
   assert.equal(existsSync(join(cwd, 'latest.json')), false);
 });
+
+test('CI metadata follows a renamed repository and fails closed without a target', t => {
+  const { cwd } = fixture(t);
+  for (const suffix of suffixes) writeFileSync(join(cwd, `TailRemoteTouch-${version}-${suffix}`), suffix);
+  const run = repo => spawnSync(process.execPath, [generator, '--version', version, '--artifacts-dir', '.'],
+    { cwd, encoding: 'utf8', env: { ...process.env, GITHUB_REPOSITORY: repo, R2_RELEASE_BASE: '' } });
+  assert.notEqual(run('').status, 0);
+  assert.equal(run('example/tailremote-touch').status, 0);
+  const manifest = JSON.parse(readFileSync(join(cwd, 'latest.json')));
+  for (const platform of Object.values(manifest.platforms)) {
+    assert.ok(platform.urls[0].startsWith('https://github.com/example/tailremote-touch/releases/'));
+  }
+});
