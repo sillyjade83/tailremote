@@ -1,6 +1,6 @@
 # TailRemote Touch branding and distribution audit
 
-Reviewed 2026-12-22 against the Windows isolation merge `7a1b3442529a489826e64a9d9610fd445e1f068a`. The source tree remains at 3.0.3. No public version, repository rename or production update channel has been approved by this change.
+Reviewed 2026-12-22 against the Windows isolation merge `7a1b3442529a489826e64a9d9610fd445e1f068a`. The accepted Phase 4 build used 3.0.3. See [Phase 5](release.md) for current release policy.
 
 ## Identity and attribution
 
@@ -8,7 +8,7 @@ TailRemote Touch is an independent fork of [TailRemote](https://github.com/Lewis
 
 On 2026-12-22 this fork isolated Windows resources and revised Windows, viewer, help and installation names. These changes do not confer rights to inherited trademarks or artwork. See [third-party notices](../THIRD_PARTY_LICENSES.md). Windows packages include the license and notices, the pinned Mbed TLS terms, Opus acknowledgments and the libaom notices supplied by vcpkg. The optional virtual display driver remains a separate download. Review the actual dependency versions, trademarks and any redistributed driver materials before public distribution.
 
-The Stream panel offers source. GitHub Actions stamps the checked-out repository and build SHA into the link. PR test merges can use a synthetic merge SHA. Local builds fall back to this fork's custom-ui branch. A branch link alone is insufficient for unmerged, private or modified deployments. Before providing access, archive the matching source, modifications, dependencies, build and installation instructions, preserve notices, and make the complete corresponding source available to recipients and remote users at no charge. Verify that the link works without developer credentials and keep an immutable copy available. Do not treat a temporary Actions artifact as a permanent source offer.
+The Stream panel offers source. GitHub Actions stamps the checked-out repository and build SHA into the link. Test packages reference the exact source checkout. Local builds default to the destination repository’s main branch. A branch link alone is insufficient for unmerged, private or modified deployments. Before providing access, archive the matching source, modifications, dependencies, build and installation instructions, preserve notices, and make the complete corresponding source available to recipients and remote users at no charge. Verify that the link works without developer credentials and keep an immutable copy available. Do not treat a temporary Actions artifact as a permanent source offer.
 
 ## Artwork inventory
 
@@ -36,17 +36,4 @@ Repeat the inventory with `git grep -inI tailremote` and `git ls-files`. Review 
 | Upstream provenance | README translations, license metadata, TailRTC credits, historical charts, CHANGELOG, viewer incident records, original archive URLs and original contributor links describe upstream. The inherited funding file identifies Lewis Orton, not the fork maintainer. Review its destination before changing the default branch. |
 | Internal | CMake target names and TAILREMOTE options, guards, temporary test paths, TailRemoteResEmbed, updater helpers, debug message prefixes, input probes, sample text, fixture windows and URLs are implementation or test identifiers. Keep fixture title matching in sync. |
 | Compatibility | X-TailRemote headers, tailremote-build, service discriminator, custom-ui channel, local/session storage, broadcast channel, old cache cleanup patterns and existing user agents remain stable. The pinned dl.tailremote.com driver mirror is covered by the existing hash and signature checks. |
-| Current repository and release infrastructure | Links to this fork, tests and Actions history refer to the existing slug. The manual SignPath project, R2 bucket and Cloudflare defaults are reserved for Phase 5. Do not run publication against inherited targets. |
-
-## Repository transition plan (approval required)
-
-The observed repository is `sillyjade83/tailremote`, a public GitHub fork with default branch `main`. Pages and Issues were disabled. Neither main nor custom-ui reported protection, and the repository rulesets API returned an empty list. Webhook details were unavailable to the integration. Verify settings again with an administrator, including organization policy, Actions permissions, external apps, secrets, scheduled integrations, funding, domain settings and any private reporting channel.
-
-1. Record remote URLs, fork parent, visibility, default branch, all branch/tag SHAs, open PR bases and protection rules. Back up refs and retain `custom-ui-v3.0.3`. Obtain separate approval for each settings change. Do not modify the synchronization branch.
-2. After brand acceptance, rename in place in GitHub settings to `sillyjade83/tailremote-touch`. Do not recreate or detach the fork. Verify the parent and repository ID. Update local origins with `git remote set-url origin https://github.com/sillyjade83/tailremote-touch.git`, fetch and compare refs. Leave any upstream remote pointing to LewisOrton/tailremote.
-3. Review workflow triggers and protections before moving the default to `custom-ui`. Keep `main` for upstream sync. Check PR bases, default checkout, external PR policy, manual dispatch availability and automation that assumes main. Recheck permissions and CI. Do not trigger the release workflow.
-4. Update current-repository links in viewer and native help, source fallbacks, installer, issue config, development examples and references in docs. CI metadata reads GITHUB_REPOSITORY. Review old artifact links separately because downloads expire. There are no active download badges in the README. Test clones, browser links, PWA source offers, integration callbacks, CI, and fork sync before retiring redirects.
-5. Proposed description — A Windows-only remote desktop host with a touch-optimized, cross-platform Web Client and PWA, independently maintained as a fork of TailRemote.
-6. If a change fails, restore the recorded default, policies and integration settings. Rename back only with approval and after checking name availability. Restore local origins and verify all SHAs. Do not force-push.
-
-For a code rollback before merge, keep custom-ui at the Phase 3 merge and close the branding PR if requested. After a merge use a reviewed revert on a new branch. For a test installation, retain a protected backup and the verified Phase 3 setup. Reinstall the earlier Touch 3.0.3 package as a repair, then reload and check the viewer build. Do not use a pre-isolation installer for that repair.
+| Infrastructure | [Release policy and rollback](release.md) cover main, upstream-sync, hosting, the retained driver mirror and independent signing. |

@@ -91,7 +91,7 @@ static void syncPeerNameTooltip(int idx) {
 }
 
 void openTroubleshootingDocs() {
-    openUrl(L"https://github.com/sillyjade83/tailremote/blob/custom-ui/SKILL.md");
+    openUrl(L"" TRT_REPOSITORY L"/blob/main/SKILL.md");
 }
 
 static int hitControl(POINT pt) {

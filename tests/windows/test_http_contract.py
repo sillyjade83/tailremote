@@ -252,7 +252,7 @@ class HTTPContract(unittest.TestCase):
         self.assertEqual(check[0], 200, check)
         result = json.loads(check[2])
         self.assertFalse(result['updateAvailable'])
-        self.assertIn('custom-ui', result['error'])
+        self.assertIn('disabled in TailRemote Touch', result['error'])
         for body in (b'{}', b'{"manual":true}'):
             self.assertEqual(self.post('/api/update/install', body)[0], 409)
 

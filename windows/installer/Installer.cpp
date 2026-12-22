@@ -679,7 +679,7 @@ LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM a, LPARAM b) {
             return 0;
         }
         if (id == IdLicense) {
-            ShellExecuteW(w, L"open", L"https://github.com/sillyjade83/tailremote/blob/custom-ui/LICENSE", nullptr, nullptr, SW_SHOWNORMAL);
+            ShellExecuteW(w, L"open", L"" TRT_REPOSITORY L"/blob/main/LICENSE", nullptr, nullptr, SW_SHOWNORMAL);
             return 0;
         }
         if (id == IdAction) {

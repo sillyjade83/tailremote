@@ -1,278 +1,121 @@
-name: Release
+name: TailRemote Touch release preparation
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (e.g. 1.0.0)'
+        description: Exact VERSION (x.y.z)
         required: true
-      notes:
-        description: 'Release notes (English default)'
-        required: false
-        default: ''
-      signing_policy:
-        description: 'SignPath policy (test-signing builds Windows artifacts without publishing)'
-        type: choice
-        options:
-          - test-signing
-          - release-signing
-        default: test-signing
-      publish_cloudflare:
-        description: 'Upload fallback binaries to R2 and deploy latest.json to Cloudflare Pages'
+        type: string
+      publish:
+        description: Request approved signed publication
         type: boolean
         default: false
-      draft:
-        description: 'Create GitHub Release as a draft (e.g. before swapping in signed Windows binaries)'
-        type: boolean
-        default: true
+      confirmation:
+        description: For publication only, type PUBLISH vX.Y.Z
+        type: string
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  meta:
+  validate:
     runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.v.outputs.version }}
-      tag: ${{ steps.v.outputs.tag }}
-      signing_policy: ${{ steps.v.outputs.signing_policy }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - id: v
-        shell: bash
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate version, notes and publication request
         env:
-          REQUESTED_VERSION: ${{ inputs.version }}
+          VERSION: ${{ inputs.version }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          PUBLISH: ${{ inputs.publish }}
         run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            RAW="$REQUESTED_VERSION"
-            POLICY="${{ inputs.signing_policy }}"
-          else
-            RAW="${GITHUB_REF_NAME}"
-            POLICY="release-signing"
-          fi
-          VERSION="$(cat VERSION)"
-          if [[ "${RAW#v}" != "$VERSION" ]]; then
-            echo "Release version must match VERSION" >&2
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$VERSION" == "$(cat VERSION)" ]]
+          python3 scripts/extract-changelog.py "$VERSION" --out notes.md
+          if [[ "$PUBLISH" == true ]]; then
+            [[ "$GITHUB_REPOSITORY" == sillyjade83/tailremote-touch && "$GITHUB_REPOSITORY_ID" == 1497200448 ]]
+            [[ "$GITHUB_REF" == refs/heads/main && "$CONFIRMATION" == "PUBLISH v$VERSION" ]]
+            # A reviewed policy change must provision an independent Windows signer first.
+            echo "::error::Production signing is not approved. Publication is disabled."
             exit 1
           fi
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "signing_policy=${POLICY}" >> "$GITHUB_OUTPUT"
 
-  build-windows:
-    needs: meta
+  test:
+    needs: validate
+    uses: ./.github/workflows/build-windows.yml
+
+  sign:
+    if: inputs.publish && github.ref == 'refs/heads/main' && github.repository == 'sillyjade83/tailremote-touch'
+    needs: test
+    environment: production
     runs-on: windows-latest
-    permissions:
-      contents: read
-      actions: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Cache Mbed TLS (Windows x64)
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - uses: actions/checkout@v4
         with:
-          path: tailrtc/.deps/mbedtls-min
-          key: mbedtls-win-x64-${{ hashFiles('tailrtc/scripts/build_mbedtls_min.ps1', 'tailrtc/third_party/mbedtls_tailrtc_config.h', 'tailrtc/third_party/cng_alt/**') }}
-
-      - name: Install esbuild for AST web minification
-        shell: pwsh
-        run: |
-          npm install -g esbuild@0.28.2
-          $npmRoot = (npm root -g).Trim()
-          foreach ($cand in @(
-            (Join-Path $npmRoot 'esbuild\node_modules\@esbuild\win32-x64\esbuild.exe'),
-            (Join-Path $npmRoot '@esbuild\win32-x64\esbuild.exe')
-          )) {
-            if (Test-Path -LiteralPath $cand) {
-              "ESBUILD_PATH=$cand" >> $env:GITHUB_ENV
-              break
-            }
-          }
-          esbuild --version
-
-      - name: Build and package Windows x64
-        shell: pwsh
-        run: |
-          ./windows/release.ps1 -Architecture x64 -Version "${{ needs.meta.outputs.version }}"
-
-      - name: Windows Release GUI smoke & deterministic fuzzer
-        shell: pwsh
-        run: |
-          $exe = Join-Path $env:LOCALAPPDATA 'TailRemoteTouchBuild\build-x64\Release\TailRemoteTouch.exe'
-          ./tests/gui/windows_ui_smoke.ps1 -ExePath $exe
-
-      - name: Windows size ledger
-        shell: pwsh
-        run: |
-          $setup = "dist/TailRemoteTouch-${{ needs.meta.outputs.version }}-windows-x64-setup.exe"
-          $setupBytes = (Get-Item -LiteralPath $setup).Length
-          $zip = "dist/TailRemoteTouch-${{ needs.meta.outputs.version }}-windows-x64.zip"
-          $zipBytes = (Get-Item -LiteralPath $zip).Length
-          @(
-            "### Windows Size Ledger"
-            "| Segment | Bytes | KB |"
-            "| --- | ---: | ---: |"
-            ("| Installer (`setup.exe`) | {0} | {1:F1} |" -f $setupBytes, ($setupBytes / 1000.0))
-            ("| Portable (`.zip`) | {0} | {1:F1} |" -f $zipBytes, ($zipBytes / 1000.0))
-          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
-
-      - name: Check SignPath secrets
+          persist-credentials: false
+      - name: Package with independently provisioned certificate and verify publisher
         shell: pwsh
         env:
-          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
-          SIGNPATH_ORGANIZATION_ID: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          SIGN_THUMBPRINT: ${{ vars.TOUCH_SIGNER_THUMBPRINT }}
+          VERSION: ${{ inputs.version }}
         run: |
-          if (-not $env:SIGNPATH_API_TOKEN -or -not $env:SIGNPATH_ORGANIZATION_ID) {
-            throw 'SIGNPATH_API_TOKEN and SIGNPATH_ORGANIZATION_ID are required.'
+          if ($env:SIGN_THUMBPRINT -notmatch '^[0-9A-Fa-f]{40}$') { throw 'No approved signer' }
+          npm install -g esbuild@0.28.2
+          if ($LASTEXITCODE) { throw 'Cannot install esbuild' }
+          ./windows/release.ps1 -Architecture x64 -Version $env:VERSION
+          $stem = "TailRemoteTouch-$env:VERSION-windows-x64"
+          Expand-Archive "dist/$stem.zip" -DestinationPath unpacked
+          foreach ($file in "dist/$stem-setup.exe", 'unpacked/TailRemoteTouch/TailRemoteTouch.exe', 'unpacked/TailRemoteTouch/tailremote-touch.com') {
+            $signature = Get-AuthenticodeSignature -LiteralPath $file
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $env:SIGN_THUMBPRINT) {
+              throw "Publisher verification failed for $file"
+            }
           }
-
-      - name: Upload unsigned Windows artifacts for SignPath
-        id: signpath_artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+          python scripts/extract-changelog.py $env:VERSION --out notes.md
+          if ($LASTEXITCODE) { throw 'Missing release notes' }
+          node scripts/generate-latest-json.mjs --version $env:VERSION --production --notes-file notes.md
+          if ($LASTEXITCODE) { throw 'Metadata generation failed' }
+      - uses: actions/upload-artifact@v4
         with:
-          name: windows-x64-unsigned
-          path: |
-            dist/TailRemoteTouch-${{ needs.meta.outputs.version }}-windows-x64.zip
-            dist/TailRemoteTouch-${{ needs.meta.outputs.version }}-windows-x64-setup.exe
-          if-no-files-found: error
-
-      - name: Submit Windows artifacts to SignPath.io
-        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2.3
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ secrets.SIGNPATH_PROJECT_SLUG || 'tailremote' }}
-          signing-policy-slug: ${{ needs.meta.outputs.signing_policy }}
-          artifact-configuration-slug: windows-zip
-          github-artifact-id: ${{ steps.signpath_artifact.outputs.artifact-id }}
-          wait-for-completion: true
-          output-artifact-directory: dist-signed
-
-      - name: Signed Windows installer size ledger
-        shell: pwsh
-        run: |
-          $setup = 'dist-signed/TailRemoteTouch-${{ needs.meta.outputs.version }}-windows-x64-setup.exe'
-          $setupBytes = (Get-Item -LiteralPath $setup).Length
-          "Signed Windows setup.exe: $setupBytes bytes." >> $env:GITHUB_STEP_SUMMARY
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: windows-x64
-          path: |
-            dist-signed/TailRemoteTouch-${{ needs.meta.outputs.version }}-windows-x64.zip
-            dist-signed/TailRemoteTouch-${{ needs.meta.outputs.version }}-windows-x64-setup.exe
+          name: signed-${{ github.sha }}
+          path: dist/
           if-no-files-found: error
 
   publish:
-    if: needs.meta.outputs.signing_policy == 'release-signing'
-    needs: [meta, build-windows]
+    needs: sign
+    if: inputs.publish && github.ref == 'refs/heads/main' && github.repository == 'sillyjade83/tailremote-touch'
+    environment: production
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      id-token: write
-      attestations: write
+      actions: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Download final Windows artifacts
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/checkout@v4
         with:
-          name: windows-x64
-          path: release-artifacts
-
-      - name: Prepare signed Windows aliases, checksums and update manifest
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-${{ github.sha }}
+          path: dist
+      - name: Verify exact signed assets and existing release tag
         env:
-          R2_RELEASE_BASE: ${{ inputs.publish_cloudflare && vars.R2_RELEASE_BASE || '' }}
-          RELEASE_NOTES: ${{ inputs.notes }}
+          VERSION: ${{ inputs.version }}
         run: |
-          printf '%s' "$RELEASE_NOTES" > release-notes.txt
-          mkdir -p updates-site
-          node scripts/generate-latest-json.mjs \
-            --version "${{ needs.meta.outputs.version }}" \
-            --tag "${{ needs.meta.outputs.tag }}" \
-            --repo "${{ github.repository }}" \
-            --artifacts-dir release-artifacts \
-            --notes-file release-notes.txt \
-            --aliases-dir latest-aliases --output updates-site/latest.json
-          (cd release-artifacts && sha256sum -c SHA256SUMS.txt)
-          (cd latest-aliases && sha256sum -c *.sha256)
-
-      - name: Create GitHub Release
+          set -euo pipefail
+          test "$(git rev-parse "refs/tags/v$VERSION^{commit}")" = "$GITHUB_SHA"
+          test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
+          python3 scripts/extract-changelog.py "$VERSION" --out notes.md
+          node scripts/generate-latest-json.mjs --version "$VERSION" --production --notes-file notes.md --verify
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+      - name: Create a new release without replacing existing assets
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_NOTES: ${{ inputs.notes || format('TailRemote Touch {0}', needs.meta.outputs.tag) }}
+          VERSION: ${{ inputs.version }}
         run: |
-          printf '%s' "$RELEASE_NOTES" > release-notes.txt
-          TAG="${{ needs.meta.outputs.tag }}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            IS_DRAFT=$(gh release view "$TAG" --json isDraft --jq .isDraft)
-            if [[ "$IS_DRAFT" != "true" ]]; then
-              echo "::error::Refusing to overwrite assets on published release $TAG"
-              exit 1
-            fi
-            git fetch origin "refs/tags/${TAG}:refs/tags/${TAG}"
-            TAG_SHA=$(git rev-parse "${TAG}^{commit}")
-            if [[ "$TAG_SHA" != "$GITHUB_SHA" ]]; then
-              echo "::error::Release tag ${TAG} points to $TAG_SHA; expected $GITHUB_SHA."
-              exit 1
-            fi
-            gh release upload "$TAG" release-artifacts/* latest-aliases/* --clobber
-          else
-            EXTRA_FLAG="--latest"
-            if [[ "${{ inputs.draft }}" == "true" ]]; then
-              EXTRA_FLAG="--draft"
-            fi
-            gh release create "$TAG" release-artifacts/* latest-aliases/* \
-            --title "TailRemote Touch ${TAG}" \
-            --target "$GITHUB_SHA" \
-            --notes-file release-notes.txt \
-            "$EXTRA_FLAG"
-          fi
-
-      - name: Attest build provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: |
-            release-artifacts/TailRemoteTouch-*
-            release-artifacts/SHA256SUMS.txt
-
-      - name: Upload fallback binaries to Cloudflare R2 (if configured)
-        if: ${{ inputs.publish_cloudflare }}
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET || 'tailremote-releases' }}
-        run: |
-          if [[ -z "$AWS_ACCESS_KEY_ID" || -z "$AWS_SECRET_ACCESS_KEY" || -z "$R2_ENDPOINT" ]]; then
-            echo "Skipping R2 upload (R2 secrets not configured)."
-            exit 0
-          fi
-          aws s3 cp release-artifacts/ "s3://${R2_BUCKET}/releases/${{ needs.meta.outputs.tag }}/" \
-            --recursive \
-            --endpoint-url "$R2_ENDPOINT"
-          aws s3 cp latest-aliases/ "s3://${R2_BUCKET}/releases/latest/" \
-            --recursive \
-            --cache-control "public, max-age=300" \
-            --endpoint-url "$R2_ENDPOINT"
-
-      - name: Check Cloudflare Pages secrets
-        id: cf_cfg
-        if: ${{ inputs.publish_cloudflare }}
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          if [[ -n "$CLOUDFLARE_API_TOKEN" && -n "$CLOUDFLARE_ACCOUNT_ID" ]]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Deploy latest.json to Cloudflare Pages (if configured)
-        if: steps.cf_cfg.outputs.enabled == 'true'
-        uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd # v3.15.0
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy updates-site --project-name=${{ secrets.CLOUDFLARE_UPDATES_PROJECT || 'tailremote-updates' }} --branch=main
+          stem="dist/TailRemoteTouch-$VERSION-windows-x64"
+          gh release create "v$VERSION" --verify-tag --title "TailRemote Touch v$VERSION" \
+            --notes-file notes.md "$stem-setup.exe" "$stem.zip" dist/latest.json dist/SHA256SUMS.txt

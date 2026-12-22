@@ -8,7 +8,7 @@
 namespace tv::updater {
 
 // Upstream packages replace Web/ and do not contain this fork's viewer.
-// Keep app updates disabled until custom-ui has its own trusted feed.
+// Keep app updates disabled until Touch has its own trusted feed.
 inline constexpr const wchar_t* kAppManifestUrl = L"";
 
 struct UpdateInfo {
@@ -106,8 +106,7 @@ bool isAuthenticodeSigned(const std::wstring& filePath);
 
 // Checks the configured application feed, independent of the driver catalog.
 CheckResult checkForUpdates(const std::string& resolvedLang, bool manual,
-                            const std::string& skippedVersion,
-                            const std::wstring& manifestUrlOverride = L"");
+                            const std::string& skippedVersion);
 
 // Downloads (with URL fallback), verifies SHA-256 (+ Authenticode if current binary is signed),
 // and launches either the silent setup installer or the portable --apply-update helper.

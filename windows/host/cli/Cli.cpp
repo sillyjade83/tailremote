@@ -110,7 +110,7 @@ void printHelp() {
         "  tailremote-touch wake <peer|mac>         Send Wake-on-LAN packet to an offline peer or MAC\n"
         "  tailremote-touch --help                  Show this help message\n"
         "\n"
-        "Troubleshooting & agent guide: https://github.com/sillyjade83/tailremote/blob/custom-ui/SKILL.md\n",
+        "Troubleshooting & agent guide: " TRT_REPOSITORY "/blob/main/SKILL.md\n",
         stdout);
     std::fflush(stdout);
 }

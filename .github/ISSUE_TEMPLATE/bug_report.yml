@@ -20,7 +20,7 @@ body:
     id: version
     attributes:
       label: TailRemote Touch Version
-      placeholder: "e.g. 3.0.3 (Stream panel)"
+      placeholder: "e.g. 3.1.0 (Stream panel)"
     validations:
       required: true
   - type: dropdown

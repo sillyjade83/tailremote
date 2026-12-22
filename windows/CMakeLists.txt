@@ -8,6 +8,13 @@ foreach(part IN ITEMS PROJECT_VERSION_MAJOR PROJECT_VERSION_MINOR PROJECT_VERSIO
     message(FATAL_ERROR "VERSION components must fit in Windows VERSIONINFO")
   endif()
 endforeach()
+# Keep native help and license links usable on either side of the in-place rename.
+set(touch_repository "sillyjade83/tailremote-touch")
+if("$ENV{GITHUB_REPOSITORY}" STREQUAL "sillyjade83/tailremote")
+  set(touch_repository "$ENV{GITHUB_REPOSITORY}")
+endif()
+add_compile_definitions($<$<COMPILE_LANGUAGE:CXX>:TRT_REPOSITORY="https://github.com/${touch_repository}">)
+
 function(tv_add_version_rc target desc internal orig)
   set(TV_FILE_DESCRIPTION "${desc}")
   set(TV_INTERNAL_NAME "${internal}")

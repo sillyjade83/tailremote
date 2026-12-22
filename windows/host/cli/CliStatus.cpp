@@ -302,7 +302,7 @@ int emitStatus(const JsonDoc& statusDoc, bool includePeers) {
         }
     }
     if (!actions.empty() || !hints.empty()) {
-        std::fputs("\nHelp:     https://github.com/sillyjade83/tailremote/blob/custom-ui/SKILL.md\n", stdout);
+        std::fputs("\nHelp:     " TRT_REPOSITORY "/blob/main/SKILL.md\n", stdout);
     }
     std::fflush(stdout);
     return 0;

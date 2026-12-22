@@ -1,89 +1,56 @@
-#!/usr/bin/env node
+// Generate or independently recheck the two Windows packages. No network access.
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 
-function parseArgs(argv) {
-  const args = {};
-  for (let i = 2; i < argv.length; i++) {
-    const key = argv[i];
-    if (!key.startsWith('--')) continue;
-    const name = key.slice(2);
-    const next = argv[i + 1];
-    if (next !== undefined && !next.startsWith('--')) {
-      args[name] = next;
-      i++;
-    } else {
-      args[name] = true;
-    }
-  }
-  return args;
+const string = { type: 'string' };
+const { values: args } = parseArgs({ options: {
+  version: string, repo: string, 'artifacts-dir': string, 'notes-file': string,
+  production: { type: 'boolean' }, verify: { type: 'boolean' },
+} });
+const root = fileURLToPath(new URL('../', import.meta.url));
+const git = (...params) => execFileSync('git', ['-C', root, ...params], { encoding: 'utf8' }).trim();
+const version = readFileSync(join(root, 'VERSION'), 'utf8').trim();
+if (args.version !== version || !/^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}$/.test(version) ||
+    version.split('.').some(n => Number(n) > 65535)) throw Error('Invalid version or VERSION mismatch');
+const dir = args['artifacts-dir'] || 'dist';
+const repository = args.repo ?? process.env.GITHUB_REPOSITORY ?? 'sillyjade83/tailremote-touch';
+if (!/^[\w-]+\/[\w-][\w.-]*$/.test(repository)) throw Error('Invalid repository');
+const commit = git('rev-parse', 'HEAD');
+const modified = git('status', '--porcelain', '--untracked-files=no') !== '';
+const production = !!args.production;
+if (production && (modified || repository !== 'sillyjade83/tailremote-touch' || !args['notes-file'])) {
+  throw Error('Production metadata requires clean Touch sources and approved notes');
 }
-
-const args = parseArgs(process.argv);
-const version = String(args.version || '').replace(/^v/, '');
-const tag = args.tag || `v${version}`;
-const repo = args.repo || process.env.GITHUB_REPOSITORY;
-if (typeof repo !== 'string' || !/^[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+$/.test(repo)) {
-  console.error('Provide --repo owner/repository or set GITHUB_REPOSITORY.');
-  process.exit(1);
+const notes = args['notes-file'] ? readFileSync(args['notes-file'], 'utf8').trim()
+  : `TailRemote Touch ${version} test build. Manual installation only.`;
+if (!notes || (production && !notes.startsWith(`## TailRemote Touch v${version}\n`))) {
+  throw Error('Missing or mismatched notes');
 }
-const artifactsDir = args['artifacts-dir'] || 'release-artifacts';
-const r2Base = (args['r2-base'] || process.env.R2_RELEASE_BASE || '').replace(/\/+$/, '');
-const outputPath = args.output || 'latest.json';
-const notes = (typeof args.notes === 'string' && args.notes.trim()) ||
-  (typeof args['notes-file'] === 'string' && existsSync(args['notes-file'])
-    ? readFileSync(args['notes-file'], 'utf8').trim() : '') ||
-  `TailRemote Touch ${version}`;
-
-if (!/^\d+\.\d+\.\d+$/.test(version)) {
-  console.error('Usage: generate-latest-json.mjs --version <x.y.z> --artifacts-dir <dir> [--repo <owner/repo>] [--output <path>] [--aliases-dir <dir>]');
-  process.exit(1);
-}
-
-const packages = {
-  'windows-x64-setup': 'windows-x64-setup.exe',
-  'windows-x64': 'windows-x64.zip',
-};
 const platforms = {};
-const checksums = [];
-for (const [key, suffix] of Object.entries(packages)) {
+const digest = data => createHash('sha256').update(data).digest('hex');
+let sums = '';
+for (const [key, suffix] of [['windows-x64-setup', 'windows-x64-setup.exe'], ['windows-x64', 'windows-x64.zip']]) {
   const filename = `TailRemoteTouch-${version}-${suffix}`;
-  const bytes = readFileSync(join(artifactsDir, filename));
-  if (!bytes.length) throw new Error(`Empty Windows package: ${filename}`);
-  const sha256 = createHash('sha256').update(bytes).digest('hex');
-  const urls = [`https://github.com/${repo}/releases/download/${tag}/${filename}`];
-  if (r2Base) urls.push(`${r2Base}/${tag}/${filename}`);
-  platforms[key] = { version, urls, sha256 };
-  checksums.push(`${sha256}  ${filename}\n`);
+  const bytes = readFileSync(join(dir, filename));
+  if (!bytes.length) throw Error(`Empty Windows package: ${filename}`);
+  const sha256 = digest(bytes);
+  const urls = production ? [`https://github.com/${repository}/releases/download/v${version}/${filename}`] : [];
+  platforms[key] = { version, filename, size: bytes.length, sha256, urls };
+  sums += `${sha256}  ${filename}\n`;
 }
-
-// Prepare release assets only after validating both packages.
-const aliases = args['aliases-dir'];
-if (aliases) {
-  mkdirSync(aliases, { recursive: true });
-  for (const [key, suffix] of Object.entries(packages)) {
-    const alias = `TailRemoteTouch-${suffix}`;
-    copyFileSync(join(artifactsDir, `TailRemoteTouch-${version}-${suffix}`), join(aliases, alias));
-    writeFileSync(join(aliases, alias + '.sha256'), `${platforms[key].sha256}  ${alias}\n`);
-  }
-  writeFileSync(join(artifactsDir, 'SHA256SUMS.txt'), checksums.join(''));
+const manifest = JSON.stringify({
+  product: 'TailRemoteTouch', version, status: production ? 'production' : 'test',
+  source: { repository, commit, modified }, notes, platforms,
+}, null, 2) + '\n';
+sums += `${digest(manifest)}  latest.json\n`;
+for (const [file, data] of [['latest.json', manifest], ['SHA256SUMS.txt', sums]]) {
+  const path = join(dir, file);
+  if (args.verify) {
+    if (!readFileSync(path).equals(Buffer.from(data))) throw Error(`Invalid ${file}`);
+  } else writeFileSync(path, data);
 }
-
-let notesI18n = undefined;
-if (args['notes-i18n-file'] && existsSync(args['notes-i18n-file'])) {
-  notesI18n = JSON.parse(readFileSync(args['notes-i18n-file'], 'utf8'));
-}
-
-const manifest = {
-  product: 'TailRemoteTouch',
-  version,
-  pubDate: new Date().toISOString().slice(0, 10),
-  notes,
-  ...(notesI18n ? { notesI18n } : {}),
-  platforms,
-};
-
-mkdirSync(dirname(outputPath), { recursive: true });
-writeFileSync(outputPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
-console.log(`Generated ${outputPath} for v${version} with platforms: ${Object.keys(platforms).join(', ') || '(none)'}`);
+console.log(`${args.verify ? 'Verified' : 'Generated'} Windows x64 metadata for ${version} @ ${commit}`);
