@@ -480,6 +480,7 @@ body.view-mode {
   font: 11px/1.5 system-ui, sans-serif;
   overflow-wrap: anywhere;
 }
+#viewerVersion a { color: inherit; text-decoration: underline; }
 #viewerUpdate::backdrop { background: rgba(0, 0, 0, 0.36); }
 .updateCard {
   display: flex;

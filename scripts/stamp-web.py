@@ -1,6 +1,7 @@
 """Stamp the staged viewer and its discovery endpoint from the same inputs."""
 import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -27,6 +28,13 @@ def stamp(directory, info):
     index = directory / 'index.html'
     html = index.read_text(encoding='utf-8')
     html = html.replace('<head>', f'<head>\n    <meta name="tailremote-build" content="{key}" />')
+    # CI bundles link to their corresponding source, including test builds.
+    # Never copy a remote URL or credentials from a developer's git config.
+    repo = os.environ.get('GITHUB_REPOSITORY', '')
+    sha = os.environ.get('GITHUB_SHA', '')
+    if re.fullmatch(r'[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+', repo) and re.fullmatch(r'[0-9a-f]{40}', sha):
+        html = html.replace('https://github.com/sillyjade83/tailremote/tree/custom-ui',
+                            f'https://github.com/{repo}/tree/{sha}')
     # Version module imports as well as the entry point for unbundled builds.
     html = re.sub(r'"/([\w.-]+\.(?:js|css))"', rf'"/\1?build={key}"', html)
     for module in directory.glob('*.js'):

@@ -53,7 +53,7 @@ async function retireLegacyWorker() {
 export function verifyViewer(running) {
   retireLegacyWorker().catch(error => console.warn('Worker retirement', error));
   if (!running) return true;
-  console.info('TailRemote custom-ui', label(running));
+  console.info('TailRemote Touch', label(running));
   const url = new URL(location.href);
   const expected = sessionStorage.getItem(pendingKey);
   const htmlBuild = document.querySelector('meta[name="tailremote-build"]')?.content;
@@ -70,14 +70,14 @@ export function verifyViewer(running) {
   }
   sessionStorage.setItem('tailremote.lastViewer', running.version);
   if (expected) {
-    console.info('TailRemote viewer update verified', id(running));
+    console.info('TailRemote Touch viewer update verified', id(running));
     sessionStorage.removeItem(pendingKey);
   }
   if (target) {
     url.searchParams.delete('tr_build');
     history.replaceState(history.state, '', url);
   }
-  document.getElementById('viewerVersion').textContent = 'TailRemote custom-ui ' + label(running);
+  document.getElementById('viewerBuild').textContent = 'TailRemote Touch ' + label(running);
   return true;
 }
 

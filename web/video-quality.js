@@ -148,7 +148,7 @@ export function installVideoDebug(video, getZoom, getPolicy, getCurrent) {
         }
         const link = document.createElement('a');
         link.href = URL.createObjectURL(blob);
-        link.download = 'tailremote-' + canvas.width + 'x' + canvas.height + '-' + Date.now() + '.png';
+        link.download = 'TailRemoteTouch-' + canvas.width + 'x' + canvas.height + '-' + Date.now() + '.png';
         document.body.append(link);
         link.click();
         link.remove();
