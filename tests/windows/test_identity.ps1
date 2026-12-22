@@ -71,9 +71,14 @@ function AssertRunning($p, $samePid=0) {
 function Uninstall($p) {
     RunSetup $p.Exe '--setup --uninstall /VERYSILENT'
     for ($i=0; $i -lt 30 -and (Test-Path $p.Dir); $i++) { Start-Sleep 1 }
-    Check (!(ServiceOf $p) -and !(RulesOf $p) -and !(Test-Path "$arp\$($p.Id)") -and
-           !(Test-Path $p.Dir) -and !(Test-Path $p.Link) -and
-           !(Get-ItemPropertyValue $run $p.Id -ErrorAction SilentlyContinue)) 'Incomplete uninstall'
+    Check (!(ServiceOf $p)) "$($p.Id) service survived uninstall"
+    Check (!(RulesOf $p)) "$($p.Id) firewall rules survived uninstall"
+    Check (!(Test-Path "$arp\$($p.Id)")) "$($p.Id) registration survived uninstall"
+    Check (!(Test-Path $p.Dir)) "$($p.Id) directory survived uninstall"
+    Check (!(Test-Path $p.Link)) "$($p.Id) shortcut survived uninstall"
+    # Missing properties can throw even with SilentlyContinue. Test absence
+    # by name so an empty leftover value is also a failure.
+    Check ($p.Id -notin (Get-Item $run).GetValueNames()) "$($p.Id) login entry survived uninstall"
     Check ((Get-Content "$($p.Data)\settings.json" -Raw | ConvertFrom-Json).identityProbe -eq $p.Id) 'Data lost'
 }
 foreach ($p in $old,$new) {

@@ -351,6 +351,8 @@ jobs:
           try {
             ./tests/windows/test_identity.ps1 -Original 'legacy-dist/TailRemote-3.0.3-windows-x64-setup.exe' -Touch "candidate/TailRemoteTouch-$version-windows-x64-setup.exe"
           } catch {
-            Write-Host "::error::Identity test $($_.ScriptStackTrace.Split([char]10)[0]) $($_.Exception.Message)"
+            $location = ($_.ScriptStackTrace -split '[\r\n]+')[0]
+            $reason = ($_.Exception.Message -replace '[\r\n]+', ' ')
+            Write-Host "::error::Identity test $location $reason"
             throw
           }
