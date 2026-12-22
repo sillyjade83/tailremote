@@ -252,4 +252,33 @@ inline PixelSize fittedPixelSize(int width, int height, int fps, const CaptureLi
     return {w, h};
 }
 
+inline bool validStreamFps(int64_t fps, bool av1) {
+    if (fps == 30 || fps == 60) return true;
+    return av1 ? (fps == 15 || fps == 45 || fps == 75 || fps == 100)
+               : (fps == 90 || fps == 120);
+}
+
+struct Av1RateLimits {
+    int displayHz = 0;
+    int pixelBudgetFps = 0;
+
+    int apply(int requested) const {
+        // Windows reports 0 or 1 when using the default display frequency.
+        return (std::min)({requested, displayHz > 1 ? displayHz : 60, pixelBudgetFps});
+    }
+};
+
+// Fit once at the existing resolution budget. A higher FPS request must
+// not shrink the desktop to fit the negotiated luma samples per second.
+inline Av1RateLimits av1RateLimits(int width, int height, int refreshHz, const CaptureFitPolicy& policy) {
+    const auto size = fittedPixelSize(width, height, 30, policy.limits, policy.maxWidth, policy.maxHeight);
+    const int64_t pixels = int64_t{size.width} * size.height;
+    const auto budget = policy.limits.maxBlocksPerSecond / pixels;
+    return {refreshHz, static_cast<int>((std::max)(int64_t{1}, budget))};
+}
+
+inline int av1CaptureFps(int width, int height, int refreshHz, int requested, const CaptureFitPolicy& policy) {
+    return av1RateLimits(width, height, refreshHz, policy).apply(requested);
+}
+
 } // namespace tv

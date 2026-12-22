@@ -256,7 +256,7 @@ export function viewerLayout(win, unfocusedHeight = 0) {
     top: vv?.offsetTop ?? 0,
     left: vv?.offsetLeft ?? 0,
     // Android's resizes-content can shrink both heights together. This
-    // heuristic only controls safe-area padding, never the viewport size.
+    // estimate controls padding and alignment, never the viewport size.
     imeOpen: Math.max(win.innerHeight, unfocusedHeight) - height > 80,
   };
 }
@@ -350,7 +350,7 @@ function bindViewport(viewer, deck, composer, draft, zoom, input, toggle) {
     const bar = deck.hidden ? 0 : deck.getBoundingClientRect().height;
     px('--deck-inset', quick.layout(layout.height, bar));
     quick.avoidSwitch();
-    zoom.layoutKeyboard(!deck.hidden, !composer.hidden, input.getAnchor, focused);
+    zoom.layoutKeyboard(!deck.hidden, !composer.hidden, input.getAnchor, focused, layout.imeOpen);
     if (debug) {
       const rect = viewer.getBoundingClientRect();
       const barRect = deck.getBoundingClientRect();

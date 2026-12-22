@@ -138,7 +138,9 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
     if (backend == "av1_libaom") {
         av1_ = std::make_unique<Av1Encoder>();
         friendlyName_ = "libaom";
-        return av1_->open(w, h, fps_, bitrate, policy.quality == VideoQuality::Smooth ? 11 : 10, err, policy.av1Compatibility);
+        const auto tuning = Av1Tuning::forFrame(w, h, fps_, policy.quality == VideoQuality::Smooth ? 11 : 10,
+                                                policy.av1Compatibility);
+        return av1_->open(w, h, fps_, bitrate, tuning, err, policy.av1Compatibility);
     }
     const GUID outSubtype = hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264;
     MFT_REGISTER_TYPE_INFO inInfo{MFMediaType_Video, MFVideoFormat_NV12};
@@ -440,7 +442,7 @@ bool Encoder::drainOutput(const Packet& callback, std::string* err) {
 
 bool Encoder::encodeAv1(const uint8_t* data, size_t pitch, int64_t pts, bool key,
                         const Packet& callback, std::string* err) {
-    if (!av1_->encode(data, pitch, static_cast<uint32_t>(pts), key, targetBitrate_, err)) return false;
+    if (!av1_->encode(data, pitch, static_cast<uint32_t>(pts), key, targetBitrate_, err, profileAv1 ? &av1Times : nullptr)) return false;
     callback({av1_->packet.data(), av1_->packet.size(), pts, av1_->key});
     return true;
 }
@@ -452,11 +454,13 @@ bool Encoder::encode(ID3D11Texture2D* texture, int64_t pts, bool key, const Pack
     ComPtr<IMFMediaBuffer> buffer;
 
     if (software_) {
+        const auto start = profileAv1 ? StageTimer::Clock::now() : StageTimer::Clock::time_point{};
         captureContext_->CopyResource(staging_.Get(), texture);
         D3D11_MAPPED_SUBRESOURCE src{};
         if (!setHrError(captureContext_->Map(staging_.Get(), 0, D3D11_MAP_READ, 0, &src), "Read fallback frame", err))
             return false;
         if (av1_) {
+            if (profileAv1) av1Times.readback = std::chrono::duration<double, std::milli>(StageTimer::Clock::now() - start).count();
             const bool ok = encodeAv1(static_cast<const uint8_t*>(src.pData), src.RowPitch, pts, key, callback, err);
             captureContext_->Unmap(staging_.Get(), 0);
             return ok;

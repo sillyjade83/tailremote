@@ -257,6 +257,27 @@ int main() {
     CHECK((fittedPixelSize(1920, 1080, 30, av1) == PixelSize{1920, 1080}));
     CHECK((fittedPixelSize(3840, 2160, 30, av1) == PixelSize{1920, 1080}));
     const auto level5 = resolveAv1Limits("profile=0;level-idx=12;tier=0");
+    for (int fps : {15, 30, 45, 60, 75, 100}) {
+        CHECK(validStreamFps(fps, true));
+        CHECK(validStreamFps(fps, false) == (fps == 30 || fps == 60));
+        CHECK(av1CaptureFps(1440, 900, 120, fps, {level5}) == fps);
+        CHECK((fittedPixelSize(1440, 900, fps, level5) == PixelSize{1440, 900}));
+    }
+    for (int fps : {90, 120}) {
+        CHECK(validStreamFps(fps, false));
+        CHECK(!validStreamFps(fps, true));
+    }
+    for (int fps : {-1, 0, 1, 29, 46, 101}) CHECK(!validStreamFps(fps, true));
+    CHECK(!validStreamFps(0x10000002dLL, true));
+    const auto limits60 = av1RateLimits(1440, 900, 60, {level5});
+    CHECK(limits60.displayHz == 60 && limits60.pixelBudgetFps == 192);
+    CHECK(limits60.apply(60) == 60 && limits60.apply(30) == 30);
+    CHECK(av1RateLimits(1440, 900, 30, {level5}).apply(60) == 30);
+    CHECK(av1RateLimits(1440, 900, 60, {av1}).pixelBudgetFps == 48);
+    CHECK(av1CaptureFps(1440, 900, 75, 100, {level5}) == 75);
+    CHECK(av1CaptureFps(1440, 900, 60, 100, {av1}) == 48);
+    CHECK(av1CaptureFps(3840, 2160, 120, 100, {level5}) == 30);
+    CHECK(av1CaptureFps(1440, 900, 0, 75, {level5}) == 60);
     CHECK((fittedPixelSize(1440, 900, 30, level5) == PixelSize{1440, 900}));
     CHECK((fittedPixelSize(2560, 1440, 30, level5) == PixelSize{2560, 1440}));
     CHECK((fittedPixelSize(3840, 2160, 30, level5) == PixelSize{3840, 2160}));

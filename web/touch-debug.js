@@ -7,6 +7,7 @@ export function installTouchDebug(stage, build) {
   stage.parentElement.append(panel);
   const pointers = new Set();
   let lastPointer = 'none', sent, acked, last, host, result, epoch;
+  let motion = '', started, elapsed;
   let scheduled = false;
   function draw() {
     if (scheduled) return;
@@ -18,10 +19,11 @@ export function installTouchDebug(stage, build) {
         build ? 'v' + build.version + ' ' + build.build : 'development',
         label + ' · epoch ' + epoch,
         'Surface ' + pointers.size + ' [' + [...pointers].join(',') + '] ' + lastPointer,
+        motion && motion + ' · ' + elapsed + ' ms',
         'Sent ' + sent + ' · acked ' + acked + ' · ' + last,
         'Host ' + host,
         result,
-      ].join('\n');
+      ].filter(Boolean).join('\n');
     });
   }
   for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
@@ -38,6 +40,7 @@ export function installTouchDebug(stage, build) {
   document.getElementById('mouseButton').addEventListener('click', draw);
   function reset() {
     sent = acked = 0;
+    motion = '';
     epoch = last = host = '—';
     result = 'Waiting for host';
     pointers.clear();
@@ -46,7 +49,17 @@ export function installTouchDebug(stage, build) {
   reset();
   return {
     reset,
+    motion(peak, radius) {
+      const state = !radius ? 'off' : peak <= radius ? 'anchored' : 'moving';
+      motion = 'Peak ' + peak.toFixed(1) + ' / ' + radius + ' CSS px · ' + state;
+      draw();
+    },
     sent(event) {
+      if (event.action === 'down') {
+        motion = '';
+        started = performance.now();
+      }
+      elapsed = Math.round(performance.now() - started);
       sent++;
       last = event.action + ' #' + event.id + ' ' + event.x.toFixed(3) + ',' + event.y.toFixed(3);
       draw();

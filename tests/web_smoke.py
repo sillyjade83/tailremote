@@ -637,6 +637,7 @@ def main() -> int:
             }, session_id=session_id)
             cdp.call("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 5}, session_id=session_id)
             cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source": """
+              Object.defineProperty(navigator, 'platform', {value: sessionStorage.getItem('testPlatform') || 'iPhone'});
               // Deny the first preference read. The next reload uses actual storage.
               if (!sessionStorage.getItem('deniedQuickRead')) {
                 const read = Storage.prototype.getItem;
@@ -707,9 +708,37 @@ def main() -> int:
             wait_until(lambda: offer_requests[-1].get("videoDebug") is True, "Missing Windows debug flag")
             if not mobile("!!document.querySelector('#videoDebug button')"):
                 raise RuntimeError("Missing decoded frame control")
+
+            def open_alignment():
+                return mobile("""displayButton.click();
+                    document.querySelector('#panel .verticalAlignment select')?.value""")
+
+            def align(value):
+                mobile(f"""{{ const field = document.querySelector('#panel .verticalAlignment select');
+                    field.value = '{value}'; field.dispatchEvent(new Event('change')) }}""")
+
+            if open_alignment() != 'center':
+                raise RuntimeError("Missing iPhone Display alignment or wrong default")
+            stage_bounds = mobile("stage.getBoundingClientRect().toJSON()")
+            for choice, ratio in [('top', 0), ('bottom', 1), ('center', 0.5)]:
+                align(choice)
+                rect = mobile("document.getElementById('screen').getBoundingClientRect().toJSON()")
+                gap = stage_bounds['height'] - rect['height']
+                if (gap <= 0 or abs(rect['top'] - stage_bounds['top'] - ratio * gap) >= 1 or
+                        mobile("stage.getBoundingClientRect().toJSON()") != stage_bounds):
+                    raise RuntimeError(f"Incorrect portrait placement or stage moved for {choice}")
+            for width, height in [(780, 360), (360, 780)]:
+                cdp.call("Emulation.setDeviceMetricsOverride", {
+                    "width": width, "height": height, "deviceScaleFactor": 1, "mobile": True,
+                }, session_id=session_id)
+                wait_until(lambda: mobile("!!document.querySelector('.verticalAlignment select').getClientRects().length")
+                           == (height > width), "Display alignment visibility did not follow rotation")
             about = mobile("qualityButton.click(); viewerVersion.hidden ? '' : viewerVersion.textContent")
             if not mobile("videoCodec.value === 'H264' && videoCodec.options[1].disabled"):
                 raise RuntimeError("AV1 enabled for an H264-only host")
+            if not mobile("touchDeadZone.value === '4'"):
+                raise RuntimeError("Unexpected default native touch dead zone")
+            mobile("touchDeadZone.value = '5'; touchDeadZone.dispatchEvent(new Event('change'))")
             initial_offers = len(offer_requests)
             if offer_requests[-1].get("followHostMute") is not True or not mobile(
                     "followHostMute.value === 'on' && !followHostMute.disabled"):
@@ -817,6 +846,27 @@ def main() -> int:
               }""")
             wait_until(lambda: mobile(f"touchDebug.textContent.includes('Sent {len(swipe)} · acked {len(swipe)}')"),
                        "Touch acknowledgments were not counted")
+            # Exercise TouchEvent through the real protocol on a recording channel.
+            # Chromium can filter tiny CDP moves, so supply exact CSS positions.
+            mobile("""window.nativeSample = (type, offset, force) => {
+              const point = new Touch({identifier: 37, target: stage, clientX: 170 + offset,
+                clientY: 390, force, radiusX: 1 + force * 8, radiusY: 3});
+              const live = type === 'touchend' ? [] : [point];
+              stage.dispatchEvent(new TouchEvent(type, {cancelable:true, touches:live,
+                targetTouches:live, changedTouches:[point]}));
+            }; nativeSample('touchstart', 0, 0.2); nativeSample('touchmove', 5, 0.95)""")
+            wait_until(lambda: mobile("framesSent.some(m => m.type === 'TouchInput' && m.id === 37 && m.action === 'update')"),
+                       "Missing native touch heartbeat")
+            mobile("nativeSample('touchend', -2, 0)")
+            wait_until(lambda: mobile("touchDebug.textContent.includes('Peak 5.0 / 5 CSS px · anchored')"),
+                       "Missing native dead zone diagnostic")
+            if not mobile("""(() => {
+              const stream = framesSent.filter(m => m.type === 'TouchInput' && m.id === 37);
+              return stream[0].action === 'down' && stream.at(-1).action === 'up' &&
+                stream.every(m => m.x === stream[0].x && m.y === stream[0].y &&
+                  !('force' in m || 'pressure' in m || 'radiusX' in m || 'radiusY' in m));
+            })()"""):
+                raise RuntimeError("A jittering hold moved the wire contact or sent pressure data")
             mobile("framesSent.splice(0,framesSent.length,...framesSent.filter(m => m.type !== 'TouchInput'));true")
             touch("Start", (120, 390))
             touch("Start", (120, 390), (240, 390))
@@ -986,19 +1036,23 @@ def main() -> int:
             wait_until(lambda: mobile("document.activeElement === localDraft"), "Missing local draft focus")
             # Model keyboard resize and focus scroll separately, as WebKit can
             # deliver the offset change after the size change. No real OS IME here.
-            def check_text_bounds():
+            def check_text_bounds(ime_open=False):
                 wait_until(lambda: mobile("""(() => {
+                  const ime = """ + json.dumps(ime_open) + """;
                   const root = viewer.getBoundingClientRect();
                   const bar = keyboardDeck.getBoundingClientRect();
                   const surface = stage.getBoundingClientRect();
                   const quick = quickKeyBar.getBoundingClientRect();
                   const video = document.getElementById('screen').getBoundingClientRect();
-                  return viewportDebug.textContent.includes('offsetTop') &&
+                  const above = video.top - surface.top, below = surface.bottom - video.bottom;
+                  return !composer.hidden && viewer.classList.contains('ime-open') === ime &&
+                    (ime ? below <= 1 : above > 0 && below > 0 && Math.abs(above - below) < 1) &&
+                    viewportDebug.textContent.includes('offsetTop') &&
                     getComputedStyle(viewportDebug).pointerEvents === 'none' &&
                     Math.abs(root.top - visualViewport.offsetTop) < 1 &&
                     Math.abs(root.height - visualViewport.height) < 1 &&
                     Math.abs(bar.bottom - root.bottom) < 1 &&
-                    Math.abs(surface.bottom - quick.top) < 1 && Math.abs(quick.bottom - bar.top) < 1 && video.bottom >= surface.bottom - 1;
+                    Math.abs(surface.bottom - quick.top) < 1 && Math.abs(quick.bottom - bar.top) < 1;
                 })()"""), "Viewport, video, stage and text bar do not meet")
 
             check_text_bounds()
@@ -1006,20 +1060,53 @@ def main() -> int:
                 height:{configurable:true,value:356.5}, offsetTop:{configurable:true,value:0}
               });
               visualViewport.dispatchEvent(new Event('resize'))""")
-            check_text_bounds()
+            check_text_bounds(ime_open=True)
             mobile("""Object.defineProperties(visualViewport, {
                 offsetTop:{configurable:true,value:91.5}, pageTop:{configurable:true,value:123}
               });
               visualViewport.dispatchEvent(new Event('scroll'))""")
-            check_text_bounds()
+            check_text_bounds(ime_open=True)
             if not mobile("getComputedStyle(keyboardDeck).paddingBottom === '0px'"):
                 raise RuntimeError("Extra bottom padding above the native keyboard")
+            # iOS can dismiss the keyboard without blurring the textarea.
+            cdp.call("Input.insertText", {"text": "draft"}, session_id=session_id)
+            mobile("""delete visualViewport.height; delete visualViewport.offsetTop; delete visualViewport.pageTop;
+              visualViewport.dispatchEvent(new Event('resize'))""")
+            check_text_bounds()
+            if not mobile("document.activeElement === localDraft && localDraft.value === 'draft'"):
+                raise RuntimeError("Keyboard dismissal lost focus or changed the draft")
+            mobile("""Object.defineProperty(visualViewport, 'height', {configurable:true,value:620});
+              visualViewport.dispatchEvent(new Event('resize'))""")
+            check_text_bounds(ime_open=True)
+            if not mobile("document.activeElement === localDraft && localDraft.value === 'draft'"):
+                raise RuntimeError("Keyboard reopening lost focus or changed the draft")
+            mobile("localDraft.value = ''; localDraft.dispatchEvent(new Event('input'))")
             mobile("""viewer.dispatchEvent(new PointerEvent('pointerdown'));
               delete visualViewport.height; delete visualViewport.offsetTop; delete visualViewport.pageTop;
               visualViewport.dispatchEvent(new Event('resize'))""")
             check_text_bounds()
             if mobile("document.activeElement === localDraft"):
                 raise RuntimeError("Outside press kept draft focus")
+            # The previous pinch left horizontal room for panning. Start a
+            # two-finger drag in each black area, without touching the video.
+            margins = mobile("""(() => {
+              const image = document.getElementById('screen').getBoundingClientRect();
+              // Stay clear of the floating toolbar at the top of the stage.
+              return [Math.round(image.top - 32), Math.round(image.bottom + 32)];
+            })()""")
+            count_contacts = "framesSent.filter(m => m.type === 'TouchInput').length"
+            before = mobile(count_contacts)
+            for y, dx in zip(margins, [32, -32]):
+                if not mobile(f"[100, 220].every(x => document.elementFromPoint(x, {y}) === stage)"):
+                    raise RuntimeError("Black area did not reach the stage")
+                left = "document.getElementById('screen').getBoundingClientRect().left"
+                start_left = mobile(left)
+                touch("Start", (100, y), (220, y))
+                touch("Move", (100 + dx, y), (220 + dx, y))
+                touch("End")
+                if abs(mobile(left) - start_left - dx) >= 1 or mobile(count_contacts) != before:
+                    raise RuntimeError("Black area pan failed or sent a native contact")
+                check_text_bounds()
             tap("#localDraft")
             wait_until(lambda: mobile("document.activeElement === localDraft"), "Draft did not refocus")
             tap("#draftEnter")
@@ -1097,9 +1184,22 @@ def main() -> int:
             wait_until(lambda: mobile("!keyboardDeck.hidden"), "Keyboard did not reopen")
             tap("#quickHandle")
             check_quick_bounds()
+            open_alignment()
+            align('top')
             mobile("framesSent.length = 0")
             cdp.call("Page.reload", session_id=session_id)
             wait_until(lambda: mobile("window.framesSent?.some(m => m.type === 'InputHello')"), "No hello after reload")
+            if not mobile("qualityButton.click(); touchDeadZone.value === '5'"):
+                raise RuntimeError("Native touch dead zone was not restored on reload")
+            if open_alignment() != 'top':
+                raise RuntimeError("Display alignment was not restored on reload")
+            mobile("""const video = document.querySelector('#screen');
+                Object.defineProperties(video, {videoWidth:{value:1440}, videoHeight:{value:900}});
+                video.dispatchEvent(new Event('resize'))""")
+            wait_until(lambda: mobile("!!document.querySelector('.verticalAlignment select').offsetWidth"),
+                       "Display alignment stayed hidden after video returned")
+            align('center')
+            mobile("panel.close()")
             wait_until(lambda: offer_requests[-1].get("followHostMute") is False,
                        "Saved audio preference missing after reload")
             wait_until(lambda: mobile("!keyboardDeck.hidden") and center("#keyboardSwitch")[0] < 80,
@@ -1164,8 +1264,169 @@ def main() -> int:
                 if not mobile("document.body.textContent.includes('AV1 → H.264 · remote-answer')"):
                     raise RuntimeError("Missing AV1 negotiation diagnostic")
                 print("PASS: Chromium native AV1 offer after preference refusal and labelled H264 fallback")
+                # A refused high-rate start retries AV1 at 30 before H264.
+                previous = len(offer_requests)
+                mobile("""qualityButton.click();
+                  if (document.getElementById('av1Fps') || document.getElementById('av1RateReport'))
+                    throw Error('AV1 rate shown for H264');
+                  navigator.mediaCapabilities.decodingInfo = async () => ({supported:true});
+                  window.refuseRate = false;
+                  RTCPeerConnection.prototype.setRemoteDescription = async function() {
+                    window.lastPeer = this;
+                    if (window.refuseRate) { window.refuseRate = false; throw Error('mock high-rate refusal'); }
+                  };
+                  videoQuality.value='auto'; videoQuality.dispatchEvent(new Event('change'));
+                  videoCodec.value='AV1'; videoCodec.dispatchEvent(new Event('change'))""")
+                wait_until(lambda: len(offer_requests) > previous, "No default AV1 offer")
+                if not mobile("""qualityButton.click();
+                    av1Fps.value === '30' && av1Fps.offsetWidth > 0 &&
+                    [...av1Fps.options].map(o=>o.value).join() === '15,30,45,60,75,100'"""):
+                    raise RuntimeError("Missing AV1 FPS choices")
+                if not mobile("""videoQuality.value='sharp'; videoQuality.dispatchEvent(new Event('change'));
+                    av1Fps.offsetWidth === 0"""):
+                    raise RuntimeError("Sharp text exposed custom AV1 rate")
+                mobile("""videoQuality.value='auto'; videoQuality.dispatchEvent(new Event('change'));
+                    panel.querySelector('.segmented button:nth-child(2)').click()""")
+                if not mobile("av1Fps.offsetWidth === 0"):
+                    raise RuntimeError("Saver exposed custom AV1 rate")
+                previous = len(offer_requests)
+                mobile("""panel.querySelector('.segmented button').click();
+                    window.refuseRate = true;
+                    av1Fps.value='75'; av1Fps.dispatchEvent(new Event('change'))""")
+                wait_until(lambda: len(offer_requests) >= previous + 2, "AV1 30 fps retry missing")
+                rates = [(o['codec'], o['fps']) for o in offer_requests[previous:]]
+                if rates != [('AV1', 75), ('AV1', 30)]:
+                    raise RuntimeError(f'Wrong rate recovery sequence {rates}')
+                wait_until(lambda: mobile("!window.refuseRate"), "AV1 retry did not finish")
+                if not mobile("""qualityButton.click();
+                    av1Fps.value === '75' && av1Fps.parentElement.textContent.includes('75 → 30') &&
+                    JSON.parse(localStorage.getItem('tailremote.display.' + localStorage.getItem('tailremote.lastDisplay'))).av1Fps === 75"""):
+                    raise RuntimeError("Requested and applied rates missing after recovery")
+                mobile("av1RateReport.closest('details').open = true")
+                wait_until(lambda: mobile("av1RateReport.textContent.includes('startup retry (75 fps, remote-answer')"),
+                           "Startup retry origin lost")
+                # An unsupported probe is advisory. Check the actual offer separately
+                # from the mocked stats and the simulated answer failure below.
+                previous = len(offer_requests)
+                mobile("""const realFetch = window.fetch.bind(window);
+                  window.fetch = (url, options) => String(url).endsWith('/stats')
+                    ? Promise.resolve(Response.json({requestedFps:window.mockRate, captureFps:window.mockRate, av1DisplayHz:60,
+                        av1PixelBudgetFps:192, av1LevelIdx:12})) : realFetch(url, options);
+                  window.mockRate = 60;
+                  navigator.mediaCapabilities.decodingInfo = async () => ({supported:false});
+                  av1Fps.value='60'; av1Fps.dispatchEvent(new Event('change'))""")
+                wait_until(lambda: len(offer_requests) > previous, "Missing selected AV1 offer")
+                mobile("qualityButton.click(); av1RateReport.closest('details').open = true")
+                wait_until(lambda: mobile("""av1RateReport.textContent.includes('60 → 60 → 60 fps') &&
+                    av1RateReport.textContent.includes('unsupported (advisory)') &&
+                    av1RateReport.textContent.includes('Reason · none')"""),
+                    "Negative capability probe incorrectly reported as playback failure")
+                rates = [(o['codec'], o['fps']) for o in offer_requests[previous:]]
+                if rates != [('AV1', 60)]:
+                    raise RuntimeError(f'Probe changed the AV1 ceiling {rates}')
+
+                # Signal connected but never deliver a frame. Run the real watchdog.
+                mobile("""window.mockRate = 30;
+                    Object.defineProperty(lastPeer, 'connectionState', {value:'connected'});
+                    lastPeer.onconnectionstatechange()""")
+                wait_until(lambda: len(offer_requests) >= previous + 2, "First-frame watchdog failed")
+                if [(o['codec'], o['fps']) for o in offer_requests[previous:]] != [('AV1', 60), ('AV1', 30)]:
+                    raise RuntimeError("Wrong first-frame retry")
+                mobile("""if (!panel.open) qualityButton.click();
+                    av1RateReport.closest('details').open = true""")
+                wait_until(lambda: mobile("""av1RateReport.textContent.includes('60 → 30 → 30 fps') &&
+                    av1RateReport.textContent.includes('startup retry (60 fps, first-frame')"""),
+                    "Watchdog retry misreported as capability failure")
+
+                # Refuse both AV1 answers. Even with a negative probe the exact
+                # sequence must be 60, 30, then the standard H264 recovery.
+                mobile("av1Fps.value='30'; av1Fps.dispatchEvent(new Event('change'))")
+                wait_until(lambda: len(offer_requests) == previous + 3, "Missing reset to 30")
+                previous = len(offer_requests)
+                mobile("""qualityButton.click();
+                  RTCPeerConnection.prototype.setRemoteDescription = async function() {
+                    if (this.localDescription.sdp.includes('AV1/90000')) throw Error('mock refusal');
+                  };
+                  av1Fps.value='60'; av1Fps.dispatchEvent(new Event('change'))""")
+                wait_until(lambda: len(offer_requests) >= previous + 3, "Missing H264 recovery")
+                rates = [(o['codec'], o['fps']) for o in offer_requests[previous:]]
+                if rates[:2] != [('AV1', 60), ('AV1', 30)] or len(rates) != 3 or rates[2][0] != 'H264':
+                    raise RuntimeError(f'Wrong AV1 retry sequence {rates}')
+                # Receiver capabilities alone are insufficient. Remove Main from
+                # the native offer, without touching the answer or signaling.
+                previous = len(offer_requests)
+                mobile("""qualityButton.click();
+                  const createOffer = RTCPeerConnection.prototype.createOffer;
+                  window.createdOffers = 0;
+                  RTCPeerConnection.prototype.createOffer = async function(...args) {
+                    window.createdOffers++;
+                    const video = this.getTransceivers().find(t => t.receiver.track.kind === 'video');
+                    const codecs = RTCRtpReceiver.getCapabilities('video').codecs;
+                    video.setCodecPreferences(codecs.filter(c => c.mimeType === 'video/H264'));
+                    return createOffer.apply(this, args);
+                  };
+                  videoCodec.value='AV1'; videoCodec.dispatchEvent(new Event('change'))""")
+                wait_until(lambda: len(offer_requests) > previous, "Missing fallback for absent AV1 Main")
+                if (len(offer_requests) != previous + 1 or offer_requests[-1]['codec'] != 'H264' or
+                        not mobile("createdOffers === 2 && document.body.textContent.includes('AV1 → H.264 · no-AV1-Main')")):
+                    raise RuntimeError("Retried or signaled AV1 without native Main")
+                print("PASS: AV1 preference, advisory probe, native Main gate and bounded rate recovery")
             elif mobile("RTCRtpReceiver.getCapabilities('video').codecs.some(c=>c.mimeType==='video/AV1' && !c.sdpFmtpLine?.includes('profile=1'))"):
                 raise RuntimeError("AV1 unexpectedly disabled")
+
+            # Test real panel visibility on fresh boots. iPad desktop browsing
+            # can expose a Mac platform and Split View keeps a wide screen.
+            def tablet_size(width, height):
+                cdp.call("Emulation.setDeviceMetricsOverride", {
+                    "width": width, "height": height, "screenWidth": 1024, "screenHeight": 1366,
+                    "deviceScaleFactor": 2, "mobile": True,
+                }, session_id=session_id)
+
+            def video_size(width, height):
+                mobile(f"""{{ const v = document.querySelector('#screen');
+                    Object.defineProperties(v, {{
+                      videoWidth: {{value: {width}, configurable: true}},
+                      videoHeight: {{value: {height}, configurable: true}}
+                    }});
+                    v.dispatchEvent(new Event('resize')); }}""")
+
+            def check_alignment(visible, fraction):
+                wait_until(lambda: mobile(f"""(() => {{
+                    const s = stage.getBoundingClientRect();
+                    const v = document.getElementById('screen').getBoundingClientRect();
+                    const shown = !!document.querySelector('.verticalAlignment select')?.offsetWidth;
+                    const gap = s.height - v.height;
+                    return panel.open && shown === {json.dumps(visible)} &&
+                      (!shown || gap > 0) && Math.abs(v.top - s.top - gap * {fraction}) < 1;
+                }})()"""), "Alignment visibility or rendered offset did not follow the viewport")
+
+            for platform, touch_enabled in [('MacIntel', True), ('Linux armv8l', True), ('Win32', False)]:
+                tablet_size(820, 1180)
+                cdp.call("Emulation.setTouchEmulationEnabled", {"enabled": touch_enabled}, session_id=session_id)
+                mobile(f"sessionStorage.setItem('testPlatform', '{platform}'); window.framesSent.length = 0")
+                cdp.call("Page.reload", session_id=session_id)
+                wait_until(lambda: mobile("window.framesSent?.some(m => m.type === 'InputHello')"),
+                           "Missing input hello on tablet layout")
+                mobile("connection.style.display = 'none'")
+                video_size(1440, 900)
+                open_alignment()
+                check_alignment(touch_enabled, 0.5)
+                if not touch_enabled:
+                    continue
+                for value, ratio in [('top', 0), ('center', 0.5), ('bottom', 1)]:
+                    align(value)
+                    check_alignment(True, ratio)
+                video_size(900, 1600)
+                check_alignment(False, 0)
+                tablet_size(480, 1180)
+                check_alignment(True, 1)
+                video_size(2400, 900)
+                tablet_size(1180, 820)
+                check_alignment(False, 0.5)
+                tablet_size(820, 1180)
+                check_alignment(True, 1)
+                align('center')
+            print("PASS: portrait tablet, Split View, resolution, landscape and non-touch alignment")
 
             with diag.lock:
                 errors = (

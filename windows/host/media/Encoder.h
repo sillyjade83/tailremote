@@ -1,5 +1,6 @@
 #pragma once
 #include "Desktop.h"
+#include "Av1Timings.h"
 #include "EncoderSelection.h"
 #include <cstdint>
 #include <functional>
@@ -47,6 +48,8 @@ public:
     bool encodeNv12(const uint8_t* nv12, int64_t pts, bool key, const Packet& callback,
                     std::string* err = nullptr, bool isStaticSettle = false);
     void setBitrate(int bitrate);
+    bool profileAv1 = false;
+    Av1FrameTimes av1Times{};
     std::string settings() const;
     const std::string& friendlyName() const { return friendlyName_; }
 

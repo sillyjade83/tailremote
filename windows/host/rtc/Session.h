@@ -58,6 +58,10 @@ public:
                 const std::string& codec = "", const std::string& preferredCodec = "",
                 bool direct = false, int hevcLevel = 0, int maxWidth = 0, int maxHeight = 0);
     std::shared_ptr<StreamStats> stats = std::make_shared<StreamStats>();
+    bool usesAv1() const {
+        std::lock_guard lock(negotiation_);
+        return negotiatedCodec_ == TAILRTC_CODEC_AV1;
+    }
     SessionDiag diagnostics() const;
     bool expired() const;
     void followHostMute(bool value) { loopback_.followHostMute(value); }

@@ -20,6 +20,7 @@ struct StreamStats {
     std::string error;
     int frames = 0, targetBitrate = 0;
     std::atomic_int captureFps{60};
+    std::atomic_int av1RequestedFps{30};
     std::atomic_bool showCursor{false};
     std::atomic_bool forceKeyFrame{false};
     std::atomic_bool av1Compatibility{false};
@@ -29,6 +30,7 @@ struct StreamStats {
     std::string videoLine;
     int width = 0, height = 0;
     int captureWidth = 0, captureHeight = 0, av1LevelIdx = -1;
+    Av1RateLimits av1Limits{};
     bool av1CompatActive = false;
     double seconds = 0;
 };

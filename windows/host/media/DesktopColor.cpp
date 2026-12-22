@@ -1,4 +1,5 @@
 #include "Desktop.h"
+#include "Av1Timings.h"
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
 
@@ -418,6 +419,7 @@ bool Desktop::convertWithShader(ID3D11Texture2D* texture, std::string* err) {
 }
 
 bool Desktop::convert(ID3D11Texture2D* texture, std::string* err) {
+    StageTimer timer(profileConversion ? &conversionMs : nullptr);
     if (yRtv_ && uvRtv_ && fullscreenVs_ && yPs_ && uvPs_ && colorParamsCb_) {
         return convertWithShader(texture, err);
     }

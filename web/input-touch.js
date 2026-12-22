@@ -1,5 +1,11 @@
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
+// CSS pixels from the initial contact, independent of screen DPI and zoom.
+export const maxTouchDeadZone = 10;
+export function touchDeadZone(value) {
+  return Number.isInteger(value) && value >= 0 && value <= maxTouchDeadZone ? value : 4;
+}
+
 export function trackpadGain(frameWidth, stepPx) {
   if (!Number.isFinite(frameWidth) || !Number.isFinite(stepPx)) return 1;
   const maxGain = 1 + 0.45 * clamp((frameWidth - 450) / 650);
@@ -13,6 +19,8 @@ export function installTouchInput({
   touchCursor,
   mode,
   getPrefs,
+  getHost,
+  touchDebug,
   state,
   modifiers,
   pointAt,
@@ -202,6 +210,22 @@ export function installTouchInput({
 
   let remote = null;
   let heartbeat, movementFrame = null;
+  // Use the original normalized DOWN while stationary, even if the video
+  // moves. Once outside the radius, returning to it must not stop a drag.
+  function sampleNative(g, touch) {
+    if (!remote || !touch || (touch.identifier >>> 0) !== remote.id) return false;
+    const drift = Math.hypot(touch.clientX - g.start.x, touch.clientY - g.start.y);
+    if (drift >= 8) g.moved = true; // Existing one-shot modifier tap rule.
+    if (g.deadZone != null) {
+      g.peakDrift = Math.max(g.peakDrift, drift);
+      touchDebug?.motion(g.peakDrift, g.deadZone);
+      if (g.deadZone > 0 && g.peakDrift <= g.deadZone) return false;
+    }
+    state.pos = pointAt(touch.clientX, touch.clientY, true);
+    remote = { id: remote.id, ...state.pos };
+    return true;
+  }
+
   function flushMovement(send = true) {
     if (movementFrame === null) return;
     cancelAnimationFrame(movementFrame);
@@ -275,6 +299,11 @@ export function installTouchInput({
           const point = { id: touches[0].identifier >>> 0, ...target };
           if (contact({ ...point, action: 'down' })) {
             remote = point;
+            if (getHost?.()?.platform === 'windows') {
+              gesture.deadZone = touchDeadZone(getPrefs?.()?.touchDeadZone);
+              gesture.peakDrift = 0;
+              touchDebug?.motion(0, gesture.deadZone);
+            }
             heartbeat = setInterval(() => {
               if (remote && movementFrame === null) contact({ ...remote, action: 'update' });
             }, 500);
@@ -314,18 +343,14 @@ export function installTouchInput({
       const g = gesture;
       const touches = event.targetTouches;
       if (touches.length !== g.count || g.held) return;
+      if (g.native && g.count === 1) {
+        if (sampleNative(g, touches[0]) && movementFrame === null)
+          movementFrame = requestAnimationFrame(() => flushMovement());
+        return;
+      }
       const p = center(touches);
       const dx = p.x - g.last.x,
         dy = p.y - g.last.y;
-      if (g.native && g.count === 1) {
-        if (Math.hypot(p.x - g.start.x, p.y - g.start.y) >= 8) g.moved = true;
-        if (remote && remote.id === (touches[0].identifier >>> 0)) {
-          state.pos = pointAt(p.x, p.y, true);
-          remote = { id: remote.id, ...state.pos };
-          if (movementFrame === null) movementFrame = requestAnimationFrame(() => flushMovement());
-        }
-        return;
-      }
       const travel = Math.hypot(dx, dy);
       if (g.count === 2) {
         const distance = span(touches);
@@ -384,13 +409,9 @@ export function installTouchInput({
       if (event.targetTouches.length) return;
       const g = gesture;
       if (g.native && g.count === 1) {
-        const last = event.changedTouches?.[0];
-        if (remote && zoom.frame && last && (last.identifier >>> 0) === remote.id) {
-          state.pos = pointAt(last.clientX, last.clientY, true);
-          remote = { id: remote.id, ...state.pos };
-        }
-        const tap = !g.moved && (!last || Math.hypot(last.clientX - g.start.x, last.clientY - g.start.y) < 8);
-        endContact(zoom.frame ? 'up' : 'cancel', tap);
+        // Safari can report a new coordinate only in changedTouches on lift.
+        if (zoom.frame) sampleNative(g, event.changedTouches?.[0]);
+        endContact(zoom.frame ? 'up' : 'cancel', !g.moved);
       } else if (g.drag) endDrag();
       else if (!g.moved && !g.held && zoom.frame) {
         if (g.count === 1) {

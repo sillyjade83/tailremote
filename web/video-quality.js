@@ -1,3 +1,8 @@
+export const av1Rates = [15, 30, 45, 60, 75, 100];
+export const av1Rate = value => av1Rates.includes(value) ? value : 30;
+export const customAv1Rate = prefs => prefs?.codec === 'AV1' && !prefs.dataSaver &&
+  prefs.videoQuality === 'auto';
+
 // The sender is a native encoder. These are policy names, not browser
 // RTCRtpSender properties. The existing bandwidth estimator owns the target.
 export function videoPolicy(prefs, availableFps = 60, display) {
@@ -8,7 +13,8 @@ export function videoPolicy(prefs, availableFps = 60, display) {
   const av1Cap = display?.pixelWidth * display?.pixelHeight > 1920 * 1080 ? 30 : 12;
   return {
     videoQuality: quality,
-    fps: av1 || saver || quality === 'sharp' ? 30 : fps,
+    fps: av1 ? (!saver && quality === 'auto' ? av1Rate(prefs.av1Fps) : 30)
+      : saver || quality === 'sharp' ? 30 : fps,
     maxBitrateMbps: saver ? 3 : av1 ? av1Cap : 50,
     degradationPreference: quality === 'sharp' ? 'maintain-resolution'
       : quality === 'smooth' ? 'maintain-framerate' : 'balanced',
@@ -21,6 +27,51 @@ const rate = bps => Number.isFinite(bps) ? number(bps / 1e6, 2) : '—';
 
 export function av1LevelLabel(index) {
   return Math.floor(Number(index) / 4) + 2 + '.' + (Number(index) % 4);
+}
+
+// Use elapsed time on each endpoint, never the sum of encoder/decoder busy time.
+export function measuredFps(now, previous, count, clock) {
+  if (!now || !previous || (now.id && now.id !== previous.id)) return null;
+  const frames = now[count] - previous[count];
+  const ms = now[clock] - previous[clock];
+  return frames >= 0 && ms > 0 ? 1000 * frames / ms : null;
+}
+
+export function av1RateReport(session, host, encoded, decoded) {
+  const trace = session.av1Trace;
+  if (session.codec !== 'AV1' || !trace) return null;
+  const selected = session.requestedFps;
+  // requestedFps on the host is the last accepted offer, display or stream request.
+  const sent = host?.requestedFps ?? trace.sent;
+  const ceiling = host?.captureFps ?? session.appliedFps;
+  const hz = host?.av1DisplayHz;
+  const budget = host?.av1PixelBudgetFps;
+  const reasons = [];
+  const probes = [...(trace.retry?.probes ?? []), ...trace.probes];
+  const rejected = probes.some(p => p.fps === selected && p.status === 'unsupported');
+  if (trace.retry) {
+    const first = trace.retry.sent ? trace.retry.sent + ' fps' : 'before offer';
+    reasons.push('startup retry (' + first + ', ' + trace.retry.reason + ')');
+  } else if (trace.sent !== selected && rejected) {
+    reasons.push('capability probe');
+  }
+  if (sent !== trace.sent) reasons.push('live update (offer ' + number(trace.sent) + ')');
+  if (ceiling < sent) {
+    const refresh = hz > 1 ? hz : hz != null ? 60 : null;
+    if (ceiling === refresh) reasons.push(hz > 1 ? 'display refresh' : 'default refresh');
+    if (ceiling === budget) reasons.push('negotiated pixel-rate budget');
+    if (ceiling !== refresh && ceiling !== budget) reasons.push('host limit unknown');
+  }
+  const probe = probes.map(p => 'L' + av1LevelLabel(p.levelIdx) + ' @' + p.fps + ' ' + p.status +
+    (p.status === 'unsupported' && selected > 30 ? ' (advisory)' : ''));
+  return {
+    path: [selected, sent, ceiling].map(n => number(n)).join(' → ') + ' fps',
+    reason: reasons.join(' · ') || 'none',
+    probe: probe.join(' · ') || '—',
+    limits: (hz > 1 ? hz + ' Hz' : hz != null ? 'default 60 Hz' : '— Hz') +
+      ' · pixel budget ' + (budget > 0 ? budget : '—') + ' fps',
+    measured: 'Encoded ' + number(encoded, 1) + ' · decoded ' + number(decoded, 1) + ' fps',
+  };
 }
 
 export function videoReadout(report, previous, layout, policy, host) {
@@ -59,6 +110,7 @@ export function videoReadout(report, previous, layout, policy, host) {
     'Policy ' + policy.videoQuality + ' · ' + policy.degradationPreference + ' · ' + policy.contentHint,
     'Request ' + policy.fps + ' fps / ' + (policy.maxBitrateMbps ?? 'auto') + ' Mbps · host target/max '
       + rate(host?.targetBitrate) + '/' + rate(host?.maxBitrate) + ' Mbps',
+    negotiated != null && Number.isFinite(host?.captureFps) && 'AV1 ceiling ' + host.captureFps + ' fps',
     host?.videoDebug || '',
   ].filter(Boolean).join('\n');
 }

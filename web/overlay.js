@@ -227,6 +227,7 @@ export function initOverlay({
           api('/api/sessions/' + encodeURIComponent(session.id) + '/stats')
             .then((rec) => {
               if (getCurrent() !== session) return;
+              if (session.codec === 'AV1' && rec.captureFps > 0) session.appliedFps = rec.captureFps;
               videoDebug?.host(session, rec);
               hudPath = rec.networkPath || '';
               setRevealRelayState(hudPath);
@@ -251,10 +252,13 @@ export function initOverlay({
         const recv = videoIn.packetsReceived ?? 0;
         const lost = videoIn.packetsLost ?? 0;
         const dropped = videoIn.framesDropped ?? 0;
+        const received = videoIn.framesReceived;
+        let receivedFps;
         let mbps = null, lossPct = 0, pktsDelta = 0, framesDroppedDelta = 0, hasDelta = false;
         if (hudPrev && hudPrev.session === session && now > hudPrev.now) {
           hasDelta = true;
           const dt = (now - hudPrev.now) / 1000;
+          if (received >= hudPrev.received) receivedFps = Math.round((received - hudPrev.received) / dt);
           mbps = ((bytes - hudPrev.bytes) * 8) / (dt * 1e6);
           const dRecv = Math.max(0, recv - hudPrev.recv);
           const dLost = Math.max(0, lost - hudPrev.lost);
@@ -262,7 +266,7 @@ export function initOverlay({
           lossPct = pktsDelta > 0 ? (dLost * 100) / pktsDelta : 0;
           framesDroppedDelta = Math.max(0, dropped - hudPrev.dropped);
         }
-        hudPrev = { session, now, bytes, recv, lost, dropped };
+        hudPrev = { session, now, bytes, recv, lost, dropped, received };
         const fps = Number.isFinite(videoIn.framesPerSecond) ? Math.round(videoIn.framesPerSecond) : null;
         const rtt = Number.isFinite(pair?.currentRoundTripTime) ? Math.round(pair.currentRoundTripTime * 1000) : null;
         const barState =
@@ -302,7 +306,9 @@ export function initOverlay({
         const relayLabel = hudPath.startsWith('relay:') ? formatNetworkPath(hudPath) : null;
         const parts = [
           codec?.mimeType ? codec.mimeType.split('/')[1]?.toUpperCase() : null,
-          fps !== null ? fps + ' fps' : null,
+          session.codec === 'AV1' && session.appliedFps ? '≤' + session.appliedFps + ' fps' : null,
+          session.codec === 'AV1' && receivedFps != null ? 'RX ' + receivedFps + ' fps'
+            : fps !== null ? fps + ' fps' : null,
           rtt !== null ? rtt + ' ms' : null,
           relayLabel,
           mbps !== null ? mbps.toFixed(1) + ' Mbps' : null,

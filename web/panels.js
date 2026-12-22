@@ -1,7 +1,8 @@
 import { setFollowHostMute } from './audio.js';
 import { av1Available, av1DecodeInfo } from './codec.js';
+import { maxTouchDeadZone } from './input-touch.js';
 import { api } from './api.js';
-import { av1LevelLabel } from './video-quality.js';
+import { av1LevelLabel, av1RateReport, av1Rates, customAv1Rate, measuredFps } from './video-quality.js';
 import { displayModeControls, getDisplayModeVersion, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
 import { t } from './i18n.js';
 
@@ -65,6 +66,7 @@ export function installPanels({
   zoom,
   touchViewer,
   phoneViewer = false,
+  touchCapable = false,
   input,
   getHost,
   setHost,
@@ -270,6 +272,19 @@ export function installPanels({
     // Render cached displays immediately on open.
     renderDisplayList(hostSnapshot);
 
+    if (touchCapable) {
+      const alignment = selectField(content, t('panel.verticalAlignment'), [
+        ['top', t('panel.alignTop')],
+        ['center', t('panel.alignCenter')],
+        ['bottom', t('panel.alignBottom')],
+      ], zoom.verticalAlignment, value => {
+        zoom.setVerticalAlignment(value);
+        getPrefs().verticalAlignment = zoom.verticalAlignment;
+        save();
+      });
+      alignment.classList.add('verticalAlignment');
+    }
+
     const showModes = !phoneViewer && hostSnapshot.displayModes !== false;
     let modeHost = null;
     const renderModeControls = (hostData) => {
@@ -299,7 +314,9 @@ export function installPanels({
           syncOpenDisplayPanel?.(updated);
         }
         const connState = getCurrent()?.pc?.connectionState;
-        if (applied && (updated.reconnectRequired || !getCurrent()?.id || connState === 'failed' || connState === 'disconnected' || connState === 'closed')) return connect();
+        const reprobe = customAv1Rate(getPrefs()) && getPrefs().fps !== 30;
+        if (applied && (reprobe || updated.reconnectRequired || !getCurrent()?.id ||
+            connState === 'failed' || connState === 'disconnected' || connState === 'closed')) return connect();
       };
       if (hostData.platform === 'windows') {
         disposeModes = windowsDisplayModes(modeHost, getDisplay(), modeChanged, () => getCurrent()?.id);
@@ -415,10 +432,17 @@ export function installPanels({
     if (!currentPrefs) return;
     currentPrefs.dataSaver = Boolean(enabled);
     const mode = streamMode(currentPrefs);
+    const reprobe = currentPrefs.codec === 'AV1' && mode.fps !== currentPrefs.fps;
     currentPrefs.fps = mode.fps;
     save();
     refreshBadges();
     syncDataSaverUi?.(currentPrefs.dataSaver);
+    if (reprobe) {
+      // A different AV1 rate needs a fresh decoder probe and SDP level.
+      closePanel();
+      connect();
+      return;
+    }
     updateLiveStream({
       fps: mode.fps,
       ...(getHost()?.platform === 'windows' && { videoQuality: mode.videoQuality }),
@@ -441,7 +465,9 @@ export function installPanels({
       (value) => setDataSaver(value === 'saver'),
     );
     const modeButtons = [...modeRow.querySelectorAll('.segmented button')];
+    let fpsRow;
     syncDataSaverUi = (isSaver) => {
+      if (fpsRow) fpsRow.hidden = !customAv1Rate(prefs);
       if (modeButtons[0]) modeButtons[0].setAttribute('aria-pressed', String(!isSaver));
       if (modeButtons[1]) modeButtons[1].setAttribute('aria-pressed', String(Boolean(isSaver)));
     };
@@ -493,19 +519,36 @@ export function installPanels({
       if (available) {
         const note = el('p', t('panel.av1Note'), 'sub');
         content.append(note);
-        av1DecodeInfo(getDisplay()).then(info => {
+        const probe = prefs.codec === 'AV1' ? Promise.resolve(getCurrent()?.av1Trace?.info)
+          : av1DecodeInfo(getDisplay());
+        probe.then(info => {
           if (info?.smooth != null && note.isConnected) note.textContent += ' ' + t('panel.av1Decode', {
             smooth: info.smooth ? '✓' : '✗', efficient: info.powerEfficient ? '✓' : '✗',
           });
         });
       }
-      selectField(content, t('panel.videoQuality'), [
+      const qualityRow = selectField(content, t('panel.videoQuality'), [
         ['auto', t('panel.auto')], ['sharp', t('panel.sharp')], ['smooth', t('panel.smooth')],
       ], prefs.videoQuality, value => {
         prefs.videoQuality = value;
         // Selecting a quality target explicitly leaves the 3 Mbps saver cap.
         setDataSaver(false);
       });
+      qualityRow.querySelector('select').id = 'videoQuality';
+      if (prefs.codec === 'AV1') {
+        fpsRow = selectField(content, t('panel.av1Fps'), av1Rates.map(rate => [String(rate), String(rate)]),
+          String(prefs.av1Fps), value => {
+            if (!customAv1Rate(prefs) || !av1Rates.includes(Number(value))) return;
+            prefs.av1Fps = Number(value);
+            setDataSaver(false);
+          });
+        fpsRow.querySelector('select').id = 'av1Fps';
+        fpsRow.hidden = !customAv1Rate(prefs);
+        const applied = getCurrent()?.appliedFps;
+        if (applied && applied !== prefs.fps) {
+          fpsRow.append(el('small', t('panel.av1Applied', { requested: prefs.fps, applied }), 'sub'));
+        }
+      }
     }
     if (touchViewer) {
       const pixels = el('button', zoom.pixelPerfect ? t('panel.fit') : t('panel.pixel'), 'panelActionBtn');
@@ -534,6 +577,13 @@ export function installPanels({
     );
     if (touchViewer) {
       if (getHost()?.platform === 'windows') {
+        const zones = Array.from({ length: maxTouchDeadZone + 1 }, (_, px) =>
+          [String(px), px ? px + ' px' : t('panel.off')]);
+        const zone = selectField(content, t('panel.touchDeadZone'), zones, String(prefs.touchDeadZone), value => {
+          prefs.touchDeadZone = Number(value);
+          save();
+        });
+        zone.querySelector('select').id = 'touchDeadZone';
         segmentedField(content, t('panel.secureMouse'), [['off', t('panel.off')], ['on', t('panel.on')]],
           prefs.secureMouse ? 'on' : 'off', v => {
             input.releaseAll();
@@ -586,6 +636,8 @@ export function installPanels({
     }
     const sender = reading('Host Encoder');
     const receiver = reading('Browser Decoder');
+    const av1 = prefs.codec === 'AV1' ? reading('AV1 FPS · Selected → sent → host ceiling') : null;
+    if (av1) av1.id = 'av1RateReport';
     const network = reading('Connection');
     const relayFixRow = el('dd', null, 'relay-fix-row');
     relayFixRow.hidden = true;
@@ -688,12 +740,13 @@ export function installPanels({
         record[implementation],
         record[efficient] === true && 'HW',
         record[implementation] === 'av1_libaom' && 'CPU',
+        record[implementation] === 'av1_libaom' && record.captureFps && '≤' + record.captureFps + ' fps',
         Number.isInteger(record.av1LevelIdx) &&
           'L' + av1LevelLabel(record.av1LevelIdx) + (record.av1Compatibility ? ' compat' : ' normal'),
         record.captureWidth && record.captureHeight &&
           'source ' + record.captureWidth + ' × ' + record.captureHeight,
         record.frameWidth && record.frameHeight && record.frameWidth + ' × ' + record.frameHeight,
-        Number.isFinite(record.framesPerSecond) && Math.round(record.framesPerSecond) + ' fps',
+        !av1 && Number.isFinite(record.framesPerSecond) && Math.round(record.framesPerSecond) + ' fps',
         count > 0 && seconds >= 0 && `${((seconds * 1000) / count).toFixed(1)} ms/f`,
       );
     }
@@ -711,7 +764,9 @@ export function installPanels({
         ) || 'Waiting for encoder…';
       lastNetworkPath = record.networkPath || '';
       renderNetwork();
+      const fps = av1 && measuredFps(record, previousSender, 'framesEncoded', 'sampleMs');
       previousSender = record;
+      return fps;
     }
     async function readReceiver(session) {
       const report = await session.pc.getStats();
@@ -742,7 +797,9 @@ export function installPanels({
         : '';
       lastMbpsText = dt > 0 && bits >= 0 ? (bits / 1e6 / dt).toFixed(1) + ' Mbps' : '';
       renderNetwork();
+      const fps = av1 && measuredFps(inbound, previousReceiver, 'framesDecoded', 'timestamp');
       previousReceiver = inbound;
+      return fps;
     }
     async function sample() {
       const session = getCurrent();
@@ -755,6 +812,14 @@ export function installPanels({
       sampling = true;
       const results = await Promise.allSettled([readSender(session), readReceiver(session)]);
       if (isVisible(session)) {
+        if (av1) {
+          const host = results[0].status === 'fulfilled' ? previousSender : null;
+          const report = av1RateReport(session, host, results[0].value, results[1].value);
+          if (report) {
+            av1.textContent = [report.path, 'Reason · ' + report.reason, 'Probe · ' + report.probe,
+              'Display · ' + report.limits, report.measured].join('\n');
+          } else av1.textContent = '—';
+        }
         for (const [i, result] of results.entries()) {
           if (result.status === 'rejected')
             [sender, receiver][i].textContent = result.reason?.message || String(result.reason);
@@ -764,6 +829,7 @@ export function installPanels({
     }
     details.ontoggle = () => {
       clearInterval(statTimer);
+      if (av1) previousSender = previousReceiver = null;
       if (!details.open) return;
       sample();
       statTimer = setInterval(sample, 1000);

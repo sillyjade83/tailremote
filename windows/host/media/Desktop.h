@@ -62,6 +62,8 @@ public:
     int height() const { return height_; }
     bool cursorEmbedded() const { return cursorEmbedded_; }
     const char* cursorShape() const { return cursorShape_; }
+    bool profileConversion = false;
+    double conversionMs = 0;
     const char* captureMode() const;
     const char* colorConvertMode() const { return colorConvertMode_; }
 

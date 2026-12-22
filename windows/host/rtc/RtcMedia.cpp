@@ -8,6 +8,15 @@
 #include <vector>
 
 namespace tv {
+namespace {
+// CPU time for the process hosting the encoder (all its sessions).
+double processCpuSeconds() {
+    FILETIME created{}, exited{}, kernel{}, user{};
+    if (!GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) return -1;
+    auto ticks = [](FILETIME t) { return (uint64_t{t.dwHighDateTime} << 32) | t.dwLowDateTime; };
+    return (ticks(kernel) + ticks(user)) / 1e7;
+}
+}
 
 VideoPipeline::VideoPipeline(Display display,
                              std::shared_ptr<StreamStats> stats,
@@ -35,6 +44,8 @@ VideoPipeline::VideoPipeline(Display display,
         constexpr int kMaxConsecutiveErrors = 15;
         const auto epoch = std::chrono::steady_clock::now();
         bool respawnedForDesktop = false;
+        const bool profile = stats->videoDebug && codec == VideoCodec::AV1;
+        double cpuStart = profile ? processCpuSeconds() : -1;
         auto sampleStart = epoch;
         uint64_t sampleBytes = 0;
         auto readPolicy = [&]() {
@@ -44,6 +55,17 @@ VideoPipeline::VideoPipeline(Display display,
             return policy;
         };
 
+        // A display can change refresh rate or resolution without a new offer.
+        Av1RateLimits av1Limits;
+        auto captureRate = [&](const Display& d) {
+            if (codec != VideoCodec::AV1) return std::max(1, stats->captureFps.load(std::memory_order_relaxed));
+            const int requested = stats->av1RequestedFps.load();
+            av1Limits = av1RateLimits(d.bounds.right - d.bounds.left, d.bounds.bottom - d.bounds.top,
+                                      d.refreshRate, fitPolicy);
+            const int applied = av1Limits.apply(requested);
+            stats->captureFps.store(applied, std::memory_order_relaxed);
+            return applied;
+        };
         auto targetSizeFor = [&](const Display& d, int fps) -> PixelSize {
             const int nativeW = std::max(2, static_cast<int>(std::max<LONG>(0, d.bounds.right - d.bounds.left)));
             const int nativeH = std::max(2, static_cast<int>(std::max<LONG>(0, d.bounds.bottom - d.bounds.top)));
@@ -154,7 +176,7 @@ VideoPipeline::VideoPipeline(Display display,
                 bool encoderIsSoftware = false;
 
                 if (pendingSwitch) {
-                    const int initFps = std::max(1, stats->captureFps.load(std::memory_order_relaxed));
+                    const int initFps = captureRate(*pendingSwitch);
                     int initRate = std::max(300000, targetBitrate_.load(std::memory_order_relaxed));
                     if (openedPolicy.av1Compatibility) initRate = std::min(initRate, openedPolicy.ceiling);
                     const auto targetSize = targetSizeFor(*pendingSwitch, initFps);
@@ -216,7 +238,7 @@ VideoPipeline::VideoPipeline(Display display,
                     if (onBoundsChanged) onBoundsChanged(currentDisplay.bounds);
                     switchCv_.notify_all();
                 } else {
-                    const int initFps = std::max(1, stats->captureFps.load(std::memory_order_relaxed));
+                    const int initFps = captureRate(currentDisplay);
                     const auto targetSize = targetSizeFor(currentDisplay, initFps);
                     desktop = Desktop::create(currentDisplay, &iterErr, targetSize.width, targetSize.height);
                     if (!desktop) {
@@ -225,6 +247,9 @@ VideoPipeline::VideoPipeline(Display display,
                 }
 
                 if (!iterFailed) {
+                    desktop->profileConversion = profile;
+                    Av1Timings timings;
+                    double captureMs = 0;
                     const char* lastCaptureMode = desktop->captureMode();
                     {
                         std::lock_guard lock(stats->mutex);
@@ -255,7 +280,7 @@ VideoPipeline::VideoPipeline(Display display,
                                 break;
                             }
                         }
-                        const int fps = std::max(1, stats->captureFps.load(std::memory_order_relaxed));
+                        const int fps = captureRate(currentDisplay);
                         const auto desiredSize = targetSizeFor(currentDisplay, fps);
                         if (desiredSize.width != desktop->width() || desiredSize.height != desktop->height()) {
                             recreateRequested = true;
@@ -276,6 +301,16 @@ VideoPipeline::VideoPipeline(Display display,
                                     " bps target=" + std::to_string(appliedBitrate) +
                                     " min=300000 max=" + std::to_string(openedPolicy.ceiling) +
                                     " out=" + std::to_string(output) + " " + encoder->settings();
+                                if (profile) {
+                                    const double cpuEnd = processCpuSeconds();
+                                    const unsigned processors = std::thread::hardware_concurrency();
+                                    if (cpuStart >= 0 && cpuEnd >= cpuStart && processors) {
+                                        const auto percent = 100 * (cpuEnd - cpuStart) / (processors * elapsed);
+                                        line += " hostCPU=" + std::to_string(static_cast<int>(percent + 0.5)) + "%";
+                                    }
+                                    cpuStart = cpuEnd;
+                                    line += " " + std::string(lastCaptureMode) + " " + timings.report();
+                                }
                                 OutputDebugStringA((line + "\n").c_str());
                                 std::lock_guard lock(stats->mutex);
                                 stats->videoLine = std::move(line);
@@ -283,7 +318,8 @@ VideoPipeline::VideoPipeline(Display display,
                         }
                         const bool kfPending = stats->forceKeyFrame.load(std::memory_order_relaxed);
                         const auto beforeCapture = std::chrono::steady_clock::now();
-                        const auto frameInterval = std::chrono::microseconds(1000000 / fps);
+                        const auto frameInterval = std::chrono::microseconds(
+                            codec == VideoCodec::AV1 ? (1000000 + fps - 1) / fps : 1000000 / fps);
                         const int displayHz = currentDisplay.refreshRate > 0 ? currentDisplay.refreshRate : 60;
                         const bool nativeRate = (fps >= displayHz - 1);
                         unsigned waitMs = 100;
@@ -298,8 +334,13 @@ VideoPipeline::VideoPipeline(Display display,
                                 waitMs = static_cast<unsigned>(std::clamp<long long>(stillRemMs, 1, capMs));
                             }
                         }
+                        if (profile) desktop->conversionMs = 0;
                         auto res = desktop->captureFrame(waitMs, stats->showCursor.load(std::memory_order_relaxed), &iterErr);
                         const auto now = std::chrono::steady_clock::now();
+                        if (profile) {
+                            // Include unsuccessful capture polls, excluding the pacing sleep.
+                            captureMs += std::chrono::duration<double, std::milli>(now - beforeCapture).count() - desktop->conversionMs;
+                        }
                         const char* captureMode = desktop->captureMode();
                         if (captureMode != lastCaptureMode) {
                             lastCaptureMode = captureMode;
@@ -350,6 +391,7 @@ VideoPipeline::VideoPipeline(Display display,
                             std::string encErr;
                             bool encOk = true;
                             if (!encoder) {
+                                if (profile) timings = {};
                                 openedPolicy = policy;
                                 encoder = desktop->texture()
                                     ? selectEncoder(desktop->texture(), currentDisplay.vendor, codec,
@@ -402,17 +444,24 @@ VideoPipeline::VideoPipeline(Display display,
                                     if (codec == VideoCodec::AV1) {
                                         stats->captureWidth = static_cast<int>(desktop->captureWidth());
                                         stats->captureHeight = static_cast<int>(desktop->captureHeight());
+                                        stats->av1Limits = av1Limits;
                                         stats->av1CompatActive = openedPolicy.av1Compatibility;
                                     }
                                     stats->frames++;
                                     stats->seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - encStart).count();
                                 };
+                                if (profile) {
+                                    encoder->profileAv1 = true;
+                                    encoder->av1Times = {std::max(0.0, captureMs), desktop->conversionMs};
+                                    captureMs = 0;
+                                }
                                 encOk = desktop->texture()
                                     ? encoder->encode(desktop->texture(), rtpTs90k, key, onEncoded, &encErr, isStaticSettle)
                                     : encoder->encodeNv12(desktop->nv12Data(), rtpTs90k, key, onEncoded, &encErr, isStaticSettle);
                             }
 
                             if (encOk) {
+                                if (profile) timings.record(encoder->av1Times);
                                 lastSent = now;
                                 if (!changed && settleRemaining > 0) --settleRemaining;
                                 encoded = true;
@@ -439,7 +488,10 @@ VideoPipeline::VideoPipeline(Display display,
 
                         if (encoded) {
                             const auto afterEncode = std::chrono::steady_clock::now();
-                            if (nativeRate && changed) {
+                            if (codec == VideoCodec::AV1) {
+                                // Enforce a ceiling even on the native-refresh fast path.
+                                next = std::max(now + frameInterval, afterEncode);
+                            } else if (nativeRate && changed) {
                                 const auto guardInterval = (frameInterval * 3) / 4;
                                 next = std::max(now + guardInterval, afterEncode);
                             } else {

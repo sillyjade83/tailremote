@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createZoom } from '../web/zoom.js';
 
-function createHarness({ stageRect = { left: 0, top: 0, width: 412, height: 915 }, videoWidth = 1920, videoHeight = 1080, dpr = 2.625 } = {}) {
+function createHarness({ stageRect = { left: 0, top: 0, width: 412, height: 915 }, videoWidth = 1920, videoHeight = 1080, dpr = 2.625, touch = true } = {}) {
   const windowListeners = new Map();
   const videoListeners = new Map();
   let resizeCallback = null;
@@ -16,7 +16,12 @@ function createHarness({ stageRect = { left: 0, top: 0, width: 412, height: 915 
   };
 
   let currentRect = { ...stageRect };
+  let canAlign = false;
   const stage = {
+    classList: { toggle(name, enabled) {
+      assert.equal(name, 'canAlignVertically');
+      canAlign = enabled;
+    } },
     getBoundingClientRect: () => ({ ...currentRect }),
   };
   const classes = new Set();
@@ -42,11 +47,13 @@ function createHarness({ stageRect = { left: 0, top: 0, width: 412, height: 915 
     }
     observe() {}
   };
-  globalThis.matchMedia = () => ({
+  let portrait = stageRect.height > stageRect.width;
+  globalThis.matchMedia = query => ({
+    get matches() { return query === '(orientation: portrait)' && portrait; },
     addEventListener() {},
   });
 
-  const view = createZoom(stage, video);
+  const view = createZoom(stage, video, touch);
 
   function focalPoint() {
     const { viewport, frame } = view;
@@ -64,6 +71,7 @@ function createHarness({ stageRect = { left: 0, top: 0, width: 412, height: 915 
     stage,
     video,
     focalPoint,
+    get canAlign() { return canAlign; },
     setStageRect(next) {
       currentRect = { ...next };
       resizeCallback?.();
@@ -72,6 +80,10 @@ function createHarness({ stageRect = { left: 0, top: 0, width: 412, height: 915 
       video.videoWidth = w;
       video.videoHeight = h;
       emit(videoListeners, event);
+    },
+    rotate(toPortrait) {
+      portrait = toPortrait;
+      emit(windowListeners, 'resize');
     },
     triggerWindowResize() {
       emit(windowListeners, 'resize');
@@ -166,15 +178,85 @@ test('switching to a different display resolution clears savedZoom', () => {
   assert.ok(Math.abs(after.v - 0.5) < 1e-9);
 });
 
-test('Send Text bottom-aligns a fitted desktop and restores centering on return to keys', () => {
-  const h = createHarness();
+for (const [alignment, fraction] of [['top', 0], ['center', 0.5], ['bottom', 1]]) {
+  test('portrait ' + alignment + ' uses stage slack and returns after focused keyboard dismissal', () => {
+    const full = { left: 10, top: 30, width: 400, height: 780 };
+    const h = createHarness({ stageRect: full, videoWidth: 1440, videoHeight: 900 });
+    const anchor = () => ({ x: 0.5, y: 0.9 });
+    assert.equal(h.view.verticalAlignment, 'center');
+    h.view.setVerticalAlignment(alignment);
+    function check(rect, ratio) {
+      const y = (rect.height - 250) * ratio;
+      assert.deepEqual(h.view.viewport, rect);
+      assert.deepEqual(h.view.frame, { left: rect.left, top: rect.top + y, width: 400, height: 250 });
+      assert.equal(h.video.style.transform, 'translate3d(0px,' + y + 'px,0) scale(1)');
+    }
+    check(full, fraction);
+    const short = { ...full, top: 90, height: 336 };
+    h.view.layoutKeyboard(true, true, anchor, true, true);
+    h.setStageRect(short);
+    check(short, 1);
+    // WebKit can restore the stage before reporting the end of IME occlusion.
+    const restored = { ...full, height: 680 };
+    h.setStageRect(restored);
+    h.view.layoutKeyboard(true, true, anchor, true, false);
+    check(restored, fraction);
+    h.view.layoutKeyboard(true, true, anchor, true, true);
+    check(restored, 1);
+    h.view.layoutKeyboard(true, true, anchor, false, false);
+    check(restored, fraction);
+  });
+}
+
+test('landscape ignores portrait preference and invalid saved settings fall back to center', () => {
+  const portrait = { left: 0, top: 0, width: 400, height: 800 };
+  const h = createHarness({ stageRect: portrait, videoWidth: 2400, videoHeight: 900 });
+  h.view.setVerticalAlignment('top');
+  h.rotate(false);
+  h.setStageRect({ ...portrait, width: 800, height: 400 });
+  assert.equal(h.view.frame.top, 50);
+  h.rotate(true);
+  h.setStageRect(portrait);
+  assert.equal(h.view.frame.top, 0);
+  h.view.setVerticalAlignment('unknown');
+  assert.equal(h.view.verticalAlignment, 'center');
+  assert.equal(h.view.frame.top, 325);
+});
+
+test('alignment preserves zoom and horizontal pan and never overrides a movable vertical axis', () => {
+  const h = createHarness({ stageRect: { left: 0, top: 0, width: 400, height: 800 } });
+  const middle = { x: 200, y: 400 };
+  h.view.zoomAt(2, middle);
+  h.view.panBy(60, 0);
+  const before = h.view.frame;
+  h.view.setVerticalAlignment('top');
+  assert.equal(h.view.frame.left, before.left);
+  assert.equal(h.view.scale, 2);
+  h.view.zoomAt(5, middle);
+  h.view.panBy(20, 50);
+  const zoomed = h.view.frame;
+  h.view.setVerticalAlignment('bottom');
+  assert.deepEqual(h.view.frame, zoomed);
+  assert.equal(h.view.scale, 5);
+});
+
+test('IME visibility repositions a fitted frame even with unchanged stage, composer and focus', () => {
+  const stageRect = { left: 0, top: 112, width: 390, height: 362 };
+  const h = createHarness({ stageRect });
   const anchor = () => ({ x: 0.5, y: 0.9 });
-  h.view.layoutKeyboard(true, true, anchor);
-  h.setStageRect({ left: 0, top: 112, width: 390, height: 362 });
-  const { frame } = h.view;
-  assert.equal(frame.top + frame.height, 474);
-  h.view.layoutKeyboard(true, false, anchor);
-  assert.equal(h.view.frame.top, 112 + (362 - frame.height) / 2);
+  const centered = h.view.frame;
+  const transform = h.video.style.transform;
+  for (const visible of [true, false, true]) {
+    h.view.layoutKeyboard(true, true, anchor, true, visible);
+    if (visible) {
+      assert.equal(h.view.frame.top + h.view.frame.height, 474);
+    } else {
+      assert.deepEqual(h.view.frame, centered);
+      assert.equal(h.video.style.transform, transform);
+    }
+  }
+  h.view.layoutKeyboard(true, false, anchor, false, true);
+  assert.deepEqual(h.view.frame, centered);
 });
 
 test('last touch remains visible after resize and scroll, with no cumulative keyboard inset', () => {
@@ -264,4 +346,69 @@ test('1:1 holds the cursor target above Send Text and restores the previous pan 
   h.view.layoutKeyboard(false, false, () => target);
   h.setStageRect(full);
   assert.deepEqual(h.view.frame, original);
+});
+
+test('tablet alignment follows the rendered frame through Split View, rotation and source changes', () => {
+  const full = { left: 8, top: 20, width: 820, height: 1180 };
+  const h = createHarness({ stageRect: full, videoWidth: 1440, videoHeight: 900, dpr: 2 });
+  h.view.setVerticalAlignment('bottom');
+  function check(available, top) {
+    assert.equal(h.canAlign, available);
+    assert.equal(h.view.frame.top, top);
+  }
+  check(true, 687.5);
+  h.setVideoSize(900, 1440);
+  check(false, 20);
+  h.setStageRect({ ...full, width: 500 });
+  check(true, 400);
+  h.setVideoSize(500, 1180);
+  check(false, 20);
+  h.setVideoSize(1440, 900);
+  check(true, 887.5);
+  h.rotate(false);
+  h.setStageRect({ ...full, width: 1180, height: 820 });
+  check(false, 61.25);
+  h.rotate(true);
+  h.setStageRect(full);
+  check(true, 687.5);
+  h.setVideoSize(0, 0, 'emptied');
+  assert.equal(h.canAlign, false);
+  h.setVideoSize(1440, 900);
+  check(true, 687.5);
+});
+
+test('a non-touch portrait viewport ignores the saved alignment even with spare height', () => {
+  const h = createHarness({ touch: false });
+  const centered = h.view.frame;
+  h.view.setVerticalAlignment('bottom');
+  h.triggerWindowResize();
+  assert.equal(h.canAlign, false);
+  assert.deepEqual(h.view.frame, centered);
+});
+
+test('zoom, manual pan and pixel density use drawn height, without losing the preferred edge', () => {
+  const h = createHarness({ stageRect: { left: 0, top: 0, width: 800, height: 1200 },
+    videoWidth: 2400, videoHeight: 1500, dpr: 1 });
+  h.view.setVerticalAlignment('bottom');
+  const middle = { x: 400, y: 600 };
+  h.view.zoomAt(2, middle);
+  assert.equal(h.canAlign, true);
+  assert.equal(h.view.frame.top, 200);
+  h.view.panBy(-80, 0);
+  const panned = h.view.frame;
+  h.triggerWindowResize();
+  assert.deepEqual(h.view.frame, panned);
+  h.view.zoomAt(3, middle);
+  assert.equal(h.canAlign, false);
+  h.view.panBy(10, -60);
+  const enlarged = h.view.frame;
+  h.triggerWindowResize();
+  assert.deepEqual(h.view.frame, enlarged);
+  h.view.setPixelPerfect(true);
+  assert.equal(h.canAlign, false);
+  window.devicePixelRatio = 2;
+  h.triggerWindowResize();
+  assert.equal(h.canAlign, true);
+  assert.equal(h.view.frame.top, 450);
+  assert.equal(h.view.verticalAlignment, 'bottom');
 });
