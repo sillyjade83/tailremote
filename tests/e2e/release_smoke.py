@@ -18,9 +18,9 @@ using Headless Chrome over CDP (zero third-party Python dependencies):
                       paste-sync preservation (plus native HTML & PNG on local hosts)
 
 Usage:
-  python3 tests/e2e/release_smoke.py --url http://127.0.0.1:17581
-  python3 tests/e2e/release_smoke.py --url https://<host>.ts.net:7443 --skip-audio-tone
-  python3 tests/e2e/release_smoke.py --url https://<host>.ts.net:7443 --tone-cmd "ssh host ..."
+  python3 tests/e2e/release_smoke.py --url http://127.0.0.1:17583
+  python3 tests/e2e/release_smoke.py --url https://<host>.ts.net:7453 --skip-audio-tone
+  python3 tests/e2e/release_smoke.py --url https://<host>.ts.net:7453 --tone-cmd "ssh host ..."
 """
 
 from __future__ import annotations
@@ -583,7 +583,7 @@ def print_summary(url: str, results: list[CheckResult], elapsed_s: float, expect
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="TailRemote pre-release E2E smoke gate")
-    parser.add_argument("--url", required=True, help="Viewer URL (e.g. http://127.0.0.1:17581 or https://<host>.ts.net:7443)")
+    parser.add_argument("--url", required=True, help="Viewer URL (e.g. http://127.0.0.1:17583 or https://<host>.ts.net:7453)")
     parser.add_argument("--skip-audio-tone", action="store_true", help="Skip playing the 440Hz tone (e.g. remote host without audio playback)")
     parser.add_argument("--clipboard", action="store_true", help="Run optional Check 6 (/api/clipboard roundtrip and preservation; mutates host clipboard)")
     parser.add_argument("--tone-cmd", default=None, help="Custom shell command to play a 440Hz tone on the host (e.g. over SSH)")

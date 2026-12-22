@@ -98,15 +98,15 @@ jobs:
       - name: Windows Release GUI smoke & deterministic fuzzer
         shell: pwsh
         run: |
-          $exe = Join-Path $env:LOCALAPPDATA 'TailRemoteBuild\build-x64\Release\TailRemote.exe'
+          $exe = Join-Path $env:LOCALAPPDATA 'TailRemoteTouchBuild\build-x64\Release\TailRemoteTouch.exe'
           ./tests/gui/windows_ui_smoke.ps1 -ExePath $exe
 
       - name: Windows size ledger
         shell: pwsh
         run: |
-          $setup = "dist/TailRemote-${{ needs.meta.outputs.version }}-windows-x64-setup.exe"
+          $setup = "dist/TailRemoteTouch-${{ needs.meta.outputs.version }}-windows-x64-setup.exe"
           $setupBytes = (Get-Item -LiteralPath $setup).Length
-          $zip = "dist/TailRemote-${{ needs.meta.outputs.version }}-windows-x64.zip"
+          $zip = "dist/TailRemoteTouch-${{ needs.meta.outputs.version }}-windows-x64.zip"
           $zipBytes = (Get-Item -LiteralPath $zip).Length
           @(
             "### Windows Size Ledger"
@@ -132,8 +132,8 @@ jobs:
         with:
           name: windows-x64-unsigned
           path: |
-            dist/TailRemote-${{ needs.meta.outputs.version }}-windows-x64.zip
-            dist/TailRemote-${{ needs.meta.outputs.version }}-windows-x64-setup.exe
+            dist/TailRemoteTouch-${{ needs.meta.outputs.version }}-windows-x64.zip
+            dist/TailRemoteTouch-${{ needs.meta.outputs.version }}-windows-x64-setup.exe
           if-no-files-found: error
 
       - name: Submit Windows artifacts to SignPath.io
@@ -151,7 +151,7 @@ jobs:
       - name: Signed Windows installer size ledger
         shell: pwsh
         run: |
-          $setup = 'dist-signed/TailRemote-${{ needs.meta.outputs.version }}-windows-x64-setup.exe'
+          $setup = 'dist-signed/TailRemoteTouch-${{ needs.meta.outputs.version }}-windows-x64-setup.exe'
           $setupBytes = (Get-Item -LiteralPath $setup).Length
           "Signed Windows setup.exe: $setupBytes bytes." >> $env:GITHUB_STEP_SUMMARY
 
@@ -159,8 +159,8 @@ jobs:
         with:
           name: windows-x64
           path: |
-            dist-signed/TailRemote-${{ needs.meta.outputs.version }}-windows-x64.zip
-            dist-signed/TailRemote-${{ needs.meta.outputs.version }}-windows-x64-setup.exe
+            dist-signed/TailRemoteTouch-${{ needs.meta.outputs.version }}-windows-x64.zip
+            dist-signed/TailRemoteTouch-${{ needs.meta.outputs.version }}-windows-x64-setup.exe
           if-no-files-found: error
 
   publish:
@@ -200,7 +200,7 @@ jobs:
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_NOTES: ${{ inputs.notes || format('TailRemote {0}', needs.meta.outputs.tag) }}
+          RELEASE_NOTES: ${{ inputs.notes || format('TailRemote Touch {0}', needs.meta.outputs.tag) }}
         run: |
           printf '%s' "$RELEASE_NOTES" > release-notes.txt
           TAG="${{ needs.meta.outputs.tag }}"
@@ -223,7 +223,7 @@ jobs:
               EXTRA_FLAG="--draft"
             fi
             gh release create "$TAG" release-artifacts/* latest-aliases/* \
-            --title "TailRemote ${TAG}" \
+            --title "TailRemote Touch ${TAG}" \
             --target "$GITHUB_SHA" \
             --notes-file release-notes.txt \
             "$EXTRA_FLAG"
@@ -233,7 +233,7 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
-            release-artifacts/TailRemote-*
+            release-artifacts/TailRemoteTouch-*
             release-artifacts/SHA256SUMS.txt
 
       - name: Upload fallback binaries to Cloudflare R2 (if configured)

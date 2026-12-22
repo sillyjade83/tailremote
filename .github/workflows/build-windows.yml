@@ -7,19 +7,12 @@ on:
       - "VERSION"
       - "scripts/generate-latest-json.mjs"
       - ".github/workflows/release.yml"
-      - "windows/installer/**"
-      - "windows/host/Firewall.cpp"
-      - "windows/host/Host.cpp"
-      - "windows/host/HostSessionRoutes.cpp"
-      - "windows/host/media/**"
+      - "windows/**"
       - "tailrtc/**"
-      - "windows/host/rtc/**"
-      - "windows/tests/**"
-      - "windows/CMakeLists.txt"
-      - "windows/*.ps1"
+      - "tests/windows/**"
+      - "tests/gui/**"
       - "tools/release.ps1"
       - "tools/check-installed.ps1"
-      - "tests/windows/test_upgrade.ps1"
       - ".github/workflows/build-windows.yml"
   push:
     branches:
@@ -114,7 +107,7 @@ jobs:
             throw "Release tag does not match VERSION"
           }
           "version=$version" >> $env:GITHUB_OUTPUT
-          "cache=$env:RUNNER_TEMP\TailRemoteBuild" >> $env:GITHUB_OUTPUT
+          "cache=$env:RUNNER_TEMP\TailRemoteTouchBuild" >> $env:GITHUB_OUTPUT
 
       - name: Build unsigned Windows x64 binaries and tests
         id: build
@@ -127,8 +120,8 @@ jobs:
             exit 1
           }
           $out = (Get-Content build.log -Tail 1).Trim()
-          if (-not (Test-Path -LiteralPath (Join-Path $out 'TailRemote.exe'))) {
-            throw "TailRemote.exe not found in $out"
+          if (-not (Test-Path -LiteralPath (Join-Path $out 'TailRemoteTouch.exe'))) {
+            throw "TailRemoteTouch.exe not found in $out"
           }
           "out_dir=$out" >> $env:GITHUB_OUTPUT
           "build_dir=$(Split-Path -Parent $out)" >> $env:GITHUB_OUTPUT
@@ -155,7 +148,7 @@ jobs:
           Get-Content http.log -Tail 3
 
       - name: Compare AV1 throughput and luma quality at 1440x900
-        if: github.head_ref == 'fix/ios-keyboard-301'
+        if: github.event_name == 'workflow_dispatch' || github.head_ref == 'refactor/windows-identity-isolation'
         shell: pwsh
         run: |
           & (Join-Path "${{ steps.build.outputs.out_dir }}" 'test_av1.exe') --benchmark *> av1-bench.log
@@ -181,7 +174,7 @@ jobs:
       - name: Check Windows tray and panel lifecycle
         shell: pwsh
         run: |
-          $exe = Join-Path "${{ steps.build.outputs.out_dir }}" 'TailRemote.exe'
+          $exe = Join-Path "${{ steps.build.outputs.out_dir }}" 'TailRemoteTouch.exe'
           pwsh -NoProfile -File tests/gui/windows_ui_smoke.ps1 -TrayOnly -ExePath $exe *> tray.log
           if ($LASTEXITCODE) {
             Get-Content tray.log -Tail 12 | ForEach-Object { Write-Host "::error::$_" }
@@ -215,7 +208,7 @@ jobs:
         run: |
           ./windows/release.ps1 -Architecture x64 -Version "${{ steps.meta.outputs.version }}" -Cache "${{ steps.meta.outputs.cache }}" -SkipBuild
 
-          $setup = "dist/TailRemote-${{ steps.meta.outputs.version }}-windows-x64-setup.exe"
+          $setup = "dist/TailRemoteTouch-${{ steps.meta.outputs.version }}-windows-x64-setup.exe"
           Write-Host "::notice::Windows x64 setup SHA-256 $((Get-FileHash -Algorithm SHA256 $setup).Hash)"
 
       - name: Validate Windows release metadata without publishing
@@ -232,10 +225,10 @@ jobs:
         with:
           name: windows-x64-unsigned-binaries
           path: |
-            ${{ steps.build.outputs.out_dir }}/TailRemote.exe
+            ${{ steps.build.outputs.out_dir }}/TailRemoteTouch.exe
             ${{ steps.build.outputs.out_dir }}/Web/
-            ${{ steps.build.outputs.out_dir }}/tailremote.com
-            ${{ steps.build.outputs.out_dir }}/TailRemote.Setup.exe
+            ${{ steps.build.outputs.out_dir }}/tailremote-touch.com
+            ${{ steps.build.outputs.out_dir }}/TailRemoteTouch.Setup.exe
             ${{ steps.build.outputs.out_dir }}/LICENSE
             ${{ steps.build.outputs.out_dir }}/THIRD_PARTY_LICENSES.md
           if-no-files-found: error
@@ -245,8 +238,8 @@ jobs:
         with:
           name: windows-x64-unsigned-packages
           path: |
-            dist/TailRemote-${{ steps.meta.outputs.version }}-windows-x64.zip
-            dist/TailRemote-${{ steps.meta.outputs.version }}-windows-x64-setup.exe
+            dist/TailRemoteTouch-${{ steps.meta.outputs.version }}-windows-x64.zip
+            dist/TailRemoteTouch-${{ steps.meta.outputs.version }}-windows-x64-setup.exe
           if-no-files-found: error
 
   installer-upgrade:
@@ -266,76 +259,6 @@ jobs:
         with:
           name: windows-x64-unsigned-packages
           path: candidate
-      - name: Retrieve the published secure touch installer from PR 14
-        if: github.head_ref == 'feature/av1-300'
-        uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 50433393425
-          name: windows-x64-unsigned-packages
-          path: previous
-      - name: Retrieve the published Windows tray installer from PR 13
-        if: github.head_ref == 'fix/secure-touch'
-        uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 50431995325
-          name: windows-x64-unsigned-packages
-          path: previous
-      - name: Retrieve the published Windows audio installer from PR 12
-        if: github.head_ref == 'fix/tray-quit'
-        uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 50424726086
-          name: windows-x64-unsigned-packages
-          path: previous
-      - name: Retrieve the published Quick key bar installer from PR 11
-        if: github.head_ref == 'fix/follow-host-mute'
-        uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 50318549211
-          name: windows-x64-unsigned-packages
-          path: previous
-      - name: Retrieve the published tap-only installer from PR 10
-        if: github.head_ref == 'feature/quick-key-bar'
-        uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 50296899732
-          name: windows-x64-unsigned-packages
-          path: previous
-      - name: Retrieve the published keyboard installer from PR 9
-        if: github.head_ref == 'feature/keyboard-220'
-        uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 50275865546
-          name: windows-x64-unsigned-packages
-          path: previous
-      - name: Retrieve the published H.264 installer from PR 8
-        if: github.head_ref == 'feature/keyboard-219'
-        uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 50259923651
-          name: windows-x64-unsigned-packages
-          path: previous
-      # Use the exact combined package previously distributed for this upgrade.
-      - name: Retrieve the published 2.1.7 installer from PR 3
-        if: (github.head_ref == 'release/combined-2.1.8' || github.head_ref == 'fix/218-h264-touch')
-        uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 50022924757
-          name: windows-x64-unsigned-packages
-          path: previous
-      - name: Cache Mbed TLS (Windows x64)
-        uses: actions/cache@v4
-        with:
-          path: tailrtc/.deps/mbedtls-min
-          key: mbedtls-win-x64-${{ hashFiles('tailrtc/scripts/build_mbedtls_min.ps1', 'tailrtc/third_party/mbedtls_tailrtc_config.h', 'tailrtc/third_party/cng_alt/**') }}
       - name: Exercise the published installer against the previous package or a lower-version fixture
         shell: pwsh
         env:
@@ -348,31 +271,28 @@ jobs:
           if ($version -eq $base) {
             # Workflow-only changes still exercise real upgrade, repair and rollback.
             # Reject same-version changes to the host, viewer and their build inputs.
-            git diff --quiet $env:BASE_SHA HEAD -- windows web shared tailrtc `
-              scripts/viewer.cmake scripts/minify-web.py scripts/stamp-web.py tools/release.ps1 `
-              ':!windows/README.md' ':!tailrtc/README.md' ':!tailrtc/scripts/build_mbedtls_min.sh'
-            if ($LASTEXITCODE -ne 0) { throw 'Bump VERSION before shipping installer changes.' }
+            # The first Touch build has no same-product predecessor. Never
+            # upgrade a TailRemote installation to test a Touch release.
+            $firstTouch = $env:BASE_SHA -eq 'edd5f4c85eb1ddf5a6dc7f1a5a5fe624005ede19' -and
+              $version -eq '3.0.3' -and (Test-Path 'windows/Identity.h')
+            if (!$firstTouch) {
+              git diff --quiet $env:BASE_SHA HEAD -- windows web shared tailrtc `
+                scripts/viewer.cmake scripts/minify-web.py scripts/stamp-web.py tools/release.ps1 `
+                ':!windows/README.md' ':!tailrtc/README.md' ':!tailrtc/scripts/build_mbedtls_min.sh'
+              if ($LASTEXITCODE -ne 0) { throw 'Bump VERSION before shipping installer changes.' }
+            }
             $v = [version]$version
             if ($v.Build -eq 0) { throw 'No previous patch for the upgrade fixture.' }
             $base = "$($v.Major).$($v.Minor).$($v.Build - 1)"
           }
-          $candidate = "candidate/TailRemote-$version-windows-x64-setup.exe"
+          $candidate = "candidate/TailRemoteTouch-$version-windows-x64-setup.exe"
           if (!(Test-Path $candidate)) { throw "Missing $candidate" }
           Get-FileHash -Algorithm SHA256 $candidate | Format-List
+          if ((Get-Item $candidate).VersionInfo.ProductName -cne 'TailRemote Touch') {
+            throw 'Only Touch packages can be upgrade candidates.'
+          }
           if ((Get-Item $candidate).VersionInfo.FileVersion -notmatch ('^' + [regex]::Escape($version) + '(\.|$)')) {
             throw 'Setup resource version and filename disagree'
-          }
-          if ($env:GITHUB_HEAD_REF -in 'feature/keyboard-219','feature/keyboard-220','feature/quick-key-bar','fix/follow-host-mute','fix/tray-quit','fix/secure-touch','feature/av1-300') {
-            $previous = "previous/TailRemote-$base-windows-x64-setup.exe"
-            if (!(Test-Path $previous)) { throw "Missing $previous" }
-            ./tests/windows/test_upgrade.ps1 -N $previous -N1 $candidate -SkipConnection -Uninstall
-            return
-          }
-          if ($env:GITHUB_HEAD_REF -in 'release/combined-2.1.8','fix/218-h264-touch') {
-            $previous = 'previous/TailRemote-2.1.7-windows-x64-setup.exe'
-            if (!(Test-Path $previous)) { throw "Missing $previous" }
-            ./tests/windows/test_upgrade.ps1 -N $previous -N1 $candidate -SkipConnection -Uninstall
-            return
           }
           # Both packages need the downgrade guard. Build the fixture from PR
           # sources at the lower test version and never publish it.
@@ -390,5 +310,5 @@ jobs:
           } finally {
             [IO.File]::WriteAllBytes("$PWD/VERSION", $original)
           }
-          $previous = Join-Path $fixture "TailRemote-$base-windows-x64-setup.exe"
+          $previous = Join-Path $fixture "TailRemoteTouch-$base-windows-x64-setup.exe"
           ./tests/windows/test_upgrade.ps1 -N $previous -N1 $candidate -SkipConnection -Uninstall
