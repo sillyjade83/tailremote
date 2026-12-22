@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 function parseArgs(argv) {
@@ -20,56 +20,50 @@ function parseArgs(argv) {
   return args;
 }
 
-function sha256File(filePath) {
-  const hash = createHash('sha256');
-  hash.update(readFileSync(filePath));
-  return hash.digest('hex');
-}
-
 const args = parseArgs(process.argv);
 const version = String(args.version || '').replace(/^v/, '');
 const tag = args.tag || `v${version}`;
-const repo = args.repo || process.env.GITHUB_REPOSITORY || 'tailremote/tailremote';
+const repo = args.repo || process.env.GITHUB_REPOSITORY || 'sillyjade83/tailremote';
 const artifactsDir = args['artifacts-dir'] || 'release-artifacts';
-const r2Base = (args['r2-base'] || 'https://dl.tailremote.com/releases').replace(/\/+$/, '');
+const r2Base = (args['r2-base'] || process.env.R2_RELEASE_BASE || '').replace(/\/+$/, '');
 const outputPath = args.output || 'latest.json';
 const notes = (typeof args.notes === 'string' && args.notes.trim()) ||
   (typeof args['notes-file'] === 'string' && existsSync(args['notes-file'])
     ? readFileSync(args['notes-file'], 'utf8').trim() : '') ||
   `TailRemote ${version}`;
 
-if (!version) {
-  console.error('Usage: generate-latest-json.mjs --version <x.y.z> --artifacts-dir <dir> [--repo <owner/repo>] [--output <path>]');
+if (!/^\d+\.\d+\.\d+$/.test(version)) {
+  console.error('Usage: generate-latest-json.mjs --version <x.y.z> --artifacts-dir <dir> [--repo <owner/repo>] [--output <path>] [--aliases-dir <dir>]');
   process.exit(1);
 }
 
-const files = existsSync(artifactsDir) ? readdirSync(artifactsDir) : [];
-
-const matchers = [
-  ['macos-arm64', (f) => f === `TailRemote-${version}-arm64.zip`],
-  ['macos-x86_64', (f) => f === `TailRemote-${version}-x86_64.zip`],
-  ['windows-x64-setup', (f) => f === `TailRemote-${version}-windows-x64-setup.exe`],
-  ['windows-x64', (f) => f === `TailRemote-${version}-windows-x64.zip`],
-  ['linux-arch-x86_64', (f) => /^tailremote-.*\.pkg\.tar\.zst$/.test(f)],
-];
-
-const required = [`TailRemote-${version}-arm64.zip`, `TailRemote-${version}-arm64.dmg`,
-  `TailRemote-${version}-windows-x64.zip`, `TailRemote-${version}-windows-x64-setup.exe`];
-const missing = required.filter(name => !files.includes(name));
-if (missing.length) throw new Error('Missing release artifacts: ' + missing.join(', '));
+const packages = {
+  'windows-x64-setup': 'windows-x64-setup.exe',
+  'windows-x64': 'windows-x64.zip',
+};
 const platforms = {};
-for (const [platformKey, match] of matchers) {
-  const filename = files.find(match);
-  if (!filename) continue;
-  const fullPath = join(artifactsDir, filename);
-  platforms[platformKey] = {
-    version,
-    urls: [
-      `https://github.com/${repo}/releases/download/${tag}/${filename}`,
-      `${r2Base}/${tag}/${filename}`,
-    ],
-    sha256: sha256File(fullPath),
-  };
+const checksums = [];
+for (const [key, suffix] of Object.entries(packages)) {
+  const filename = `TailRemote-${version}-${suffix}`;
+  const bytes = readFileSync(join(artifactsDir, filename));
+  if (!bytes.length) throw new Error(`Empty Windows package: ${filename}`);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const urls = [`https://github.com/${repo}/releases/download/${tag}/${filename}`];
+  if (r2Base) urls.push(`${r2Base}/${tag}/${filename}`);
+  platforms[key] = { version, urls, sha256 };
+  checksums.push(`${sha256}  ${filename}\n`);
+}
+
+// Prepare release assets only after validating both packages.
+const aliases = args['aliases-dir'];
+if (aliases) {
+  mkdirSync(aliases, { recursive: true });
+  for (const [key, suffix] of Object.entries(packages)) {
+    const alias = `TailRemote-${suffix}`;
+    copyFileSync(join(artifactsDir, `TailRemote-${version}-${suffix}`), join(aliases, alias));
+    writeFileSync(join(aliases, alias + '.sha256'), `${platforms[key].sha256}  ${alias}\n`);
+  }
+  writeFileSync(join(artifactsDir, 'SHA256SUMS.txt'), checksums.join(''));
 }
 
 let notesI18n = undefined;

@@ -5,6 +5,8 @@ on:
     branches: [custom-ui]
     paths:
       - "VERSION"
+      - "scripts/generate-latest-json.mjs"
+      - ".github/workflows/release.yml"
       - "windows/installer/**"
       - "windows/host/Firewall.cpp"
       - "windows/host/Host.cpp"
@@ -30,7 +32,6 @@ on:
       - 'SECURITY.md'
       - 'CHANGELOG.md'
       - 'docs/**'
-      - 'macos/**'
       - 'scripts/extract-changelog.py'
       - '.github/workflows/close-prs.yml'
       - '.github/workflows/release.yml'
@@ -217,6 +218,15 @@ jobs:
           $setup = "dist/TailRemote-${{ steps.meta.outputs.version }}-windows-x64-setup.exe"
           Write-Host "::notice::Windows x64 setup SHA-256 $((Get-FileHash -Algorithm SHA256 $setup).Hash)"
 
+      - name: Validate Windows release metadata without publishing
+        shell: bash
+        run: |
+          version="${{ steps.meta.outputs.version }}"
+          node scripts/generate-latest-json.mjs --version "$version" --artifacts-dir dist \
+            --aliases-dir latest-aliases --output updates-site/latest.json
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          (cd latest-aliases && sha256sum -c *.sha256)
+
       - name: Upload unsigned Windows x64 binaries
         uses: actions/upload-artifact@v4
         with:
@@ -334,7 +344,16 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $version = (Get-Content VERSION -Raw).Trim()
           $base = (git show "${env:BASE_SHA}:VERSION").Trim()
-          if ([version]$version -le [version]$base) { throw 'Bump VERSION before shipping installer changes.' }
+          if ([version]$version -lt [version]$base) { throw 'VERSION cannot decrease.' }
+          if ($version -eq $base) {
+            # Workflow-only changes still exercise real upgrade, repair and rollback.
+            # Reject same-version changes to the host, viewer and their build inputs.
+            git diff --quiet $env:BASE_SHA HEAD -- windows web shared tailrtc scripts/viewer.cmake scripts/minify-web.py scripts/stamp-web.py tools/release.ps1 ':!tailrtc/scripts/build_mbedtls_min.sh'
+            if ($LASTEXITCODE -ne 0) { throw 'Bump VERSION before shipping installer changes.' }
+            $v = [version]$version
+            if ($v.Build -eq 0) { throw 'No previous patch for the upgrade fixture.' }
+            $base = "$($v.Major).$($v.Minor).$($v.Build - 1)"
+          }
           $candidate = "candidate/TailRemote-$version-windows-x64-setup.exe"
           if (!(Test-Path $candidate)) { throw "Missing $candidate" }
           Get-FileHash -Algorithm SHA256 $candidate | Format-List
@@ -354,7 +373,7 @@ jobs:
             return
           }
           # Both packages need the downgrade guard. Build the fixture from PR
-          # sources at the base version and never publish it.
+          # sources at the lower test version and never publish it.
           $log = Join-Path $env:RUNNER_TEMP fixture.log
           $fixture = Join-Path $env:RUNNER_TEMP fixture
           $original = [IO.File]::ReadAllBytes("$PWD/VERSION")
