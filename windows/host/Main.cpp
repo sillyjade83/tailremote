@@ -244,7 +244,7 @@ void syncHostMode(bool managed) {
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
         } else {
-            MessageBoxW(icon.hWnd, L"Could not start the TailRemote host.", TRT_DISPLAY, MB_ICONERROR);
+            MessageBoxW(icon.hWnd, L"Could not start the TailRemote Touch host.", TRT_DISPLAY, MB_ICONERROR);
         }
     }
 }

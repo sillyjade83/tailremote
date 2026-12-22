@@ -89,7 +89,7 @@ bool stopWindowsServiceIfRunning(bool& attempted, std::string& errOut) {
             }
             stopRequested = true;
         } else {
-            errOut = "TailRemote is running as a Windows service. Run from an elevated terminal or approve UAC to stop it.";
+            errOut = "TailRemote Touch is running as a Windows service. Run from an elevated terminal or approve UAC to stop it.";
         }
     }
     bool stopped = false;
@@ -104,7 +104,7 @@ bool stopWindowsServiceIfRunning(bool& attempted, std::string& errOut) {
             Sleep(200);
         }
         if (!stopped && errOut.empty())
-            errOut = "Timed out waiting for TailRemote Windows service to stop.";
+            errOut = "Timed out waiting for TailRemote Touch Windows service to stop.";
     }
     CloseServiceHandle(svc);
     CloseServiceHandle(scm);
@@ -126,7 +126,7 @@ int runStart() {
     if (serviceManaged()) {
         auto sr = ensureServiceRunning(true);
         if (sr.status == ServiceStartStatus::Cancelled || sr.status == ServiceStartStatus::Failed) {
-            return fail(sr.error.empty() ? "Could not start the TailRemote service." : sr.error);
+            return fail(sr.error.empty() ? "Could not start the TailRemote Touch service." : sr.error);
         }
     }
     if (!launchTrayDetached()) {
@@ -143,7 +143,7 @@ int runStart() {
         Sleep(250);
     }
     if (lastStatus) return emitStatus(*lastStatus, false);
-    return fail("Timed out waiting for TailRemote host on 127.0.0.1:17583.");
+    return fail("Timed out waiting for TailRemote Touch host on 127.0.0.1:17583.");
 }
 
 int runStop() {
@@ -168,7 +168,7 @@ int runStop() {
         }
         stopped = 1;
     }
-    std::fputs(stopped > 0 ? "Stopped TailRemote.\n" : "TailRemote is not running.\n", stdout);
+    std::fputs(stopped > 0 ? "Stopped TailRemote Touch.\n" : "TailRemote Touch is not running.\n", stdout);
     std::fflush(stdout);
     return 0;
 }

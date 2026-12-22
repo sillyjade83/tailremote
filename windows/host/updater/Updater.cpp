@@ -140,7 +140,7 @@ CheckResult checkForUpdates(const std::string& resolvedLang, bool manual,
     const std::wstring url = manifestUrlOverride.empty() ? std::wstring(kAppManifestUrl) : manifestUrlOverride;
     if (url.empty()) {
         res.ok = !manual;
-        if (manual) res.error = "Install a custom-ui host build to update TailRemote.";
+        if (manual) res.error = "Host updates are disabled in TailRemote Touch (custom-ui).";
         return res;
     }
     if (!httpGetToString(url, body, err)) {

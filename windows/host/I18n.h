@@ -92,7 +92,7 @@ enum class Key {
     InstRemoteUnlockOpt,
     InstDesktopShortcutOpt,
     InstChangeFolder,
-    InstPrivacyLink,
+    InstLicenseLink,
     InstInstallBtn,
     InstInstalling,
     InstDoneTitle,

@@ -302,7 +302,7 @@ int emitStatus(const JsonDoc& statusDoc, bool includePeers) {
         }
     }
     if (!actions.empty() || !hints.empty()) {
-        std::fputs("\nHelp:     https://tailremote.com/SKILL.md\n", stdout);
+        std::fputs("\nHelp:     https://github.com/sillyjade83/tailremote/blob/custom-ui/SKILL.md\n", stdout);
     }
     std::fflush(stdout);
     return 0;
@@ -323,7 +323,7 @@ int runStatus() {
                 std::fprintf(stderr, "  - %s\n", line.c_str());
             }
         }
-        std::fputs("\nAction required:\n  - TailRemote is not running. Run `tailremote-touch start`.\n", stderr);
+        std::fputs("\nAction required:\n  - TailRemote Touch is not running. Run `tailremote-touch start`.\n", stderr);
         std::fflush(stderr);
         return 1;
     }
