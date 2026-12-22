@@ -179,22 +179,24 @@ add_executable(TailRemote WIN32
   installer/InstallerPayload.cpp
   installer/LzmaBcj.c
 )
-tv_add_version_rc(TailRemote "TailRemote" "TailRemote" "TailRemote.exe")
+set_target_properties(TailRemote PROPERTIES OUTPUT_NAME "TailRemoteTouch")
+tv_add_version_rc(TailRemote "TailRemote Touch" "TailRemoteTouch" "TailRemoteTouch.exe")
 target_include_directories(TailRemote PRIVATE host panel installer ../shared)
 target_link_libraries(TailRemote PRIVATE host rstrtmgr comctl32 d2d1 dwrite uiautomationcore)
 
 add_executable(tailremote-cli host/cli/CliMain.c)
-tv_add_version_rc(tailremote-cli "TailRemote CLI" "tailremote" "tailremote.com")
+tv_add_version_rc(tailremote-cli "TailRemote Touch CLI" "tailremote-touch" "tailremote-touch.com")
 target_compile_definitions(tailremote-cli PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
 target_compile_options(tailremote-cli PRIVATE /GS- /utf-8)
 target_link_options(tailremote-cli PRIVATE /NODEFAULTLIB /ENTRY:mainCRTStartup /SUBSYSTEM:CONSOLE)
 target_link_libraries(tailremote-cli PRIVATE kernel32)
-set_target_properties(tailremote-cli PROPERTIES OUTPUT_NAME "tailremote" SUFFIX ".com")
+set_target_properties(tailremote-cli PROPERTIES OUTPUT_NAME "tailremote-touch" SUFFIX ".com")
 
 stage_viewer("$<TARGET_FILE_DIR:TailRemote>/Web")
 
 add_executable(TailRemote.Setup WIN32 Packaging/Icon.rc installer/SetupBootstrap.c installer/LzmaBcj.c installer/app.manifest)
-tv_add_version_rc(TailRemote.Setup "TailRemote Setup" "TailRemote.Setup" "TailRemote-Setup.exe")
+set_target_properties(TailRemote.Setup PROPERTIES OUTPUT_NAME "TailRemoteTouch.Setup")
+tv_add_version_rc(TailRemote.Setup "TailRemote Touch Setup" "TailRemoteTouch.Setup" "TailRemoteTouch.Setup.exe")
 target_compile_options(TailRemote.Setup PRIVATE /O1 /GS- /utf-8)
 target_compile_definitions(TailRemote.Setup PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
 target_link_options(TailRemote.Setup PRIVATE /NODEFAULTLIB /ENTRY:wWinMainCRTStartup /SUBSYSTEM:WINDOWS /OPT:REF /OPT:ICF=10 /INCREMENTAL:NO)

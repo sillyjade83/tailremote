@@ -1,4 +1,5 @@
 #pragma once
+#include "../Identity.h"
 #include <cstdint>
 #include "Json.h"
 #include <string>
@@ -8,7 +9,7 @@
 namespace tv {
 
 struct DirectConfig {
-    static constexpr uint16_t kDefaultPort = 7444;
+    static constexpr uint16_t kDefaultPort = tv::identity::directPort;
     bool enabled = false;
     uint16_t port = kDefaultPort;
     std::string token;

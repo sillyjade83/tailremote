@@ -1,3 +1,4 @@
+#include "../Identity.h"
 #include "VirtualDisplay.h"
 #include "HttpClient.h"
 #include "I18n.h"
@@ -5,7 +6,6 @@
 #include "WinFs.h"
 #include <windows.h>
 #include <shellapi.h>
-#include "Json.h"
 #include <algorithm>
 #include <cctype>
 #include <utility>
@@ -40,12 +40,6 @@ std::string toLowerAscii(std::string s) {
     return s;
 }
 
-bool isValidSha256Hex(const std::string& s) {
-    if (s.size() != 64) return false;
-    for (unsigned char c : s) if (!std::isxdigit(c)) return false;
-    return true;
-}
-
 DriverSpec pinnedSpec() {
     return {
         "26.12.3",
@@ -55,15 +49,6 @@ DriverSpec pinnedSpec() {
         },
         "9238068c6288e05445381e7bfb111d71e1a554d44f5f9293d5156d181c83c066"
     };
-}
-
-std::string driverPlatformKey() {
-    return "windows-x64-vdd";
-}
-
-bool httpGetString(const std::wstring& url, std::string& out, int timeoutMs) {
-    std::string err;
-    return tv::http::getString(url, out, err, L"TailRemote-VDD/1.0", nullptr, 2 * 1024 * 1024, timeoutMs, timeoutMs);
 }
 
 bool httpDownloadFile(const std::wstring& url, const std::wstring& dest, std::string& error) {
@@ -85,28 +70,7 @@ std::wstring findFileRecursive(const std::wstring& root, const wchar_t* filename
 } // namespace
 
 DriverSpec resolveDriverSpec() {
-    auto spec = pinnedSpec();
-    std::string body;
-    if (httpGetString(updater::kDriverManifestUrl, body, 3000)) {
-        auto doc = JsonDoc::parse(body);
-        const auto key = driverPlatformKey();
-        if (auto d = doc["drivers"][key]; d.isObject()) {
-            std::vector<std::string> urls;
-            d["urls"].forEachArray([&](JsonVal u) {
-                if (u.isString()) {
-                    auto s = u.str();
-                    if (!s.empty()) urls.push_back(std::move(s));
-                }
-            });
-            std::string sha = d.str("sha256");
-            if (!urls.empty() && isValidSha256Hex(sha)) {
-                spec.version = d.str("version", spec.version);
-                spec.urls = std::move(urls);
-                spec.sha256 = toLowerAscii(std::move(sha));
-            }
-        }
-    }
-    return spec;
+    return pinnedSpec();
 }
 
 namespace {
@@ -123,7 +87,7 @@ PreparedDriver prepareVerifiedDriverPackage(const std::wstring& stagePrefix,
     if (onStage) onStage("downloading");
     auto spec = resolveDriverSpec();
 
-    auto workDir = fs::join(fs::tempDirectory(), L"TailRemoteVDD");
+    auto workDir = fs::join(fs::tempDirectory(), L"TailRemoteTouchVDD");
     auto zipPath = fs::join(workDir, L"VirtualDisplayDriver-" + i18n::toWide(spec.version) + L".zip");
     out.stageDir = fs::join(workDir, stagePrefix + std::to_wstring(GetCurrentProcessId()));
     fs::createDirectories(workDir);
@@ -231,10 +195,10 @@ InstallResult downloadAndInstallDriver(HWND parentHwnd,
     if (onStage) onStage("installing");
     wchar_t selfPath[MAX_PATH]{};
     GetModuleFileNameW(nullptr, selfPath, MAX_PATH);
-    auto hostExe = fs::join(fs::parentPath(selfPath), L"TailRemote.exe");
+    auto hostExe = fs::join(fs::parentPath(selfPath), TRT_EXE);
     if (!fs::exists(hostExe)) {
         fs::removeAll(prep.stageDir);
-        res.error = "TailRemote.exe not found next to panel.";
+        res.error = "TailRemoteTouch.exe not found next to panel.";
         return res;
     }
 

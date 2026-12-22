@@ -1,3 +1,4 @@
+#include "../../Identity.h"
 #include "DropTargetProbe.h"
 #include "media/DesktopSync.h"
 #include "I18n.h"
@@ -156,7 +157,7 @@ bool isOwnWindow(HWND root) {
     DWORD pid = 0;
     GetWindowThreadProcessId(root, &pid);
     if (pid == GetCurrentProcessId()) return true;
-    if (windowClassName(root) == L"TailRemote.NativePanel") return true;
+    if (windowClassName(root) == TRT_PANEL_CLASS) return true;
     if (pid != 0) {
         const auto& selfPath = currentProcessImagePath();
         if (!selfPath.empty()) {

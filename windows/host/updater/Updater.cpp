@@ -1,4 +1,6 @@
+#include "../../Identity.h"
 #include "Updater.h"
+#include "BinaryIdentity.h"
 #include "UpdaterInternal.h"
 #include "HttpClient.h"
 #include "WinFs.h"
@@ -120,12 +122,10 @@ bool isNewerVersion(const std::string& remote, const std::string& current) {
 bool isInstalledBuild() {
     auto dir = detail::selfExecutableDir();
     if (dir.empty()) return false;
-    if (fs::exists(fs::join(dir, L"Uninstall.exe"))) return true;
-    for (HKEY root : {HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER}) {
-        auto loc = regReadString(root, L"Software\\TailRemote", L"InstallLocation");
-        if (!loc.empty() && detail::pathsEquivalent(loc, dir)) return true;
-        auto uninst = regReadString(root, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\TailRemote", L"InstallLocation");
-        if (!uninst.empty() && detail::pathsEquivalent(uninst, dir)) return true;
+    if (!identity::matchesBinary(fs::join(dir, TRT_EXE), TRT_EXE)) return false;
+    for (auto key : {TRT_KEY, TRT_UNINSTALL}) {
+        const auto location = regReadString(HKEY_LOCAL_MACHINE, key, L"InstallLocation");
+        if (!location.empty() && detail::pathsEquivalent(location, dir)) return true;
     }
     return false;
 }
@@ -150,7 +150,7 @@ CheckResult checkForUpdates(const std::string& resolvedLang, bool manual,
 
     auto doc = JsonDoc::parse(body);
     auto j = doc.root();
-    if (!j.isObject()) {
+    if (!j.isObject() || j.str("product") != identity::product) {
         res.error = "Invalid update manifest";
         return res;
     }
@@ -207,11 +207,13 @@ CheckResult checkForUpdates(const std::string& resolvedLang, bool manual,
         return res;
     }
 
+    const auto suffix = "/TailRemoteTouch-" + remoteVer +
+        (chosenSetup ? "-windows-x64-setup.exe" : "-windows-x64.zip");
     std::vector<std::string> urls;
     plat["urls"].forEachArray([&](JsonVal u) {
         if (u.isString()) {
             auto s = u.str();
-            if (!s.empty()) urls.push_back(std::move(s));
+            if (s.starts_with("https://") && s.ends_with(suffix)) urls.push_back(std::move(s));
         }
     });
     std::string sha = plat.str("sha256");

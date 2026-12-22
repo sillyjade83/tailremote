@@ -1,3 +1,4 @@
+#include "../Identity.h"
 #include "I18n.h"
 #include "InstallerInternal.h"
 #include "updater/Updater.h"
@@ -25,7 +26,7 @@ using Microsoft::WRL::ComPtr;
 namespace i18n = tv::i18n;
 using namespace installer;
 
-constexpr wchar_t kClassName[] = L"TailRemote.SetupWindow";
+constexpr wchar_t kClassName[] = L"TailRemoteTouch.SetupWindow";
 constexpr UINT kInstallDoneMsg = WM_APP + 1;
 
 enum ControlId {
@@ -301,11 +302,11 @@ void pickInstallFolder() {
             if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path) {
                 std::wstring chosen(path);
                 CoTaskMemFree(path);
-                if (_wcsicmp(tv::fs::filename(chosen).c_str(), L"TailRemote") != 0)
-                    chosen = tv::fs::join(chosen, L"TailRemote");
+                if (_wcsicmp(tv::fs::filename(chosen).c_str(), TRT_DISPLAY) != 0)
+                    chosen = tv::fs::join(chosen, TRT_DISPLAY);
                 std::wstring err;
                 if (!isSafeInstallDir(chosen, err)) {
-                    MessageBoxW(gWnd, err.c_str(), L"TailRemote Setup", MB_OK | MB_ICONWARNING);
+                    MessageBoxW(gWnd, err.c_str(), L"TailRemote Touch Setup", MB_OK | MB_ICONWARNING);
                     return;
                 }
                 gInstallDir = chosen;
@@ -347,9 +348,9 @@ bool isUserHostRunning() {
         }
         return GetLastError() == ERROR_ACCESS_DENIED;
     };
-    if (checkMutex(L"Local\\TailRemote.Host") || checkMutex(L"Local\\TailRemote.Tray"))
+    if (checkMutex(TRT_USER_MUTEX) || checkMutex(TRT_TRAY_MUTEX))
         return true;
-    return FindWindowW(L"TailRemoteHost", nullptr) != nullptr;
+    return FindWindowW(TRT_TRAY_CLASS, nullptr) != nullptr;
 }
 
 void startWork() {
@@ -357,9 +358,9 @@ void startWork() {
     bool removeSettings = false;
     if (gMode == Mode::Uninstall) {
         int answer = MessageBoxW(gWnd,
-            L"Also delete TailRemote settings.json (including credentials) from ProgramData and the "
+            L"Also delete TailRemote Touch settings.json (including credentials) from ProgramData and the "
             L"uninstalling administrator's legacy LocalAppData folder? Choose No to keep them.",
-            L"Uninstall TailRemote", MB_YESNOCANCEL | MB_DEFBUTTON2 | MB_ICONQUESTION);
+            L"Uninstall TailRemote Touch", MB_YESNOCANCEL | MB_DEFBUTTON2 | MB_ICONQUESTION);
         if (answer != IDYES && answer != IDNO) return;
         removeSettings = answer == IDYES;
     }
@@ -439,7 +440,7 @@ void paintWindow() {
 
         // Header: 44x44 brand icon + Title + version + subtitle
         drawBrandIcon(pxf(28.0f), pxf(28.0f), pxf(44.0f), pxf(44.0f));
-        std::wstring heading = gMode == Mode::Install ? L"TailRemote" : T(i18n::Key::InstUninstallTitle);
+        std::wstring heading = gMode == Mode::Install ? TRT_DISPLAY : T(i18n::Key::InstUninstallTitle);
         drawText(heading, gFmtTitle.Get(), pxf(86.0f), pxf(27.0f), float(cw) - pxf(144.0f), pxf(24.0f), cInk);
         std::wstring sub = gMode == Mode::Install
             ? (T(i18n::Key::InstSubtitle) + L"  ·  v" + gVersion)
@@ -620,7 +621,7 @@ LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM a, LPARAM b) {
         if (ok) {
             gState = State::Done;
             if (gMode == Mode::Install && gWasUserHostRunning && !gAutoRelaunched) {
-                auto app = tv::fs::join(gInstallDir, L"TailRemote.exe");
+                auto app = tv::fs::join(gInstallDir, TRT_EXE);
                 if (tv::fs::exists(app)) {
                     gAutoRelaunched = true;
                     ShellExecuteW(nullptr, L"open", app.c_str(), L"--tray", gInstallDir.c_str(), SW_SHOWNORMAL);
@@ -684,7 +685,7 @@ LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM a, LPARAM b) {
         if (id == IdAction) {
             if (gState == State::Done) {
                 if (gMode == Mode::Install) {
-                    auto app = tv::fs::join(gInstallDir, L"TailRemote.exe");
+                    auto app = tv::fs::join(gInstallDir, TRT_EXE);
                     if (tv::fs::exists(app))
                         ShellExecuteW(nullptr, L"open", app.c_str(), nullptr, gInstallDir.c_str(), SW_SHOWNORMAL);
                 }
@@ -767,8 +768,8 @@ int installer::runInstaller(HINSTANCE instance, int show) {
     }
 
     auto reportFailure = [silent](const std::wstring& err) {
-        OutputDebugStringW((L"TailRemote.Setup " + err + L"\n").c_str());
-        if (!silent) MessageBoxW(nullptr, err.c_str(), L"TailRemote Setup", MB_ICONERROR);
+        OutputDebugStringW((L"TailRemoteTouch.Setup " + err + L"\n").c_str());
+        if (!silent) MessageBoxW(nullptr, err.c_str(), L"TailRemote Touch Setup", MB_ICONERROR);
     };
     std::wstring err;
     if (!runUninstallWorker && gMode == Mode::Install && !checkInstallVersion(err)) {
@@ -816,7 +817,7 @@ int installer::runInstaller(HINSTANCE instance, int show) {
                                            : performInstall(gInstallDir, installSvc, false, err);
         if (!ok) reportFailure(err);
         if (ok && gMode == Mode::Install && (openPanelAfterSilent || !isServiceInstalled())) {
-            auto app = tv::fs::join(gInstallDir, L"TailRemote.exe");
+            auto app = tv::fs::join(gInstallDir, TRT_EXE);
             if (tv::fs::exists(app))
                 ShellExecuteW(nullptr, L"open", app.c_str(), openPanelAfterSilent ? nullptr : L"--tray",
                               gInstallDir.c_str(), SW_SHOWNORMAL);
@@ -845,7 +846,7 @@ int installer::runInstaller(HINSTANCE instance, int show) {
     int x = work.left + (work.right - work.left - w) / 2;
     int y = work.top + (work.bottom - work.top - h) / 2;
 
-    HWND hwnd = CreateWindowExW(0, kClassName, L"TailRemote Setup", WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN,
+    HWND hwnd = CreateWindowExW(0, kClassName, L"TailRemote Touch Setup", WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN,
                                 x, y, w, h, nullptr, nullptr, instance, nullptr);
     if (!hwnd) { CoUninitialize(); return 1; }
     ShowWindow(hwnd, show);

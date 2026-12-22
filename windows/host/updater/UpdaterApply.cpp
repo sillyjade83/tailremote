@@ -1,4 +1,6 @@
+#include "../../Identity.h"
 #include "Updater.h"
+#include "BinaryIdentity.h"
 #include "UpdaterInternal.h"
 #include "Firewall.h"
 #include "HttpClient.h"
@@ -24,7 +26,7 @@ bool httpDownloadToFile(const std::wstring& url, const std::wstring& dest, std::
 
 std::wstring tempUpdateDir() {
     std::wstring base = fs::tempDirectory();
-    auto dir = fs::join(base, L"TailRemoteUpdate");
+    auto dir = fs::join(base, TRT_ID L"Update");
     fs::createDirectories(dir);
     return dir;
 }
@@ -59,12 +61,12 @@ bool extractZipWithTar(const std::wstring& zipPath, const std::wstring& destDir,
 }
 
 std::wstring locateExtractedRoot(const std::wstring& stageDir) {
-    if (fs::exists(fs::join(stageDir, L"TailRemote.exe"))) return stageDir;
-    auto nested = fs::join(stageDir, L"TailRemote");
-    if (fs::exists(fs::join(nested, L"TailRemote.exe"))) return nested;
+    if (fs::exists(fs::join(stageDir, TRT_EXE))) return stageDir;
+    auto nested = fs::join(stageDir, TRT_ID);
+    if (fs::exists(fs::join(nested, TRT_EXE))) return nested;
     std::wstring found;
     fs::forEachDirEntry(stageDir, [&](const fs::DirEntry& entry) {
-        if (entry.isDirectory() && fs::exists(fs::join(entry.path, L"TailRemote.exe"))) {
+        if (entry.isDirectory() && fs::exists(fs::join(entry.path, TRT_EXE))) {
             found = entry.path;
             return false;
         }
@@ -93,8 +95,7 @@ void waitForTargetDirProcesses(const std::wstring& targetDir, DWORD timeoutMs) {
             if (Process32FirstW(snap, &pe)) {
                 do {
                     if (pe.th32ProcessID == selfPid) continue;
-                    if (_wcsicmp(pe.szExeFile, L"TailRemote.exe") != 0 &&
-                        _wcsicmp(pe.szExeFile, L"TailRemote.Panel.exe") != 0)
+                    if (_wcsicmp(pe.szExeFile, TRT_EXE) != 0)
                         continue;
                     HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
                     if (!proc) continue;
@@ -117,7 +118,7 @@ void waitForTargetDirProcesses(const std::wstring& targetDir, DWORD timeoutMs) {
 bool stopTailRemoteServiceIfRunning() {
     SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
     if (!scm) return false;
-    SC_HANDLE svc = OpenServiceW(scm, L"TailRemote", SERVICE_STOP | SERVICE_QUERY_STATUS);
+    SC_HANDLE svc = OpenServiceW(scm, TRT_ID, SERVICE_STOP | SERVICE_QUERY_STATUS);
     bool wasRunning = false;
     if (svc) {
         SERVICE_STATUS_PROCESS ssp{};
@@ -143,7 +144,7 @@ bool stopTailRemoteServiceIfRunning() {
 void startTailRemoteService() {
     SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
     if (!scm) return;
-    SC_HANDLE svc = OpenServiceW(scm, L"TailRemote", SERVICE_START);
+    SC_HANDLE svc = OpenServiceW(scm, TRT_ID, SERVICE_START);
     if (svc) {
         StartServiceW(svc, 0, nullptr);
         CloseServiceHandle(svc);
@@ -299,8 +300,8 @@ ApplyResult downloadAndApplyUpdate(const UpdateInfo& info,
 
     const auto updateDir = tempUpdateDir();
     const std::wstring filename = info.isSetup
-        ? (L"TailRemote-" + i18n::toWide(info.version) + L"-setup.exe")
-        : (L"TailRemote-" + i18n::toWide(info.version) + L"-portable.zip");
+        ? (TRT_ID L"-" + i18n::toWide(info.version) + L"-setup.exe")
+        : (TRT_ID L"-" + i18n::toWide(info.version) + L"-portable.zip");
     const auto downloadPath = fs::join(updateDir, filename);
 
     if (onStage) onStage(ApplyStage::Downloading);
@@ -339,6 +340,11 @@ ApplyResult downloadAndApplyUpdate(const UpdateInfo& info,
 
     const bool requireSignature = isAuthenticodeSigned(detail::selfExecutablePath());
     if (info.isSetup) {
+        if (!identity::matchesBinary(downloadPath, TRT_ID L".Setup.exe")) {
+            fs::removePath(downloadPath);
+            res.error = "Wrong Windows installer identity";
+            return res;
+        }
         if (requireSignature && !isAuthenticodeSigned(downloadPath)) {
             fs::removePath(downloadPath);
             res.error = "Authenticode signature verification failed";
@@ -386,12 +392,13 @@ ApplyResult downloadAndApplyUpdate(const UpdateInfo& info,
         return res;
     }
     const auto sourceRoot = locateExtractedRoot(stageDir);
-    if (sourceRoot.empty()) {
+    if (sourceRoot.empty() || !identity::matchesBinary(fs::join(sourceRoot, TRT_EXE), TRT_EXE) ||
+        !identity::matchesBinary(fs::join(sourceRoot, TRT_CLI), TRT_CLI)) {
         fs::removeAll(stageDir);
-        res.error = "Extracted archive does not contain TailRemote.exe";
+        res.error = "Extracted archive does not contain TailRemoteTouch.exe";
         return res;
     }
-    if (requireSignature && !isAuthenticodeSigned(fs::join(sourceRoot, L"TailRemote.exe"))) {
+    if (requireSignature && !isAuthenticodeSigned(fs::join(sourceRoot, TRT_EXE))) {
         fs::removeAll(stageDir);
         fs::removePath(downloadPath);
         res.error = "Authenticode signature verification failed";
@@ -400,8 +407,8 @@ ApplyResult downloadAndApplyUpdate(const UpdateInfo& info,
 
     if (onStage) onStage(ApplyStage::Installing);
     const auto targetDir = detail::selfExecutableDir();
-    const auto hostExe = fs::join(targetDir, L"TailRemote.exe");
-    const auto helperExe = fs::join(updateDir, L"TailRemote-updater.exe");
+    const auto hostExe = fs::join(targetDir, TRT_EXE);
+    const auto helperExe = fs::join(updateDir, TRT_ID L"-updater.exe");
     if (!CopyFileW(hostExe.c_str(), helperExe.c_str(), FALSE)) {
         res.error = "Could not prepare update helper";
         return res;
@@ -428,9 +435,16 @@ ApplyResult downloadAndApplyUpdate(const UpdateInfo& info,
 
 int runApplyUpdate(const std::vector<std::wstring>& args) {
     // args: ["--apply-update", sourceDir, targetDir, relaunchPanel, panelPid]
-    if (args.size() < 5) return 1;
+    // Direct --apply-update invocation must not bypass the disabled feed.
+    if (!*kAppManifestUrl || args.size() < 5) return 1;
     std::wstring sourceDir = args[1];
     std::wstring targetDir = args[2];
+    for (const auto& dir : {sourceDir, targetDir}) {
+        if (!identity::matchesBinary(fs::join(dir, TRT_EXE), TRT_EXE) ||
+            !identity::matchesBinary(fs::join(dir, TRT_CLI), TRT_CLI) ||
+            fs::exists(fs::join(dir, L"TailRemote.exe")) ||
+            fs::exists(fs::join(dir, L"tailremote.com"))) return 1;
+    }
     bool relaunchPanel = (args[3] == L"1");
     DWORD panelPid = 0;
     {
@@ -440,10 +454,10 @@ int runApplyUpdate(const std::vector<std::wstring>& args) {
     }
 
     // Ask running TailRemoteHost tray window to close gracefully
-    if (HWND hostWnd = FindWindowW(L"TailRemoteHost", nullptr)) {
+    if (HWND hostWnd = FindWindowW(TRT_TRAY_CLASS, nullptr)) {
         PostMessageW(hostWnd, WM_CLOSE, 0, 0);
     }
-    if (HWND panelWnd = FindWindowW(L"TailRemote.NativePanel", nullptr)) {
+    if (HWND panelWnd = FindWindowW(TRT_PANEL_CLASS, nullptr)) {
         PostMessageW(panelWnd, WM_CLOSE, 0, 0);
     }
 
@@ -452,17 +466,17 @@ int runApplyUpdate(const std::vector<std::wstring>& args) {
 
     bool serviceWasRunning = stopTailRemoteServiceIfRunning();
     bool ok = copyDirectoryWithRetry(sourceDir, targetDir);
-    if (ok) ensureFirewallRules(fs::join(targetDir, L"TailRemote.exe"));
+    if (ok) ensureFirewallRules(fs::join(targetDir, TRT_EXE));
 
     if (serviceWasRunning) {
         startTailRemoteService();
         if (relaunchPanel) {
-            auto hostExe = fs::join(targetDir, L"TailRemote.exe");
+            auto hostExe = fs::join(targetDir, TRT_EXE);
             if (fs::exists(hostExe))
                 ShellExecuteW(nullptr, L"open", hostExe.c_str(), L"--panel", targetDir.c_str(), SW_SHOWNORMAL);
         }
     } else {
-        auto hostExe = fs::join(targetDir, L"TailRemote.exe");
+        auto hostExe = fs::join(targetDir, TRT_EXE);
         if (fs::exists(hostExe)) {
             ShellExecuteW(nullptr, L"open", hostExe.c_str(), relaunchPanel ? nullptr : L"--tray",
                           targetDir.c_str(), SW_SHOWNORMAL);

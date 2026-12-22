@@ -1,3 +1,4 @@
+#include "../Identity.h"
 #include "Firewall.h"
 #include "WinFs.h"
 #include <windows.h>
@@ -14,9 +15,9 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 
-constexpr wchar_t kLegacyRuleName[] = L"TailRemote";
-constexpr wchar_t kUdpRuleName[] = L"TailRemote (UDP)";
-constexpr wchar_t kTcpRuleName[] = L"TailRemote (TCP)";
+constexpr wchar_t kLegacyRuleName[] = TRT_ID;
+constexpr wchar_t kUdpRuleName[] = TRT_ID L" (UDP)";
+constexpr wchar_t kTcpRuleName[] = TRT_ID L" (TCP)";
 constexpr long kAllProfiles =
     NET_FW_PROFILE2_DOMAIN | NET_FW_PROFILE2_PRIVATE | NET_FW_PROFILE2_PUBLIC;
 

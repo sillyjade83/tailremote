@@ -2,7 +2,7 @@
 param(
     [ValidateSet('x64')][string]$Architecture='x64',
     [string]$Version=(Get-Content -Raw "$PSScriptRoot/../VERSION").Trim(),
-    [string]$Cache=(Join-Path $env:LOCALAPPDATA 'TailRemoteBuild'),
+    [string]$Cache=(Join-Path $env:LOCALAPPDATA 'TailRemoteTouchBuild'),
     [switch]$Tests,
     [switch]$UnitTests,
     [switch]$HttpTests

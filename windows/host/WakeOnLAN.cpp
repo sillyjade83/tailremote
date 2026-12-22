@@ -1,3 +1,4 @@
+#include "../Identity.h"
 #include "WakeOnLAN.h"
 #include <algorithm>
 #include <cctype>
@@ -95,7 +96,7 @@ bool relayWakeHttp(const std::string& dns, std::string_view mac, std::string_vie
     if (!session) { errOut = "Could not open WinHTTP session."; return false; }
     WinHttpSetTimeouts(session, 2000, 2000, 3000, 5000);
     std::wstring hostW(dns.begin(), dns.end());
-    WinHttpHandle conn{WinHttpConnect(session, hostW.c_str(), 7443, 0)};
+    WinHttpHandle conn{WinHttpConnect(session, hostW.c_str(), static_cast<INTERNET_PORT>(tv::identity::servePort()), 0)};
     WinHttpHandle req{conn ? WinHttpOpenRequest(conn, L"POST", L"/api/wake", nullptr, nullptr, nullptr, WINHTTP_FLAG_SECURE) : nullptr};
     if (!req) { errOut = "Could not connect to relay peer."; return false; }
     DWORD disable = WINHTTP_DISABLE_REDIRECTS;
@@ -105,7 +106,7 @@ bool relayWakeHttp(const std::string& dns, std::string_view mac, std::string_vie
     bodyDoc.root().set("mac", mac);
     if (!broadcast.empty()) bodyDoc.root().set("broadcast", broadcast);
     std::string body = bodyDoc.dump();
-    std::wstring headers = L"Origin: https://" + hostW + L":7443\r\nContent-Type: application/json\r\n";
+    std::wstring headers = L"Origin: https://" + hostW + L":" + std::to_wstring(tv::identity::servePort()) + L"\r\nContent-Type: application/json\r\n";
     if (!WinHttpSendRequest(req, headers.c_str(), DWORD(-1), body.data(), static_cast<DWORD>(body.size()), static_cast<DWORD>(body.size()), 0) ||
         !WinHttpReceiveResponse(req, nullptr)) {
         errOut = "Relay peer did not respond.";

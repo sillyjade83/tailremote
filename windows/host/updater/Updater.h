@@ -7,8 +7,6 @@
 
 namespace tv::updater {
 
-inline constexpr const wchar_t* kDriverManifestUrl = L"https://updates.tailremote.com/latest.json";
-
 // Upstream packages replace Web/ and do not contain this fork's viewer.
 // Keep app updates disabled until custom-ui has its own trusted feed.
 inline constexpr const wchar_t* kAppManifestUrl = L"";
@@ -119,7 +117,7 @@ ApplyResult downloadAndApplyUpdate(const UpdateInfo& info,
                                    const std::function<void(ApplyStage)>& onStage = nullptr,
                                    const std::function<void(double)>& onProgress = nullptr);
 
-// Entry point for `TailRemote.exe --apply-update <sourceDir> <targetDir> <relaunchPanel> <panelPid>`.
+// Entry point for `TailRemoteTouch.exe --apply-update <sourceDir> <targetDir> <relaunchPanel> <panelPid>`.
 int runApplyUpdate(const std::vector<std::wstring>& args);
 
 } // namespace tv::updater

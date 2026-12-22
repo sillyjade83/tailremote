@@ -1,3 +1,4 @@
+#include "../Identity.h"
 #include "PanelState.h"
 #include "WinFs.h"
 
@@ -356,7 +357,7 @@ LRESULT handlePanelAppMessage(HWND w, UINT msg, WPARAM a, LPARAM b) {
         if (err == 0) {
             wchar_t selfPath[MAX_PATH]{};
             GetModuleFileNameW(nullptr, selfPath, MAX_PATH);
-            auto hostExe = tv::fs::join(tv::fs::parentPath(selfPath), L"TailRemote.exe");
+            auto hostExe = tv::fs::join(tv::fs::parentPath(selfPath), TRT_EXE);
             if (tv::fs::exists(hostExe))
                 ShellExecuteW(nullptr, L"open", hostExe.c_str(), L"--tray", nullptr, SW_SHOWNORMAL);
         }

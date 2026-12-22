@@ -1,56 +1,9 @@
+#include "../Identity.h"
 #include "PanelState.h"
 #include "WinFs.h"
 
 namespace panel_ui {
 namespace {
-std::wstring toLowerCopy(std::wstring_view s) {
-    std::wstring out(s);
-    for (auto &ch : out)
-        ch = towlower(ch);
-    return out;
-}
-
-bool focusExistingPeerWindow(const std::wstring &peerName) {
-    if (peerName.empty())
-        return false;
-    struct FindCtx {
-        HWND self;
-        std::wstring needle;
-        HWND found = nullptr;
-    } ctx{window, toLowerCopy(peerName), nullptr};
-
-    EnumWindows(
-        [](HWND hwnd, LPARAM lp) -> BOOL {
-            auto *c = reinterpret_cast<FindCtx *>(lp);
-            if (hwnd == c->self || !IsWindowVisible(hwnd))
-                return TRUE;
-            int len = GetWindowTextLengthW(hwnd);
-            if (len <= 0)
-                return TRUE;
-            std::wstring title(size_t(len) + 1, L'\0');
-            int got = GetWindowTextW(hwnd, title.data(), len + 1);
-            if (got <= 0)
-                return TRUE;
-            title.resize(size_t(got));
-            auto lower = toLowerCopy(title);
-            const std::wstring prefix = c->needle + L" \u00B7 ";
-            const std::wstring tightPrefix = c->needle + L" \u00B7";
-            if (lower.find(L"tailremote") != std::wstring::npos &&
-                (lower.rfind(prefix, 0) == 0 || lower.rfind(tightPrefix, 0) == 0)) {
-                c->found = hwnd;
-                return FALSE;
-            }
-            return TRUE;
-        },
-        reinterpret_cast<LPARAM>(&ctx));
-
-    if (!ctx.found)
-        return false;
-    if (IsIconic(ctx.found))
-        ShowWindow(ctx.found, SW_RESTORE);
-    SetForegroundWindow(ctx.found);
-    return true;
-}
 std::wstring findInstalledChrome() {
     static constexpr wchar_t kAppPaths[] =
         L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe";
@@ -367,11 +320,8 @@ void connectPeer(size_t i) {
             SetTimer(window, 9, UINT(nextExpiry - cur + 50), nullptr);
         invalidateControl(FirstPeer + int(i));
     };
-    if (focusExistingPeerWindow(peers[i].name)) {
-        armCooldown(600);
-        return;
-    }
-    auto url = L"https://" + peers[i].dns + L":7443";
+    // A browser title cannot distinguish the original viewer from Touch.
+    auto url = L"https://" + peers[i].dns + L":" + std::to_wstring(tv::identity::servePort());
     if (openUrl(url, /*appMode=*/true)) {
         armCooldown(3000);
     } else {
@@ -435,7 +385,7 @@ void activate(int id) {
         std::thread([owner, enable] {
             wchar_t selfPath[MAX_PATH]{};
             GetModuleFileNameW(nullptr, selfPath, MAX_PATH);
-            auto hostExe = tv::fs::join(tv::fs::parentPath(selfPath), L"TailRemote.exe");
+            auto hostExe = tv::fs::join(tv::fs::parentPath(selfPath), TRT_EXE);
             SHELLEXECUTEINFOW sei{sizeof sei};
             sei.fMask = SEE_MASK_NOCLOSEPROCESS;
             sei.hwnd = owner;
