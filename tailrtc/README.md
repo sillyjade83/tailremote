@@ -1,26 +1,25 @@
 # TailRTC
 
-**TailRTC** is an independent, pure C11 WebRTC host engine created by [Lewis Orton](https://lewiso.com/about) for [TailRemote](https://tailremote.com) to stream a macOS, Windows, or Omarchy / Arch Linux desktop directly to standard browsers (Chrome, Safari, Firefox). It is not a general-purpose WebRTC SDK.
+**TailRTC** is an independent, pure C11 WebRTC host engine created by [Lewis Orton](https://lewiso.com/about) for [TailRemote](https://tailremote.com) to stream a Windows desktop directly to standard browsers (Chrome, Safari, Firefox). It is not a general-purpose WebRTC SDK.
 
 ## Feature Set Comparison
 
 | Capability | Stock `libwebrtc` (`WebRTC.framework`) | `TailRTC` (Pure C11 Host Engine) |
 |---|---|---|
 | Standard browser interop (Chrome / Safari / Firefox) | Yes | **Yes** (SDP BUNDLE, dual-stack IPv4/IPv6 ICE/STUN, DTLS 1.2 + `use_srtp`, SRTP/SRTCP, RTP/RTCP, SCTP/DCEP) |
-| Hardware H.264 / HEVC video **send** (`VideoToolbox` / WMF / NVENC / VA-API) | Through C++ / Obj-C wrapper layers | **Direct zero-copy into pre-allocated 1024-slot C11 slab ring** |
+| H.264 / AV1 video send | Through codec wrappers | Windows Media Foundation H.264 or software libaom AV1 via the host |
 | Weak-network repair & congestion control | Yes (NACK, RTX, PLI/FIR, TWCC/GCC, Pacer) | **Yes** (RFC 4585 NACK, RFC 4588 RTX, PLI/FIR, pure C11 TWCC/GCC Trendline BWE, token-bucket pacer) |
-| System audio **send** (Opus) | Yes (`libopus`) | **Yes** (`AudioToolbox` on macOS, zero-dependency `TailOpus` on Windows & Linux + 64-slot priority audio ring) |
+| System audio **send** (Opus) | Yes (`libopus`) | **Yes** (built-in `TailOpus` and a 64-slot priority audio ring) |
 | Reliable ordered DataChannel (`input` / clipboard) | Yes (`dcSCTP` + Abseil, C++20) | **Yes** (pure C11 SCTP-over-DTLS + RFC 8832 DCEP, up to 262 KiB fragmented messages, CRC-32C, SACK/fast-rtx/T3) |
 | Tailscale-only transport enforcement | Application-level SDP filtering | **C engine enforced** (`100.64.0.0/10`, `::ffff:100.64.0.0/106`, `fd7a:115c:a1e0::/48`) |
-| Video/audio **receive**, SW codecs (VP8/VP9/AV1), NetEq, AEC3 | Yes (multi-MB) | **No** (a remote desktop host does not decode remote video or cancel mic echo) |
+| Video/audio **receive**, NetEq, AEC3 | Yes (multi-MB) | **No** (a remote desktop host does not decode remote video or cancel mic echo) |
 | Multi-party SFU/MCU, Simulcast/SVC, TURN relay | Yes | **No** (point-to-point over Tailscale / LAN) |
-| Native footprint | **~12 MB** (stock `WebRTC.framework`) | **~325 KB** minimal Mbed TLS 3.6.4 (or system OpenSSL 3 on Linux) + ~176 KB `CTailRTC`; **~500 KB** signed macOS `.dmg` & Windows `setup.exe`, **~281 KB** Arch `.pkg.tar.zst` |
 
 ## Architecture & Module Map
 
 ```text
 tailrtc/
-├── include/tailrtc.h        # Minimal portable C11 ABI (macOS Swift, Windows C++, & Linux C11)
+├── include/tailrtc.h        # Minimal portable C11 ABI (used by the Windows C++ host)
 ├── src/
 │   ├── tailrtc.c            # Dual-stack UDP I/O thread, packet demux, pacing, NACK/RTX, renegotiation
 │   ├── sdp.c                # Multi-m-section BUNDLE SDP offer parser & answer generator (RFC 8843)
@@ -34,9 +33,9 @@ tailrtc/
 └── tests/                   # 8 standalone C11 unit & adversarial tests (ASan + UBSan + Release)
 ```
 
-## Release Benchmark vs. `WebRTC M158`
+## Historical upstream benchmark against `WebRTC M158`
 
-Measured on Apple M3 Pro (`swift test -c release`), running high-entropy desktop workloads (`4K60`, `1440p120` HEVC, and impaired `1440p60` H.264) from both Google `libwebrtc M158` and `TailRTC` into the same black-box `libwebrtc M158` receiver through a seeded local UDP network-impairment proxy:
+Measured on Apple M3 Pro (upstream release build), running high-entropy desktop workloads (`4K60`, `1440p120` HEVC, and impaired `1440p60` H.264) from both Google `libwebrtc M158` and `TailRTC` into the same black-box `libwebrtc M158` receiver through a seeded local UDP network-impairment proxy:
 
 | Scenario | `libwebrtc M158` | `TailRTC` (Pure C11) |
 |---|---:|---:|
@@ -50,7 +49,7 @@ Measured on Apple M3 Pro (`swift test -c release`), running high-entropy desktop
 
 ## Building & Testing
 
-Requires CMake 3.16+. Either build the minimal macOS 13.0 Mbed TLS 3.6.4 subset automatically (`./tailrtc/scripts/build_mbedtls_min.sh`) or fall back to Homebrew (`brew install mbedtls@3`):
+For portable engine tests on a Unix runner, use CMake 3.16+ and run `./tailrtc/scripts/build_mbedtls_min.sh` from the repository root first. See [Windows build instructions](../windows/README.md) for the host.
 
 ```bash
 # Debug + ASan + UBSan (-Wall -Wextra -Werror)

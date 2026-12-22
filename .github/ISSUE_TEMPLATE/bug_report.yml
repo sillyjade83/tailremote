@@ -12,16 +12,15 @@ body:
     attributes:
       label: Host OS
       options:
-        - macOS (Apple Silicon)
-        - Windows 10 / 11 (x64)
-        - Omarchy / Arch Linux (Hyprland x86_64)
+        - Windows 10 (x64)
+        - Windows 11 (x64)
     validations:
       required: true
   - type: input
     id: version
     attributes:
       label: TailRemote Version
-      placeholder: "e.g. 2.1.0 (from menu bar / tray / tailremote --version)"
+      placeholder: "e.g. 2.1.0 (from tray / tailremote --version)"
     validations:
       required: true
   - type: dropdown

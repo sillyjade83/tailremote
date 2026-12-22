@@ -5,6 +5,7 @@ on:
     branches: [custom-ui]
     paths:
       - 'web/**'
+      - 'scripts/generate-latest-json.mjs'
       - 'tests/*.test.mjs'
       - 'tests/web_smoke.py'
       - 'tests/web_update.py'
@@ -14,6 +15,7 @@ on:
       - main
     paths:
       - 'web/**'
+      - 'scripts/generate-latest-json.mjs'
       - 'scripts/minify-web.py'
       - 'tests/*.test.mjs'
       - 'tests/clipboard-harness.mjs'
@@ -24,9 +26,7 @@ on:
       - 'tests/e2e/smoke/cdp.py'
       - 'tests/e2e/smoke/web_harness.py'
       - 'tests/e2e/smoke/__init__.py'
-      - 'tests/linux/test_tailhttp_contract.py'
       - 'tailrtc/**'
-      - 'linux/**'
       - 'shared/**'
       - '.github/workflows/ci-checks.yml'
   workflow_dispatch:
@@ -58,21 +58,6 @@ jobs:
       - name: Verify viewer updates and worker retirement
         run: python3 tests/web_update.py
 
-  macos-viewer:
-    name: Check macOS app update isolation
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Verify staged app and update policy
-        run: |
-          ./tailrtc/scripts/build_mbedtls_min.sh
-          ./macos/build.sh --debug
-          app=macos/.build/TailRemote.app/Contents
-          test "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = "$(cat VERSION)"
-          test -s "$app/Resources/Web/version.json"
-          swift test --package-path macos --filter UpdaterMenuTests/testCustomHostHasNoUpstreamApplicationFeed
-
   tailrtc-tests:
     name: TailRTC C Unit Tests (ASan/UBSan)
     runs-on: ubuntu-latest
@@ -100,24 +85,3 @@ jobs:
           cmake -S tailrtc -B build-tailrtc-openssl -DTAILRTC_CRYPTO_BACKEND=openssl -DTAILRTC_BUILD_TESTS=ON -DTAILRTC_ENABLE_SANITIZERS=ON
           cmake --build build-tailrtc-openssl --parallel
           ctest --test-dir build-tailrtc-openssl --output-on-failure
-
-  build-linux:
-    if: github.event_name != 'pull_request'
-    name: Linux Host Build & Tests (Arch)
-    runs-on: ubuntu-latest
-    container: archlinux:base-devel
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install Arch build dependencies
-        run: |
-          pacman -Syu --noconfirm --needed \
-            cmake ninja pkgconf wayland wayland-protocols libpipewire \
-            curl openssl bzip2 tar python
-
-      - name: Build and test Linux host
-        run: |
-          cmake -S linux -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build-linux --parallel
-          ctest --test-dir build-linux --output-on-failure

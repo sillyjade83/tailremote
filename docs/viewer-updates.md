@@ -30,7 +30,7 @@ Local GETs against the built Linux host on loopback port 7552 produced the follo
 | `/version.json` | 404 no-store | 200 no-cache, application/json |
 | `/sw.js`, `/service-worker.js` | 404 no-store | 200 no-cache, JavaScript |
 
-Windows defaults to `Cache-Control: no-store` in `windows/host/TailHTTP.cpp:246` at the original revision. Only the generated icon used a one-day public cache in `HostRoutes.cpp:635`. Windows contract tests now check no-store and the MIME types. macOS defaults to no-store.
+Windows defaults to `Cache-Control: no-store` in `windows/host/TailHTTP.cpp:246` at the original revision. Only the generated icon used a one-day public cache in `HostRoutes.cpp:635`. Windows contract tests now check no-store and the MIME types.
 
 ## Build and handshake
 

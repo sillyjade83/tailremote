@@ -1,80 +1,45 @@
-# Development, Packaging & Testing
+# Windows host and browser viewer
 
-This document covers building TailRemote from source, signing/notarizing macOS releases, and running end-to-end tests.
+Build the host on Windows 10 or 11 x64. The browser viewer and PWA also run on iPhone, iPad, Android, macOS and Linux. Browser platform detection, portable TailRTC code and the Unix test harnesses serve these clients and CI.
 
----
+## Build and package
 
-## Build from Source
-
-### macOS
-Requires Xcode Command Line Tools (Swift 5.10+) on Apple Silicon (macOS 13.0+):
-
-```sh
-./macos/install.sh
-open ~/Applications/TailRemote.app
-```
-
-This builds `TailRemote.app`, installs it to `~/Applications/TailRemote.app`, and symlinks the CLI to `/opt/homebrew/bin/tailremote`.
-
-Settings are persisted in `~/Library/Application Support/TailRemote/settings.json`.
-
-### Windows
-Requires CMake 3.24+ and Visual Studio 2022 Build Tools. See [windows/README.md](../windows/README.md) for full Windows setup and build instructions:
+Use the [Windows prerequisites and installation guide](../windows/README.md). In PowerShell at the repository root, start in a clean checkout with a fresh build directory.
 
 ```powershell
-.\windows\build.ps1 -Architecture x64
+$cache = Join-Path $env:TEMP ("TailRemote-" + [guid]::NewGuid())
+.\windows\build.ps1 -Architecture x64 -Cache $cache -UnitTests -HttpTests
+.\windows\release.ps1 -Architecture x64 -Cache $cache -SkipBuild
 ```
 
-### Omarchy / Arch Linux
-Requires CMake, Ninja, GCC, `wayland`, `wayland-protocols`, `libpipewire`, `wl-clipboard`, and `curl`:
+The host and session helper use the same `TailRemote.exe`. Keep `tailremote.com`, the staged `Web` directory and the license files with the portable host. The installer in `dist` contains the payload. The build directory's `TailRemote.Setup.exe` is the empty bootstrapper.
+
+The [Windows CI workflow](../.github/workflows/build-windows.yml) builds the host, runs unit, HTTP, streaming and tray tests, and packages both artifacts. Its PR job tests the installer against a lower-version fixture. For a deployed host, also verify Remote Unlock, LAN Direct and Tailscale on a real Windows desktop.
+
+## Check the viewer
+
+Use Node.js 22+, Python 3 and Chromium. With esbuild on PATH, the minifier also checks the bundled viewer.
 
 ```sh
-./tailrtc/scripts/build_mbedtls_min.sh
-cmake -S linux -B linux/build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build linux/build
-ctest --test-dir linux/build --output-on-failure
+python3 scripts/minify-web.py --check
+node --test tests/*.test.mjs
+python3 tests/web_smoke.py
+python3 tests/web_update.py
 ```
 
-### Slim WebRTC Source Build (macOS Benchmark / Receiver Harness Only)
-Production macOS, Windows, and Linux builds use the in-tree C `tailrtc/` engine. If you want to run the macOS head-to-head `MediaTransport` benchmark against libwebrtc M158 as a reference receiver:
+[CI Checks](../.github/workflows/ci-checks.yml) also runs the [TailRTC sanitizer suites](../tailrtc/README.md) with Mbed TLS and OpenSSL on Ubuntu. These runners do not build a Linux desktop host.
 
-```sh
-# macOS: build slim WebRTC.xcframework for the reference receiver / benchmark harness
-./scripts/webrtc/build-macos.sh
-TAILREMOTE_WEBRTC_LOCAL_PATH=/path/to/WebRTC.xcframework swift test --package-path macos
+## Validate release metadata locally
+
+Run this in a clean workspace after packaging. It writes local files without signing, uploading, installing or changing the version.
+
+```powershell
+$version = (Get-Content VERSION -Raw).Trim()
+node scripts/generate-latest-json.mjs --version $version --artifacts-dir dist --aliases-dir dist/latest --output dist/latest.json
+Get-FileHash dist/TailRemote-*.exe, dist/TailRemote-*.zip -Algorithm SHA256
+Get-Content dist/SHA256SUMS.txt
 ```
 
----
+The manifest requires both `TailRemote-<version>-windows-x64-setup.exe` and `TailRemote-<version>-windows-x64.zip`. The keys are `windows-x64-setup` and `windows-x64`. The alias directory includes individual checksums. Use `--repo owner/repo` to specify a different GitHub origin. A second download URL is included only with an explicit `--r2-base` or `R2_RELEASE_BASE`.
 
-## Packaging & Notarization (macOS Release)
-
-To build a signed `.dmg` and `.zip` for distribution (requires a `Developer ID Application` certificate):
-
-```sh
-# One-time setup for Apple notarization credentials
-xcrun notarytool store-credentials tailremote \
-  --apple-id <your-apple-id> \
-  --team-id <YOUR_TEAM_ID> \
-  --password <app-specific-password>
-
-# Build, sign with hardened runtime, notarize, and staple
-NOTARY_PROFILE=tailremote ./macos/release.sh
-```
-
-Output artifacts are written to `macos/dist/`.
-
----
-
-## End-to-End Tests
-
-With a virtual display active on macOS, run the visual input fixture on the host:
-
-```sh
-swift tests/e2e/input-fixture.swift
-```
-
-On the viewer machine (Chrome + Node.js 22+):
-
-```sh
-HEADED=1 node tests/e2e/viewer.mjs "$HOST_URL/display/virtual" --fixture
-```
+The [manual release workflow](../.github/workflows/release.yml) requires SignPath credentials even for test signing. Only the release-signing policy can enter publication. It generates checksums and the manifest from signed packages. Cloudflare deployment defaults to off and requires separate configuration. The Windows host's upstream application update feed stays disabled. [Viewer refresh](viewer-updates.md) operates independently.
