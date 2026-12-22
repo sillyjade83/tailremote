@@ -2,37 +2,15 @@ name: Build Windows (Unsigned)
 
 on:
   pull_request:
-    branches: [custom-ui]
-    paths:
-      - "VERSION"
-      - "licenses/**"
-      - "THIRD_PARTY_LICENSES.md"
-      - "scripts/generate-latest-json.mjs"
-      - ".github/workflows/release.yml"
-      - "windows/**"
-      - "tailrtc/**"
-      - "tests/windows/**"
-      - "tests/gui/**"
-      - "tools/release.ps1"
-      - "tools/check-installed.ps1"
-      - ".github/workflows/build-windows.yml"
+    branches: [main]
   push:
-    branches:
-      - main
-    tags:
-      - 'v*'
-    paths-ignore:
-      - 'README.md'
-      - 'README.*.md'
-      - 'SECURITY.md'
-      - 'CHANGELOG.md'
-      - 'docs/**'
-      - 'scripts/extract-changelog.py'
-      - '.github/workflows/close-prs.yml'
-      - '.github/workflows/release.yml'
-      - '.github/workflows/ci-checks.yml'
+    branches: [main]
+  workflow_call:
   workflow_dispatch:
     inputs:
+      source_ref:
+        description: Optional branch or full commit SHA (defaults to selected ref)
+        type: string
       compare_touch:
         description: Run the isolated Windows pointer parameter comparison
         type: boolean
@@ -42,8 +20,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
   touch-probe:
@@ -53,6 +31,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          persist-credentials: false
 
       - name: Compare the Windows touch API parameters
         shell: cmd
@@ -67,10 +48,14 @@ jobs:
   build-windows:
     name: Build Windows x64
     runs-on: windows-latest
-    env:
-      INPUT_ACCEPTANCE: ${{ github.head_ref == 'fix/218-h264-touch' || github.head_ref == 'feature/keyboard-219' || github.head_ref == 'feature/keyboard-220' || github.head_ref == 'feature/quick-key-bar' || github.head_ref == 'fix/follow-host-mute' || github.head_ref == 'fix/tray-quit' || github.head_ref == 'fix/secure-touch' || github.head_ref == 'refactor/tailremote-touch-branding' }}
+    outputs:
+      commit: ${{ steps.meta.outputs.commit }}
+      version: ${{ steps.meta.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || inputs.source_ref || github.sha }}
+          persist-credentials: false
 
       - name: Cache static libaom packages
         uses: actions/cache@v4
@@ -87,7 +72,7 @@ jobs:
       - name: Install esbuild for AST web minification
         shell: pwsh
         run: |
-          npm install -g esbuild
+          npm install -g esbuild@0.28.2
           $npmRoot = (npm root -g).Trim()
           foreach ($cand in @(
             (Join-Path $npmRoot 'esbuild\node_modules\@esbuild\win32-x64\esbuild.exe'),
@@ -105,9 +90,10 @@ jobs:
         shell: pwsh
         run: |
           $version = (Get-Content -Raw VERSION).Trim()
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and ($env:GITHUB_REF_NAME -replace '^[vV]', '') -ne $version) {
-            throw "Release tag does not match VERSION"
-          }
+          if ($version -notmatch '^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}$') { throw 'Invalid VERSION' }
+          $commit = (git rev-parse HEAD).Trim()
+          "TRT_SOURCE_SHA=$commit" >> $env:GITHUB_ENV
+          "commit=$commit" >> $env:GITHUB_OUTPUT
           "version=$version" >> $env:GITHUB_OUTPUT
           "cache=$env:RUNNER_TEMP\TailRemoteTouchBuild" >> $env:GITHUB_OUTPUT
 
@@ -150,7 +136,6 @@ jobs:
           Get-Content http.log -Tail 3
 
       - name: Compare AV1 throughput and luma quality at 1440x900
-        if: github.event_name == 'workflow_dispatch' || github.head_ref == 'refactor/windows-identity-isolation' || github.head_ref == 'refactor/tailremote-touch-branding'
         shell: pwsh
         run: |
           & (Join-Path "${{ steps.build.outputs.out_dir }}" 'test_av1.exe') --benchmark *> av1-bench.log
@@ -185,7 +170,6 @@ jobs:
           Get-Content tray.log -Tail 2
 
       - name: Check live text delivery on the hosted Windows desktop
-        if: github.event_name == 'workflow_dispatch' || env.INPUT_ACCEPTANCE == 'true'
         shell: pwsh
         run: |
           $result = & (Join-Path "${{ steps.build.outputs.out_dir }}" 'test_input.exe') --live-text
@@ -200,7 +184,6 @@ jobs:
           $result >> $env:GITHUB_STEP_SUMMARY
 
       - name: Trace native Windows and Edge swipes on the hosted desktop
-        if: github.event_name == 'workflow_dispatch' || env.INPUT_ACCEPTANCE == 'true'
         shell: powershell
         run: |
           ./windows/tests/swipe.ps1 -TestInput (Join-Path "${{ steps.build.outputs.out_dir }}" 'test_input.exe')
@@ -210,43 +193,46 @@ jobs:
         run: |
           ./windows/release.ps1 -Architecture x64 -Version "${{ steps.meta.outputs.version }}" -Cache "${{ steps.meta.outputs.cache }}" -SkipBuild
 
-          $setup = "dist/TailRemoteTouch-${{ steps.meta.outputs.version }}-windows-x64-setup.exe"
-          Write-Host "::notice::Windows x64 setup SHA-256 $((Get-FileHash -Algorithm SHA256 $setup).Hash)"
+      - name: Verify package checksums, source and embedded viewer
+        shell: pwsh
+        run: |
+          $version = '${{ steps.meta.outputs.version }}'
+          node scripts/generate-latest-json.mjs --version $version --verify
+          if ($LASTEXITCODE) { throw 'Metadata validation failed' }
+          $meta = Get-Content dist/latest.json -Raw | ConvertFrom-Json
+          if ($meta.status -ne 'test' -or $meta.source.modified -or $meta.source.commit -ne $env:TRT_SOURCE_SHA) {
+            throw 'Package source mismatch'
+          }
+          Expand-Archive "dist/TailRemoteTouch-$version-windows-x64.zip" -DestinationPath "$env:RUNNER_TEMP\unpacked"
+          $web = "$env:RUNNER_TEMP\unpacked\TailRemoteTouch\Web"
+          $viewer = Get-Content "$web\version.json" -Raw | ConvertFrom-Json
+          $link = "https://github.com/$env:GITHUB_REPOSITORY/tree/$env:TRT_SOURCE_SHA"
+          if ($viewer.version -ne $version -or !(Select-String -Quiet -SimpleMatch $link "$web\index.html")) {
+            throw 'Viewer version or corresponding source link mismatch'
+          }
+          Write-Host "::notice::Unsigned test build $version @ $env:TRT_SOURCE_SHA viewer $($viewer.build)"
+          Get-Content dist/SHA256SUMS.txt | ForEach-Object { Write-Host "::notice::$_" }
 
-      - name: Validate Windows release metadata without publishing
+      - name: Cross-check the uploaded file list
         shell: bash
         run: |
-          version="${{ steps.meta.outputs.version }}"
-          node scripts/generate-latest-json.mjs --version "$version" --artifacts-dir dist \
-            --aliases-dir latest-aliases --output updates-site/latest.json
-          (cd dist && sha256sum -c SHA256SUMS.txt)
-          (cd latest-aliases && sha256sum -c *.sha256)
-
-      - name: Upload unsigned Windows x64 binaries
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-x64-unsigned-binaries
-          path: |
-            ${{ steps.build.outputs.out_dir }}/TailRemoteTouch.exe
-            ${{ steps.build.outputs.out_dir }}/Web/
-            ${{ steps.build.outputs.out_dir }}/tailremote-touch.com
-            ${{ steps.build.outputs.out_dir }}/TailRemoteTouch.Setup.exe
-            ${{ steps.build.outputs.out_dir }}/LICENSE
-            ${{ steps.build.outputs.out_dir }}/THIRD_PARTY_LICENSES.md
-          if-no-files-found: error
+          cd dist
+          test "$(find . -type f | wc -l)" -eq 4
+          sha256sum -c SHA256SUMS.txt
 
       - name: Upload unsigned Windows x64 packages
         uses: actions/upload-artifact@v4
         with:
           name: windows-x64-unsigned-packages
           path: |
+            dist/SHA256SUMS.txt
+            dist/latest.json
             dist/TailRemoteTouch-${{ steps.meta.outputs.version }}-windows-x64.zip
             dist/TailRemoteTouch-${{ steps.meta.outputs.version }}-windows-x64-setup.exe
           if-no-files-found: error
 
   installer-upgrade:
     name: Windows installer upgrade and rollback
-    if: github.event_name == 'pull_request'
     needs: build-windows
     permissions:
       contents: read
@@ -256,51 +242,49 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
+          ref: ${{ needs.build-windows.outputs.commit }}
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: windows-x64-unsigned-packages
           path: candidate
-      - name: Get accepted Phase 3 setup for the one-time 3.0.3 branding repair
-        if: github.head_ref == 'refactor/tailremote-touch-branding' && github.event.pull_request.base.sha == '7a1b3442529a489826e64a9d9610fd445e1f068a'
+      - name: Download the accepted Phase 4 installer when retained
+        if: needs.build-windows.outputs.version == '3.1.0'
+        id: accepted
+        continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 50967583229
+          run-id: 50974506055
           name: windows-x64-unsigned-packages
-          path: phase3
-      - name: Exercise the candidate against the previous package or a lower-version fixture
+          path: phase4
+      - name: Exercise the candidate against a verified previous version
         shell: pwsh
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          ACCEPTED: ${{ steps.accepted.outcome }}
         run: |
           $ErrorActionPreference = 'Stop'
           $version = (Get-Content VERSION -Raw).Trim()
-          $repairArgs = @{}
-          $base = (git show "${env:BASE_SHA}:VERSION").Trim()
-          if ([version]$version -lt [version]$base) { throw 'VERSION cannot decrease.' }
-          if ($version -eq $base) {
-            # Workflow-only changes still exercise real upgrade, repair and rollback.
-            # Reject same-version changes to the host, viewer and their build inputs.
-            # Branding retains 3.0.3 only on the accepted baseline. Require
-            # a verified same-version repair in addition to N -> N+1.
-            if ($env:BASE_SHA -eq '7a1b3442529a489826e64a9d9610fd445e1f068a' -and
-                $env:GITHUB_HEAD_REF -eq 'refactor/tailremote-touch-branding' -and $version -eq '3.0.3') {
-              $prior = 'phase3/TailRemoteTouch-3.0.3-windows-x64-setup.exe'
-              if ((Get-FileHash $prior -Algorithm SHA256).Hash -ne 'BE2C3A0555B16F7A749C1CDC1F204783CFA661C770BDFFC05154CE80E7120E9D') {
-                throw 'Wrong Phase 3 installer'
-              }
-              $repairArgs.PriorBrand = $prior
-            } else {
+          $v = [version]$version
+          if ($env:BASE_SHA) {
+            $base = (git show "${env:BASE_SHA}:VERSION").Trim()
+            if ($LASTEXITCODE -or $v -lt [version]$base) { throw 'Missing or regressing VERSION' }
+            if ($version -eq $base) {
               git diff --quiet $env:BASE_SHA HEAD -- windows web shared tailrtc `
                 scripts/viewer.cmake scripts/minify-web.py scripts/stamp-web.py tools/release.ps1 `
                 ':!windows/README.md' ':!tailrtc/README.md' ':!tailrtc/scripts/build_mbedtls_min.sh'
               if ($LASTEXITCODE -ne 0) { throw 'Bump VERSION before shipping installer changes.' }
             }
-            $v = [version]$version
-            if ($v.Build -eq 0) { throw 'No previous patch for the upgrade fixture.' }
-            $base = "$($v.Major).$($v.Minor).$($v.Build - 1)"
           }
+          if (!$base -or $version -eq $base) {
+            $base = if ($v.Build) { "$($v.Major).$($v.Minor).$($v.Build - 1)" }
+                    elseif ($v.Minor) { "$($v.Major).$($v.Minor - 1).0" }
+                    else { "$($v.Major - 1).0.0" }
+          }
+          node scripts/generate-latest-json.mjs --version $version --artifacts-dir candidate --verify
+          if ($LASTEXITCODE) { throw 'Downloaded candidate failed verification' }
           $candidate = "candidate/TailRemoteTouch-$version-windows-x64-setup.exe"
           if (!(Test-Path $candidate)) { throw "Missing $candidate" }
           Get-FileHash -Algorithm SHA256 $candidate | Format-List
@@ -310,25 +294,32 @@ jobs:
           if ((Get-Item $candidate).VersionInfo.FileVersion -notmatch ('^' + [regex]::Escape($version) + '(\.|$)')) {
             throw 'Setup resource version and filename disagree'
           }
-          # Both packages need the downgrade guard. Build the fixture from PR
-          # sources at the lower test version and never publish it.
-          $log = Join-Path $env:RUNNER_TEMP fixture.log
-          $fixture = Join-Path $env:RUNNER_TEMP fixture
-          $original = [IO.File]::ReadAllBytes("$PWD/VERSION")
-          try {
-            Set-Content -Path VERSION -Value $base -Encoding ascii
-            npm install -g esbuild *> $log
+          if ($env:ACCEPTED -eq 'success') {
+            $previous = 'phase4/TailRemoteTouch-3.0.3-windows-x64-setup.exe'
+            if ((Get-FileHash $previous -Algorithm SHA256).Hash -ne 'F8B51A40D57C3061736A6FEDBCAA3825E3829495BD95E0B84367252EEE542DE9') {
+              throw 'Wrong Phase 4 installer'
+            }
+            Write-Host '::notice::Verified accepted Phase 4 installer from run 50974506055'
+          } else {
+            $log = Join-Path $env:RUNNER_TEMP fixture.log
+            $fixture = Join-Path $env:RUNNER_TEMP fixture
+            npm install -g esbuild@0.28.2 *> $log
             if ($LASTEXITCODE) { throw 'Cannot install esbuild' }
-            ./windows/release.ps1 -Architecture x64 -OutputDir $fixture *>> $log
-          } catch {
-            Get-Content $log -Tail 25
-            throw
-          } finally {
-            [IO.File]::WriteAllBytes("$PWD/VERSION", $original)
+            if ($version -eq '3.1.0') {
+              Write-Host '::warning::Rebuilding Phase 4 from pinned acceptance source'
+              git worktree add --detach prior 19bbb6203c43689a40fe559b7527e96bd56cb26a
+              if ($LASTEXITCODE) { throw 'Phase 4 checkout failed' }
+              $base = '3.0.3'
+              ./prior/windows/release.ps1 -Architecture x64 -OutputDir $fixture *>> $log
+            } else {
+              # Only an ephemeral lower-version fixture. Never upload this directory.
+              Set-Content -Path VERSION -Value $base -Encoding ascii
+              ./windows/release.ps1 -Architecture x64 -OutputDir $fixture *>> $log
+            }
+            $previous = Join-Path $fixture "TailRemoteTouch-$base-windows-x64-setup.exe"
           }
-          $previous = Join-Path $fixture "TailRemoteTouch-$base-windows-x64-setup.exe"
           try {
-            ./tests/windows/test_upgrade.ps1 -N $previous -N1 $candidate -SkipConnection -Uninstall @repairArgs
+            ./tests/windows/test_upgrade.ps1 -N $previous -N1 $candidate -SkipConnection -Uninstall
           } catch {
             Write-Host "::error::Upgrade test $($_.Exception.Message -replace '[\r\n]+', ' ')"
             throw
@@ -336,7 +327,6 @@ jobs:
 
   coexistence:
     name: Windows side-by-side installation
-    if: github.event_name == 'pull_request'
     needs: build-windows
     permissions:
       contents: read
@@ -345,6 +335,9 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build-windows.outputs.commit }}
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: windows-x64-unsigned-packages

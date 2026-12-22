@@ -2,33 +2,9 @@ name: CI Checks
 
 on:
   pull_request:
-    branches: [custom-ui]
-    paths:
-      - 'web/**'
-      - 'scripts/generate-latest-json.mjs'
-      - 'tests/*.test.mjs'
-      - 'tests/web_smoke.py'
-      - 'tests/web_update.py'
-      - '.github/workflows/ci-checks.yml'
+    branches: [main]
   push:
-    branches:
-      - main
-    paths:
-      - 'web/**'
-      - 'scripts/generate-latest-json.mjs'
-      - 'scripts/minify-web.py'
-      - 'tests/*.test.mjs'
-      - 'tests/clipboard-harness.mjs'
-      - 'tests/web_smoke.py'
-      - 'tests/web_update.py'
-      - 'scripts/stamp-web.py'
-      - 'VERSION'
-      - 'tests/e2e/smoke/cdp.py'
-      - 'tests/e2e/smoke/web_harness.py'
-      - 'tests/e2e/smoke/__init__.py'
-      - 'tailrtc/**'
-      - 'shared/**'
-      - '.github/workflows/ci-checks.yml'
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -45,6 +21,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - run: npm install -g esbuild@0.28.2
 
       - name: Check web minifier
         run: python3 scripts/minify-web.py --check
