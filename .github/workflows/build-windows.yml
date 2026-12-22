@@ -216,6 +216,21 @@ jobs:
           Write-Host "::notice::Unsigned test build $version @ $env:TRT_SOURCE_SHA viewer $($viewer.build)"
           Get-Content dist/SHA256SUMS.txt | ForEach-Object { Write-Host "::notice::$_" }
 
+      - name: Confirm the production publisher check rejects the unsigned installer
+        shell: pwsh
+        run: |
+          $setup = "dist/TailRemoteTouch-${{ steps.meta.outputs.version }}-windows-x64-setup.exe"
+          if ((Get-AuthenticodeSignature -LiteralPath $setup).Status -ne 'NotSigned') {
+            throw 'Expected an unsigned test installer'
+          }
+          try {
+            ./scripts/verify-publisher.ps1 -Setup $setup -PortableRoot "$env:RUNNER_TEMP\unpacked\TailRemoteTouch" `
+              -Thumbprint ('0' * 40) -CertificateSha256 ('0' * 64)
+            throw 'Publisher verification accepted an unsigned installer'
+          } catch {
+            if ($_.Exception.Message -ne "Missing or untrusted embedded signature on $setup") { throw }
+          }
+
       - name: Cross-check the uploaded file list
         shell: bash
         run: |

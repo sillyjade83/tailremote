@@ -59,21 +59,21 @@ jobs:
       - name: Package with independently provisioned certificate and verify publisher
         shell: pwsh
         env:
+          SIGN_CERT_SHA256: ${{ vars.TOUCH_SIGNER_SHA256 }}
+          SIGN_TIMESTAMP_SERVER: ${{ vars.TOUCH_TIMESTAMP_URL }}
           SIGN_THUMBPRINT: ${{ vars.TOUCH_SIGNER_THUMBPRINT }}
           VERSION: ${{ inputs.version }}
         run: |
           if ($env:SIGN_THUMBPRINT -notmatch '^[0-9A-Fa-f]{40}$') { throw 'No approved signer' }
+          if ($env:SIGN_CERT_SHA256 -notmatch '^[0-9A-Fa-f]{64}$') { throw 'Missing signer pin' }
+          if ($env:SIGN_TIMESTAMP_SERVER -notmatch '^https://[^\s]+$') { throw 'Missing HTTPS timestamp service' }
           npm install -g esbuild@0.28.2
           if ($LASTEXITCODE) { throw 'Cannot install esbuild' }
           ./windows/release.ps1 -Architecture x64 -Version $env:VERSION
           $stem = "TailRemoteTouch-$env:VERSION-windows-x64"
           Expand-Archive "dist/$stem.zip" -DestinationPath unpacked
-          foreach ($file in "dist/$stem-setup.exe", 'unpacked/TailRemoteTouch/TailRemoteTouch.exe', 'unpacked/TailRemoteTouch/tailremote-touch.com') {
-            $signature = Get-AuthenticodeSignature -LiteralPath $file
-            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $env:SIGN_THUMBPRINT) {
-              throw "Publisher verification failed for $file"
-            }
-          }
+          ./scripts/verify-publisher.ps1 -Setup "dist/$stem-setup.exe" -PortableRoot unpacked/TailRemoteTouch `
+            -Thumbprint $env:SIGN_THUMBPRINT -CertificateSha256 $env:SIGN_CERT_SHA256
           python scripts/extract-changelog.py $env:VERSION --out notes.md
           if ($LASTEXITCODE) { throw 'Missing release notes' }
           node scripts/generate-latest-json.mjs --version $env:VERSION --production --notes-file notes.md
