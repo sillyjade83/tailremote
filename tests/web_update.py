@@ -130,6 +130,9 @@ def main():
             js("document.getElementById('qualityButton').click()")
             assert js("document.getElementById('viewerVersion').getClientRects().length > 0")
             js("document.getElementById('panel').close()")
+            assert js("document.title.endsWith('TailRemote Touch')")
+            assert js("document.querySelector('#viewerBuild').textContent.startsWith('TailRemote Touch ')")
+            assert js("document.querySelector('#viewerVersion a').href.startsWith('https://github.com/')")
             print('PASS: upgraded once without replacing the host')
 
             serving = '2.2.0'

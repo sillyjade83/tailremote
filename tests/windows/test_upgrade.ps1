@@ -7,7 +7,8 @@ param(
     [Parameter(Mandatory)][string]$N1,
     [string]$N2,
     [switch]$SkipConnection,
-    [switch]$Uninstall
+    [switch]$Uninstall,
+    [string]$PriorBrand
 )
 $ErrorActionPreference = 'Stop'
 $base = 'http://127.0.0.1:17583'
@@ -157,6 +158,19 @@ Assert-Upgrade ((Get-HostService).ProcessId -ne $before -and [IO.File]::ReadAllT
 Invoke-Setup $N1
 Assert-Deployment $v1
 Assert-Upgrade (!(Test-Path $stale) -and !(Test-Path "$dir\retired.txt")) 'Old assets survived'
+
+if ($PriorBrand) {
+    Assert-Upgrade ((Get-SetupVersion $PriorBrand) -eq $v1) 'Branding repair must use identical versions'
+    Invoke-Setup $PriorBrand
+    Assert-Deployment $v1
+    $previousBuild = (Get-Content "$dir\Web\version.json" -Raw | ConvertFrom-Json).build
+    Assert-Upgrade ((Get-Content "$dir\Web\viewer.webmanifest" -Raw | ConvertFrom-Json).name -ceq 'TailRemote') 'Wrong baseline viewer'
+    Invoke-Setup $N1
+    Assert-Deployment $v1
+    $newBuild = (Get-Content "$dir\Web\version.json" -Raw | ConvertFrom-Json).build
+    Assert-Upgrade ($previousBuild -ne $newBuild) 'Repair retained the pre-brand viewer'
+    Assert-Upgrade ((Get-Content "$dir\Web\viewer.webmanifest" -Raw | ConvertFrom-Json).name -ceq 'TailRemote Touch') 'Wrong viewer after repair'
+}
 
 $current = $N1
 $expected = $v1

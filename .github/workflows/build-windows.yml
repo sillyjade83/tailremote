@@ -5,6 +5,8 @@ on:
     branches: [custom-ui]
     paths:
       - "VERSION"
+      - "licenses/**"
+      - "THIRD_PARTY_LICENSES.md"
       - "scripts/generate-latest-json.mjs"
       - ".github/workflows/release.yml"
       - "windows/**"
@@ -66,7 +68,7 @@ jobs:
     name: Build Windows x64
     runs-on: windows-latest
     env:
-      INPUT_ACCEPTANCE: ${{ github.head_ref == 'fix/218-h264-touch' || github.head_ref == 'feature/keyboard-219' || github.head_ref == 'feature/keyboard-220' || github.head_ref == 'feature/quick-key-bar' || github.head_ref == 'fix/follow-host-mute' || github.head_ref == 'fix/tray-quit' || github.head_ref == 'fix/secure-touch' }}
+      INPUT_ACCEPTANCE: ${{ github.head_ref == 'fix/218-h264-touch' || github.head_ref == 'feature/keyboard-219' || github.head_ref == 'feature/keyboard-220' || github.head_ref == 'feature/quick-key-bar' || github.head_ref == 'fix/follow-host-mute' || github.head_ref == 'fix/tray-quit' || github.head_ref == 'fix/secure-touch' || github.head_ref == 'refactor/tailremote-touch-branding' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -148,7 +150,7 @@ jobs:
           Get-Content http.log -Tail 3
 
       - name: Compare AV1 throughput and luma quality at 1440x900
-        if: github.event_name == 'workflow_dispatch' || github.head_ref == 'refactor/windows-identity-isolation'
+        if: github.event_name == 'workflow_dispatch' || github.head_ref == 'refactor/windows-identity-isolation' || github.head_ref == 'refactor/tailremote-touch-branding'
         shell: pwsh
         run: |
           & (Join-Path "${{ steps.build.outputs.out_dir }}" 'test_av1.exe') --benchmark *> av1-bench.log
@@ -259,23 +261,37 @@ jobs:
         with:
           name: windows-x64-unsigned-packages
           path: candidate
-      - name: Exercise the published installer against the previous package or a lower-version fixture
+      - name: Get accepted Phase 3 setup for the one-time 3.0.3 branding repair
+        if: github.head_ref == 'refactor/tailremote-touch-branding' && github.event.pull_request.base.sha == '7a1b3442529a489826e64a9d9610fd445e1f068a'
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50967583229
+          name: windows-x64-unsigned-packages
+          path: phase3
+      - name: Exercise the candidate against the previous package or a lower-version fixture
         shell: pwsh
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           $ErrorActionPreference = 'Stop'
           $version = (Get-Content VERSION -Raw).Trim()
+          $repairArgs = @{}
           $base = (git show "${env:BASE_SHA}:VERSION").Trim()
           if ([version]$version -lt [version]$base) { throw 'VERSION cannot decrease.' }
           if ($version -eq $base) {
             # Workflow-only changes still exercise real upgrade, repair and rollback.
             # Reject same-version changes to the host, viewer and their build inputs.
-            # The first Touch build has no same-product predecessor. Never
-            # upgrade a TailRemote installation to test a Touch release.
-            $firstTouch = $env:BASE_SHA -eq 'edd5f4c85eb1ddf5a6dc7f1a5a5fe624005ede19' -and
-              $version -eq '3.0.3' -and (Test-Path 'windows/Identity.h')
-            if (!$firstTouch) {
+            # Branding retains 3.0.3 only on the accepted baseline. Require
+            # a verified same-version repair in addition to N -> N+1.
+            if ($env:BASE_SHA -eq '7a1b3442529a489826e64a9d9610fd445e1f068a' -and
+                $env:GITHUB_HEAD_REF -eq 'refactor/tailremote-touch-branding' -and $version -eq '3.0.3') {
+              $prior = 'phase3/TailRemoteTouch-3.0.3-windows-x64-setup.exe'
+              if ((Get-FileHash $prior -Algorithm SHA256).Hash -ne 'BE2C3A0555B16F7A749C1CDC1F204783CFA661C770BDFFC05154CE80E7120E9D') {
+                throw 'Wrong Phase 3 installer'
+              }
+              $repairArgs.PriorBrand = $prior
+            } else {
               git diff --quiet $env:BASE_SHA HEAD -- windows web shared tailrtc `
                 scripts/viewer.cmake scripts/minify-web.py scripts/stamp-web.py tools/release.ps1 `
                 ':!windows/README.md' ':!tailrtc/README.md' ':!tailrtc/scripts/build_mbedtls_min.sh'
@@ -311,7 +327,12 @@ jobs:
             [IO.File]::WriteAllBytes("$PWD/VERSION", $original)
           }
           $previous = Join-Path $fixture "TailRemoteTouch-$base-windows-x64-setup.exe"
-          ./tests/windows/test_upgrade.ps1 -N $previous -N1 $candidate -SkipConnection -Uninstall
+          try {
+            ./tests/windows/test_upgrade.ps1 -N $previous -N1 $candidate -SkipConnection -Uninstall @repairArgs
+          } catch {
+            Write-Host "::error::Upgrade test $($_.Exception.Message -replace '[\r\n]+', ' ')"
+            throw
+          }
 
   coexistence:
     name: Windows side-by-side installation
