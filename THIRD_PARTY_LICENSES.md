@@ -1,6 +1,6 @@
 # Third-Party Licenses
 
-TailRemote Touch is an independently maintained fork of [TailRemote by Lewis Orton and contributors](https://github.com/LewisOrton/tailremote). The Windows identity and product branding were modified on 2026-12-22. [Fork source](https://github.com/sillyjade83/tailremote/tree/custom-ui).
+TailRemote Touch is an independently maintained fork of [TailRemote by Lewis Orton and contributors](https://github.com/LewisOrton/tailremote). The Windows identity and product branding were modified on 2026-12-22. [Fork source](https://github.com/sillyjade83/tailremote-touch/tree/main).
 
 TailRemote is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** (see [LICENSE](LICENSE)).
 

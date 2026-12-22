@@ -138,6 +138,8 @@ files = [
     for fn in sorted(fs)
 ]
 
+# Keep archive identity independent of checkout and staging timestamps.
+files.sort(key=lambda pair: pair[1])
 zopfli_raw = None
 try:
     import zopfli.zlib as _zz
@@ -152,14 +154,15 @@ except Exception:
 if zopfli_raw is None:
     with zipfile.ZipFile(dst, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for full, arc in files:
-            z.write(full, arc)
+            with open(full, "rb") as f:
+                z.writestr(zipfile.ZipInfo(arc), f.read(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
 else:
     entries = []
     with open(dst, "wb") as out:
         for full, arc in files:
             with open(full, "rb") as f:
                 data = f.read()
-            zi = zipfile.ZipInfo.from_file(full, arc)
+            zi = zipfile.ZipInfo(arc)
             zi.compress_type = zipfile.ZIP_DEFLATED
             zi.CRC = zlib.crc32(data) & 0xFFFFFFFF
             zi.file_size = len(data)

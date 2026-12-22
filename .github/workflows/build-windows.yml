@@ -210,6 +210,9 @@ jobs:
           if ($viewer.version -ne $version -or !(Select-String -Quiet -SimpleMatch $link "$web\index.html")) {
             throw 'Viewer version or corresponding source link mismatch'
           }
+          if (!(Select-String -Quiet -SimpleMatch $link "$web\..\THIRD_PARTY_LICENSES.md")) {
+            throw 'Packaged notices do not point to the build source'
+          }
           Write-Host "::notice::Unsigned test build $version @ $env:TRT_SOURCE_SHA viewer $($viewer.build)"
           Get-Content dist/SHA256SUMS.txt | ForEach-Object { Write-Host "::notice::$_" }
 

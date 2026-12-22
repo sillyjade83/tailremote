@@ -47,6 +47,12 @@ foreach($doc in @('LICENSE','THIRD_PARTY_LICENSES.md')){
     if(Test-Path -LiteralPath $docPath){Copy-Item -LiteralPath $docPath -Destination $out -Force}
 }
 $notices = "$out/THIRD_PARTY_LICENSES.md"
+$sourceSha = if ($env:TRT_SOURCE_SHA) { $env:TRT_SOURCE_SHA } else { $env:GITHUB_SHA }
+if ($sourceSha -cmatch '^[a-f0-9]{40}$' -and $env:GITHUB_REPOSITORY -match '^[\w-]+/[\w.-]+$') {
+    $source = "https://github.com/$env:GITHUB_REPOSITORY/tree/$sourceSha"
+    $text = [IO.File]::ReadAllText($notices).Replace('https://github.com/sillyjade83/tailremote-touch/tree/main', $source)
+    [IO.File]::WriteAllText($notices, $text, [Text.UTF8Encoding]::new($false))
+}
 Add-Content -Encoding utf8 $notices "`n### Mbed TLS 3.6.4`n"
 Get-Content -Raw "$root/licenses/mbedtls-3.6.4.txt" | Add-Content -Encoding utf8 $notices
 Add-Content -Encoding utf8 $notices "`n### libaom`n"
