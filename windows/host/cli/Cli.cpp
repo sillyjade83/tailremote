@@ -69,10 +69,9 @@ HttpResult localApi(const wchar_t* method, const wchar_t* path, const std::strin
     if (!req) { res.winHttpError = GetLastError(); return res; }
     DWORD redirects = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
     WinHttpSetOption(req, WINHTTP_OPTION_REDIRECT_POLICY, &redirects, sizeof(redirects));
-    const wchar_t* headers = body.empty()
-        ? L"Origin: http://127.0.0.1:17583\r\n"
-        : L"Origin: http://127.0.0.1:17583\r\nContent-Type: application/json\r\n";
-    if (!WinHttpSendRequest(req, headers, -1,
+    std::wstring headers = L"Origin: http://127.0.0.1:" + std::to_wstring(tv::identity::controlPort) + L"\r\n";
+    if (!body.empty()) headers += L"Content-Type: application/json\r\n";
+    if (!WinHttpSendRequest(req, headers.c_str(), -1,
                             body.empty() ? nullptr : const_cast<char*>(body.data()),
                             DWORD(body.size()), DWORD(body.size()), 0) ||
         !WinHttpReceiveResponse(req, nullptr)) {

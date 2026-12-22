@@ -51,7 +51,10 @@ void ensureSharedMachineDirAcl(const std::wstring& dir) {
 }
 
 std::wstring resolveSettingsPath() {
-    return knownFolderPath(FOLDERID_ProgramData);
+    auto path = knownFolderPath(FOLDERID_ProgramData);
+    // A junction to a legacy installation is not a migration request.
+    if (path.empty() || fs::isReparsePoint(fs::parentPath(path)) || fs::isReparsePoint(path)) return {};
+    return path;
 }
 
 std::string readFileBytes(const std::wstring& path) {
@@ -97,17 +100,21 @@ bool update(const std::function<void(MutJsonVal)>& mutate, std::string* err) {
     }
     auto parent = fs::parentPath(path);
     bool created = false;
-    fs::createDirectories(parent, &created);
+    if (!fs::createDirectories(parent, &created) || fs::isReparsePoint(parent)) {
+        if (err) *err = "Could not create settings directory";
+        return false;
+    }
     if (created || isRunningAsSystem()) {
         ensureSharedMachineDirAcl(parent);
     }
     auto doc = MutJsonDoc::parseObjectOrEmpty(readFileBytes(path));
     mutate(doc.root());
-    std::wstring tmp = path + L"." + std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(GetCurrentThreadId()) + L".tmp";
+    std::wstring tmp = path + L"." + std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(GetCurrentThreadId()) +
+                       L"." + std::to_wstring(GetTickCount64()) + L".tmp";
     {
         std::string payload = doc.dump(true);
         payload.push_back('\n');
-        HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (f == INVALID_HANDLE_VALUE) {
             if (err) *err = "Could not write settings file";
             return false;
