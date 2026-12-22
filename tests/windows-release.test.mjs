@@ -15,39 +15,45 @@ function fixture(t) {
   const cwd = mkdtempSync(join(tmpdir(), 'tailremote-packages-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const run = (...args) => spawnSync(process.execPath, [generator, '--version', version,
-    '--repo', 'test/host', '--artifacts-dir', '.', '--aliases-dir', 'latest', ...args],
-    { cwd, encoding: 'utf8', env: { ...process.env, R2_RELEASE_BASE: '' } });
+    '--repo', 'test/host', '--artifacts-dir', '.', ...args],
+    { cwd, encoding: 'utf8' });
   return { cwd, run };
 }
 
-test('release metadata hashes only the two versioned Windows artifacts and their aliases', t => {
+test('test manifests bind both packages to HEAD without download URLs', t => {
   const { cwd, run } = fixture(t);
   for (const suffix of suffixes) writeFileSync(join(cwd, `TailRemoteTouch-${version}-${suffix}`), suffix);
-  writeFileSync(join(cwd, 'TailRemoteTouch-other.zip'), 'ignore');
-  const result = run('--notes', 'Test notes');
+  const result = run();
   assert.equal(result.status, 0, result.stderr);
-  const manifest = JSON.parse(readFileSync(join(cwd, 'latest.json')));
+  const raw = readFileSync(join(cwd, 'latest.json'));
+  const manifest = JSON.parse(raw);
   assert.equal(manifest.product, 'TailRemoteTouch');
   assert.equal(manifest.version, version);
-  assert.equal(manifest.notes, 'Test notes');
+  assert.equal(manifest.status, 'test');
+  assert.equal(manifest.source.repository, 'test/host');
+  assert.equal(manifest.source.commit, spawnSync('git', ['rev-parse', 'HEAD'], {encoding:'utf8'}).stdout.trim());
   assert.deepEqual(Object.keys(manifest.platforms).sort(), ['windows-x64', 'windows-x64-setup']);
+  const hash = data => createHash('sha256').update(data).digest('hex');
   const sums = suffixes.map(suffix => {
-    const alias = `TailRemoteTouch-${suffix}`;
     const filename = `TailRemoteTouch-${version}-${suffix}`;
-    const sha256 = createHash('sha256').update(suffix).digest('hex');
-    const key = suffix.replace(/\.(exe|zip)$/, '');
-    assert.deepEqual(manifest.platforms[key], {
-      version, sha256, urls: [`https://github.com/test/host/releases/download/v${version}/${filename}`],
+    const sha256 = hash(suffix);
+    assert.deepEqual(manifest.platforms[suffix.split('.')[0]], {
+      version, filename, size: suffix.length, sha256, urls: [],
     });
-    assert.equal(readFileSync(join(cwd, 'latest', alias), 'utf8'), suffix);
-    assert.equal(readFileSync(join(cwd, 'latest', alias + '.sha256'), 'utf8'), `${sha256}  ${alias}\n`);
     return `${sha256}  ${filename}\n`;
   });
-  assert.equal(readFileSync(join(cwd, 'SHA256SUMS.txt'), 'utf8'), sums.join(''));
-  assert.equal(run('--r2-base', 'https://example.org/downloads/').status, 0);
-  const mirrored = JSON.parse(readFileSync(join(cwd, 'latest.json')));
-  assert.equal(mirrored.platforms['windows-x64'].urls[1],
-    `https://example.org/downloads/v${version}/TailRemoteTouch-${version}-windows-x64.zip`);
+  assert.equal(readFileSync(join(cwd, 'SHA256SUMS.txt'), 'utf8'),
+    sums.join('') + `${hash(raw)}  latest.json\n`);
+  assert.equal(run('--verify').status, 0);
+  assert.notEqual(run('--production').status, 0);
+  assert.notEqual(run('--version', '0.0.0').status, 0);
+  for (const path of ['latest.json', 'SHA256SUMS.txt', ...suffixes.map(s => `TailRemoteTouch-${version}-${s}`)]) {
+    const file = join(cwd, path);
+    const bytes = readFileSync(file);
+    writeFileSync(file, 'tampered');
+    assert.notEqual(run('--verify').status, 0);
+    writeFileSync(file, bytes);
+  }
 });
 
 for (const suffix of suffixes) {
@@ -76,11 +82,10 @@ test('CI metadata follows a renamed repository and fails closed without a target
   const { cwd } = fixture(t);
   for (const suffix of suffixes) writeFileSync(join(cwd, `TailRemoteTouch-${version}-${suffix}`), suffix);
   const run = repo => spawnSync(process.execPath, [generator, '--version', version, '--artifacts-dir', '.'],
-    { cwd, encoding: 'utf8', env: { ...process.env, GITHUB_REPOSITORY: repo, R2_RELEASE_BASE: '' } });
+    { cwd, encoding: 'utf8', env: { ...process.env, GITHUB_REPOSITORY: repo } });
   assert.notEqual(run('').status, 0);
   assert.equal(run('example/tailremote-touch').status, 0);
   const manifest = JSON.parse(readFileSync(join(cwd, 'latest.json')));
-  for (const platform of Object.values(manifest.platforms)) {
-    assert.ok(platform.urls[0].startsWith('https://github.com/example/tailremote-touch/releases/'));
-  }
+  assert.equal(manifest.source.repository, 'example/tailremote-touch');
+  assert.notEqual(run('invalid/repo/../path').status, 0);
 });

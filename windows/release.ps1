@@ -88,7 +88,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $out 'Web') -Destination (Join-Path $bundle 'Web') -Recurse -Force
     $identity = Get-Content -Raw (Join-Path $bundle 'Web\version.json') | ConvertFrom-Json
     if ($identity.version -ne $expectedVer -or $identity.channel -ne 'custom-ui' -or !$identity.build) {
-        throw 'Staged Web identity does not match the requested custom-ui release.'
+        throw 'Staged Web identity does not match the requested TailRemote Touch version.'
     }
     $stagedIcon180 = Join-Path $bundle 'Web\icon-180.png'
     if (Test-Path -LiteralPath $stagedIcon180) { Remove-Item -LiteralPath $stagedIcon180 -Force }
@@ -188,6 +188,12 @@ else:
         out.write(struct.pack("<4sHHHHIIH", b"PK\x05\x06", 0, 0, len(entries), len(entries), cd_size, cd_offset, 0))
 
 with zipfile.ZipFile(dst) as z:
+    if sorted(z.namelist()) != sorted(name for _, name in files):
+        raise RuntimeError("ZIP file list differs from staged files")
+    for path, name in files:
+        with open(path, "rb") as f:
+            if z.read(name) != f.read():
+                raise RuntimeError(f"Incorrect ZIP content: {name}")
     bad = z.testzip()
     if bad is not None:
         raise RuntimeError(f"ZIP integrity check failed on {bad}")
@@ -322,6 +328,13 @@ with open(dst_path, "wb") as f:
         Move-Item -LiteralPath $setupStage -Destination $setupPath -Force
         Write-Output $setupPath
     }
+
+    if (!$setupPath -or !(Test-Path -LiteralPath $setupPath)) { throw 'Missing setup package' }
+    $metadata = @("$root/scripts/generate-latest-json.mjs", '--version', $Version, '--artifacts-dir', $OutputDir)
+    & node @metadata
+    if ($LASTEXITCODE) { throw 'Cannot generate test package metadata' }
+    & node @metadata --verify
+    if ($LASTEXITCODE) { throw 'Test package metadata verification failed' }
 
     $binBytes = (Get-Item -LiteralPath (Join-Path $bundle 'TailRemoteTouch.exe')).Length
     $webBytes = ((Get-ChildItem -LiteralPath (Join-Path $bundle 'Web') -File -Recurse | Measure-Object -Property Length -Sum).Sum)
