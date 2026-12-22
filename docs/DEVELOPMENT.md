@@ -35,11 +35,11 @@ Run this in a clean workspace after packaging. It writes local files without sig
 
 ```powershell
 $version = (Get-Content VERSION -Raw).Trim()
-node scripts/generate-latest-json.mjs --version $version --artifacts-dir dist --aliases-dir dist/latest --output dist/latest.json
+node scripts/generate-latest-json.mjs --version $version --repo sillyjade83/tailremote --artifacts-dir dist --aliases-dir dist/latest --output dist/latest.json
 Get-FileHash dist/TailRemoteTouch-*.exe, dist/TailRemoteTouch-*.zip -Algorithm SHA256
 Get-Content dist/SHA256SUMS.txt
 ```
 
-The manifest requires both `TailRemoteTouch-<version>-windows-x64-setup.exe` and `TailRemoteTouch-<version>-windows-x64.zip`. The keys are `windows-x64-setup` and `windows-x64`. The alias directory includes individual checksums. Use `--repo owner/repo` to specify a different GitHub origin. A second download URL is included only with an explicit `--r2-base` or `R2_RELEASE_BASE`.
+The manifest requires both `TailRemoteTouch-<version>-windows-x64-setup.exe` and `TailRemoteTouch-<version>-windows-x64.zip`. The keys are `windows-x64-setup` and `windows-x64`. The alias directory includes individual checksums. Supply `--repo owner/repo` outside Actions. CI defaults to `GITHUB_REPOSITORY`. A second download URL is included only with an explicit `--r2-base` or `R2_RELEASE_BASE`.
 
 The [manual release workflow](../.github/workflows/release.yml) requires SignPath credentials even for test signing. Only the release-signing policy can enter publication. It generates checksums and the manifest from signed packages. Cloudflare deployment defaults to off and requires separate configuration. The Windows host's upstream application update feed stays disabled. [Viewer refresh](viewer-updates.md) operates independently.

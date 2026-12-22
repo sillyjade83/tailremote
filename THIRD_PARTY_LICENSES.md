@@ -1,8 +1,10 @@
 # Third-Party Licenses
 
+TailRemote Touch is an independently maintained fork of [TailRemote by Lewis Orton and contributors](https://github.com/LewisOrton/tailremote). The Windows identity and product branding were modified on 2026-12-22. [Fork source](https://github.com/sillyjade83/tailremote/tree/custom-ui).
+
 TailRemote is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** (see [LICENSE](LICENSE)).
 
-TailRemote links against the following third-party open-source libraries:
+TailRemote Touch links against the following third-party open-source libraries:
 
 | Component | Platform | License | Source |
 |---|---|---|---|
@@ -10,6 +12,8 @@ TailRemote links against the following third-party open-source libraries:
 | **libaom** | Windows | BSD-2-Clause and AOM patent license | https://aomedia.googlesource.com/aom/ |
 
 The Windows build appends the libaom notices supplied by vcpkg to this file in the distribution.
+
+The distribution includes the Mbed TLS 3.6.4 license text from [the pinned source](https://github.com/Mbed-TLS/mbedtls/blob/mbedtls-3.6.4/LICENSE).
 
 ### Optional Runtime Downloads (Not Bundled)
 

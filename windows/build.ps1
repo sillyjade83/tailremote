@@ -46,6 +46,10 @@ foreach($doc in @('LICENSE','THIRD_PARTY_LICENSES.md')){
     $docPath=Join-Path $root $doc
     if(Test-Path -LiteralPath $docPath){Copy-Item -LiteralPath $docPath -Destination $out -Force}
 }
+$notices = "$out/THIRD_PARTY_LICENSES.md"
+Add-Content -Encoding utf8 $notices "`n### Mbed TLS 3.6.4`n"
+Get-Content -Raw "$root/licenses/mbedtls-3.6.4.txt" | Add-Content -Encoding utf8 $notices
+Add-Content -Encoding utf8 $notices "`n### libaom`n"
 Get-Content -Raw "$aomRoot/share/aom/copyright" |
     Add-Content -Encoding utf8 "$out/THIRD_PARTY_LICENSES.md"
 Write-Output $out
