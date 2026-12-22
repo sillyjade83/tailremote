@@ -348,7 +348,9 @@ jobs:
           if ($version -eq $base) {
             # Workflow-only changes still exercise real upgrade, repair and rollback.
             # Reject same-version changes to the host, viewer and their build inputs.
-            git diff --quiet $env:BASE_SHA HEAD -- windows web shared tailrtc scripts/viewer.cmake scripts/minify-web.py scripts/stamp-web.py tools/release.ps1 ':!tailrtc/scripts/build_mbedtls_min.sh'
+            git diff --quiet $env:BASE_SHA HEAD -- windows web shared tailrtc `
+              scripts/viewer.cmake scripts/minify-web.py scripts/stamp-web.py tools/release.ps1 `
+              ':!windows/README.md' ':!tailrtc/README.md' ':!tailrtc/scripts/build_mbedtls_min.sh'
             if ($LASTEXITCODE -ne 0) { throw 'Bump VERSION before shipping installer changes.' }
             $v = [version]$version
             if ($v.Build -eq 0) { throw 'No previous patch for the upgrade fixture.' }
