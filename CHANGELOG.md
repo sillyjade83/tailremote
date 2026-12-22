@@ -1,7 +1,19 @@
 # Changelog
 
-The historical entries below describe upstream TailRemote. TailRemote Touch is an independent fork. The Windows identity and branding changes of 2026-12-22 are development changes at 3.0.3, without a public release.
-Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
+## v3.1.0 (draft)
+
+### Highlights
+
+- TailRemote Touch builds a Windows x64 host with a cross-platform web viewer and PWA. The 3.0.3 touch, keyboard, alignment and H.264/AV1 controls carry forward.
+- The independent Touch installer, service, CLI, registry, IPC, settings and firewall identities allow separate installation alongside the original host. Credentials are never imported automatically.
+- The viewer, tray, setup and localized help identify the fork. Source and license links accompany the packages.
+- The Windows installer and portable ZIP share a version, SHA-256 checklist and Windows-only manifest. Host auto-update remains disabled. Browser refresh still checks the connected host.
+
+### Installation
+
+Upgrade the Phase 4 Touch build in place. Older builds using the original TailRemote identity require a separate installation. Preserve access to the original host until the new connection has been tested.
+
+## Upstream TailRemote history
 
 ## v2.1.0 (2026-12-15)
 

@@ -1,9 +1,11 @@
-# Updating the custom-ui viewer
+# Updating the TailRemote Touch viewer
+
+The wire channel `custom-ui` is retained so existing 3.0.3 viewers recognize newer versions. The product branch is `main`.
 
 ## Restoring a device that shows the original controls
 
 1. Check `/version.json` at the exact scheme, host and port used by the phone. Expect JSON containing `channel` equal to `custom-ui`, a semantic `version` and a 16-digit hexadecimal `build`. Compare with **Stream** in the viewer. A missing endpoint can mean an older host or a deployment pointing at raw sources.
-2. If the native installer already replaced the fork, deploy the complete corrected **custom-ui** host package once. Keep the matching executable and Web directory together. A browser cannot undo a native install. The fork has no trusted automatic host release feed. The upstream Windows driver catalog remains available.
+2. If the native installer already replaced the fork, deploy the complete corrected **TailRemote Touch** host package once. Keep the matching executable and Web directory together. A browser cannot undo a native install. The fork has no trusted automatic host release feed. The optional driver uses a separate pinned package.
 3. Return to the viewer online. Reopen an old document if needed. Newly built viewers check on startup, focus, foregrounding, page restoration and every minute while visible. Accept **Refresh viewer** when offered. The old update panel can replace a pre-fix host, so deploy the corrected host first.
 4. Confirm the version and build in **Stream** and in the startup console. A changed hash alone has no release ordering. Increase the semantic version in [VERSION](../VERSION) for each deployment that should prompt users.
 

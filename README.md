@@ -4,7 +4,7 @@ Control a Windows PC from a phone, tablet or desktop browser. TailRemote Touch i
 
 [繁體中文](docs/i18n/README.zh-TW.md) · [简体中文](docs/i18n/README.zh-CN.md) · [日本語](docs/i18n/README.ja.md) · [한국어](docs/i18n/README.ko.md) · [Deutsch](docs/i18n/README.de.md) · [Français](docs/i18n/README.fr.md) · [Español](docs/i18n/README.es.md) · [Português](docs/i18n/README.pt.md)
 
-**Status** — 3.0.3 development builds for testing. No public Touch release is offered here. The Windows host does not install upstream application updates. Inherited icons are temporary.
+**Status** — 3.1.0 development builds for testing. No public Touch release is offered here. The Windows host does not install upstream application updates. Inherited icons are temporary.
 
 | Component | Supported platform |
 |---|---|
@@ -15,7 +15,7 @@ Control a Windows PC from a phone, tablet or desktop browser. TailRemote Touch i
 ## Connect to your PC
 
 1. Build the [Windows packages](#build-from-source) or obtain a trusted test package built from this fork. Verify its SHA-256 against the corresponding CI run. Test packages are unsigned.
-2. Run `TailRemoteTouch-3.0.3-windows-x64-setup.exe` with administrator approval. For portable use, extract the entire ZIP and run `TailRemoteTouch.exe` beside its `Web` folder in the signed-in session.
+2. Run `TailRemoteTouch-3.1.0-windows-x64-setup.exe` with administrator approval. For portable use, extract the entire ZIP and run `TailRemoteTouch.exe` beside its `Web` folder in the signed-in session.
 3. Open **TailRemote Touch** in the tray. Choose a connection method below, then open the displayed URL on your other device or scan the QR code. Keep access links private.
 4. In the viewer, select a display. Choose **Touch** to act directly on the screen or **Trackpad** to move a relative pointer.
 
@@ -37,7 +37,7 @@ See [input details](docs/input.md), [video diagnostics](docs/video-quality.md) a
 
 ## Build from source
 
-Use the `custom-ui` branch for accepted changes. For a test build, check out the exact reviewed commit. Use x64 PowerShell on Windows with Visual Studio 2022 C++ Build Tools, Windows SDK, CMake, Python 3 and vcpkg. See [Windows setup](windows/README.md) for prerequisites and offline builds.
+Target `main` for product changes. See [branch policy, release gates and recovery](docs/release.md). For a test build, check out the exact reviewed commit. Use x64 PowerShell on Windows with Visual Studio 2022 C++ Build Tools, Windows SDK, CMake, Python 3, Node.js 22+, Git and vcpkg. See [Windows setup](windows/README.md) for prerequisites and offline builds.
 
 ```powershell
 .\windows\build.ps1 -Architecture x64 -UnitTests -HttpTests
