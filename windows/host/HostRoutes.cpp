@@ -1,3 +1,4 @@
+#include "../Identity.h"
 #include "HostInternal.h"
 #include "DisplayModes.h"
 #include "Service.h"
@@ -194,6 +195,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, const bool& test,
         }
         auto doc = MutJsonDoc::object();
         doc.root().set("service", "tailremote")
+                  .set("product", identity::product)
                   .set("name", deviceName())
                   .set("deviceType", deviceType())
                   .set("viewing", viewing);

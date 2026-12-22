@@ -28,11 +28,11 @@
 
 [Windows x64](../../windows/README.md) · [EXE / ZIP](../DEVELOPMENT.md) · [GitHub Actions](https://github.com/sillyjade83/tailremote/actions/workflows/build-windows.yml?query=branch%3Acustom-ui)
 
-1. 제어할 PC에 Windows 설치 프로그램을 실행하거나 휴대용 ZIP 파일의 압축을 풀고 다음 파일을 실행하세요. `TailRemote.exe`
+1. 제어할 PC에 Windows 설치 프로그램을 실행하거나 휴대용 ZIP 파일의 압축을 풀고 다음 파일을 실행하세요. `TailRemoteTouch.exe`
 2. **HTTPS Certificates 활성화** - [Tailscale 관리 콘솔](https://login.tailscale.com/admin/dns)에서 HTTPS 인증서를 켜거나, 로컬 LAN, Headscale, NetBird, ZeroTier, 자체 WireGuard용 **LAN / VPN** 모드로 전환하세요.
-3. **연결** - 아무 브라우저에서 `https://<your-machine>.ts.net:7443`을 열거나 TailRemote 창의 QR 코드를 스캔하세요. TailRemote 뷰어 앱은 필요 없습니다(Tailscale 모드에서는 기기가 tailnet에 연결되어 있어야 하며 LAN / VPN 모드에서는 바로 열 수 있습니다).
+3. **연결** - 아무 브라우저에서 `https://<your-machine>.ts.net:7453`을 열거나 TailRemote 창의 QR 코드를 스캔하세요. TailRemote 뷰어 앱은 필요 없습니다(Tailscale 모드에서는 기기가 tailnet에 연결되어 있어야 하며 LAN / VPN 모드에서는 바로 열 수 있습니다).
 
-> **엄격한 Tailscale 권한 / 방화벽 환경:** 웹 UI는 `tcp:7443`을, WebRTC 미디어는 임시 P2P UDP(`udp:*`)를 사용합니다. ICE가 `checking`에서 멈추지 않도록 뷰어에서 호스트로의 두 통신을 모두 허용하세요.
+> **엄격한 Tailscale 권한 / 방화벽 환경:** 웹 UI는 `tcp:7453`을, WebRTC 미디어는 임시 P2P UDP(`udp:*`)를 사용합니다. ICE가 `checking`에서 멈추지 않도록 뷰어에서 호스트로의 두 통신을 모두 허용하세요.
 
 <br />
 
@@ -61,10 +61,10 @@ Windows x64 → H.264 (Media Foundation) / AV1 (libaom) + Opus → [TailRTC](../
 [SKILL.md](../../SKILL.md)
 
 ```powershell
-tailremote start
-tailremote status
-tailremote wake <peer|mac>
-tailremote stop
+tailremote-touch start
+tailremote-touch status
+tailremote-touch wake <peer|mac>
+tailremote-touch stop
 ```
 
 <details>
@@ -80,7 +80,7 @@ tailremote stop
 
 ## 철학 및 로드맵
 
-TailRemote는 클린룸 방식으로 유지되는 **명확한 방향성을 가진 오픈소스(오픈 컨트리뷰션이 아닌) 프로젝트**이므로, 외부 Pull Request와 코드 패치 또는 구현 제안은 필요하지 않으며 받지 않습니다(외부 PR은 자동으로 닫힙니다). 재현 단계가 포함된 명확한 버그 리포트, 테스트 케이스, `tailremote status`를 포함한 실제 환경 진단 정보, 기능 및 설계 방향 제안을 [Issue](https://github.com/LewisOrton/tailremote/issues)로 남겨 주시면 큰 도움이 됩니다.
+TailRemote는 클린룸 방식으로 유지되는 **명확한 방향성을 가진 오픈소스(오픈 컨트리뷰션이 아닌) 프로젝트**이므로, 외부 Pull Request와 코드 패치 또는 구현 제안은 필요하지 않으며 받지 않습니다(외부 PR은 자동으로 닫힙니다). 재현 단계가 포함된 명확한 버그 리포트, 테스트 케이스, `tailremote-touch status`를 포함한 실제 환경 진단 정보, 기능 및 설계 방향 제안을 [Issue](https://github.com/LewisOrton/tailremote/issues)로 남겨 주시면 큰 도움이 됩니다.
 
 <br />
 

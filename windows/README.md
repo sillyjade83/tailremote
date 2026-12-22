@@ -1,12 +1,14 @@
 # Windows host
 
-Install via the single-file `TailRemote-windows-x64-setup.exe` installer (or extract the portable `.zip` and run `TailRemote.exe` in the signed-in desktop session). Install Tailscale, connect it to the tailnet and enable HTTPS (or switch to LAN / VPN mode). The native Win32 panel uses the Windows system libraries. The tray menu opens the panel or quits the host. Use the HTTPS address shown in the panel on another tailnet device.
+Read the [side-by-side and migration guide](../docs/windows-identity.md) before installation. Upgrade only existing Touch installations.
+
+Install via the single-file `TailRemoteTouch-<version>-windows-x64-setup.exe` installer (or extract the portable `.zip` and run `TailRemoteTouch.exe` in the signed-in desktop session). Install Tailscale, connect it to the tailnet and enable HTTPS (or switch to LAN / VPN mode). The native Win32 panel uses the Windows system libraries. The tray menu opens the panel or quits the host. Use the HTTPS address shown in the panel on another tailnet device.
 
 ## Command-line build
 
 See [viewer updates and recovery](../docs/viewer-updates.md) for custom-ui deployment and version checks.
 
-Use PowerShell, Python 3, CMake 3.24+, Visual Studio 2022 C++ Build Tools with the target architecture and a recent Windows 10/11 SDK. Install vcpkg with `vcpkg.exe` on PATH. The script installs `aom:x64-windows-static` into the build cache. For offline builds set `TAILREMOTE_AOM_ROOT` to an installed x64-windows-static prefix containing libaom headers, library and share/aom/copyright. The IDE is optional. The build script verifies downloaded SDKs and headers and writes intermediate files under LocalAppData/TailRemoteBuild.
+Use PowerShell, Python 3, CMake 3.24+, Visual Studio 2022 C++ Build Tools with the target architecture and a recent Windows 10/11 SDK. Install vcpkg with `vcpkg.exe` on PATH. The script installs `aom:x64-windows-static` into the build cache. For offline builds set `TAILREMOTE_AOM_ROOT` to an installed x64-windows-static prefix containing libaom headers, library and share/aom/copyright. The IDE is optional. The build script verifies downloaded SDKs and headers and writes intermediate files under LocalAppData/TailRemoteTouchBuild.
 
 ```powershell
 .\windows\build.ps1 -Architecture x64
@@ -46,7 +48,7 @@ Pass `-UnitTests` (or `-Tests`) when building to compile the Windows CTest unit 
 
 ```powershell
 .\windows\build.ps1 -Architecture x64 -UnitTests
-ctest --test-dir "$env:LOCALAPPDATA\TailRemoteBuild\build-x64" -C Release --output-on-failure
+ctest --test-dir "$env:LOCALAPPDATA\TailRemoteTouchBuild\build-x64" -C Release --output-on-failure
 ```
 
 Pass `-HttpTests` to build `tailremote-http-test.exe` for the raw TCP HTTP contract suite in `tests/windows/test_http_contract.py`.
@@ -57,9 +59,9 @@ To run the native Win32 panel UI smoke test in an interactive Windows session, r
 
 Use x64 PowerShell at the repository root with the build prerequisites above. Put esbuild on PATH for the smaller viewer bundle. The custom EXE bootstrapper extracts the host and runs its setup UI. Setup asks for UAC approval for machine changes. Run silent commands from an elevated shell for unattended deployment.
 
-1. Before upgrading, run `./tools/check-installed.ps1` on the target PC. Compare the output with `kAppKey`, `kUninstKey`, `defaultInstallDir` and `ServiceState::inspect` in `installer/InstallerCore.cpp`. Expect one HKLM entry under `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\TailRemote`. Its directory should match `HKLM\SOFTWARE\TailRemote\InstallLocation` and the path in the `TailRemote` service command `"<dir>\TailRemote.exe" --service`. The default is `%ProgramFiles%\TailRemote`. The stock service uses LocalSystem. There is no generated MSI identity. Investigate other keys or paths before replacing a different distribution.
+1. Before upgrading, run `./tools/check-installed.ps1` on the target PC. Compare the output with `kAppKey`, `kUninstKey`, `defaultInstallDir` and `ServiceState::inspect` in `installer/InstallerCore.cpp`. Expect one HKLM entry under `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\TailRemoteTouch`. Its directory should match `HKLM\SOFTWARE\TailRemoteTouch\InstallLocation` and the path in the `TailRemoteTouch` service command `"<dir>\TailRemoteTouch.exe" --service`. The default is `%ProgramFiles%\TailRemote Touch`. The stock service uses LocalSystem. There is no generated MSI identity. Investigate other keys or paths before replacing a different distribution.
 2. Build the checked-in release with `./tools/release.ps1 -ReuseVersion`. For the next release run `./tools/release.ps1` to increment the patch, or use `-Version X.Y.Z` to specify a higher release. Each field is 0–65535. Keep the resulting root `VERSION` with the source. This value feeds Windows version resources, setup, Installed apps and the stamped viewer. Build hashes identify viewer content within a release. Give changed releases a higher number. Reserve the same version for repair.
-3. Use the successful build's `dist/TailRemote-<version>-windows-x64-setup.exe`. The build directory only contains an empty bootstrapper. If packaging fails the wrapper restores VERSION. Discard failed artifacts. Packaging reports the binary, web assets and installer sizes for reference. There is no installer size limit. Local releases are unsigned by default. Setting `SIGN_THUMBPRINT` selects an installed certificate for signtool signing and verification. Inspect the final signature with `./tools/check-installed.ps1 -Setup <path>`.
+3. Use the successful build's `dist/TailRemoteTouch-<version>-windows-x64-setup.exe`. The build directory only contains an empty bootstrapper. If packaging fails the wrapper restores VERSION. Discard failed artifacts. Packaging reports the binary, web assets and installer sizes for reference. There is no installer size limit. Local releases are unsigned by default. Setting `SIGN_THUMBPRINT` selects an installed certificate for signtool signing and verification. Inspect the final signature with `./tools/check-installed.ps1 -Setup <path>`.
 4. Launch the new package directly over the existing installation. The service restart disconnects current viewers. Reconnect after setup. Verify both LAN and Tailscale access, the same credentials, the viewer version, and the service account, start mode and recovery actions. Retire installers predating the downgrade check since they cannot enforce it.
 
 For unattended installation, set `$setup` to the full setup path and use the following commands.
@@ -74,13 +76,13 @@ $p.ExitCode
 
 ### File ownership and recovery
 
-Setup stages and verifies the package before stopping the service. It swaps files on the same volume, replaces the dedicated `Web` tree in full and retires obsolete manifest entries. The reserved package names are `TailRemote.exe`, `tailremote.com`, `LICENSE`, `THIRD_PARTY_LICENSES.md`, legacy `Uninstall.exe` and `install-manifest.txt`. Keep custom files outside Web. Unlisted files outside these paths are preserved. One TCP and one UDP rule serve the same executable. Setup creates no scheduled task.
+Setup stages and verifies the package before stopping the service. It swaps files on the same volume, replaces the dedicated `Web` tree in full and retires obsolete manifest entries. The reserved package names are `TailRemoteTouch.exe`, `tailremote-touch.com`, `LICENSE`, `THIRD_PARTY_LICENSES.md`, legacy `Uninstall.exe` and `install-manifest.txt`. Keep custom files outside Web. Unlisted files outside these paths are preserved. One TCP and one UDP rule serve the same executable. Setup creates no scheduled task.
 
 For a failed move, registration, firewall setup or service start, setup reverses the moves, restores registration values and attempts to resume the previous service. Locks get bounded retries and Restart Manager reports blocking PIDs when available. Close the indicated application and retry. Rollback covers detected errors. Sudden power loss or forced termination can interrupt it. If restoration fails, retain the reported `.setup-*\old` backup for recovery. Avoid deleting this directory until recovery is complete.
 
-Host settings and authentication data stay in `%ProgramData%\TailRemote\settings.json` with the existing LocalAppData fallback. The schema is unchanged. Panel preferences remain under HKCU, service diagnostics under `HKLM\SOFTWARE\TailRemote\ServiceDiag` and Windows Application events. Setup leaves certificates, Tailscale state and logs alone.
+Host settings and authentication data stay in `%ProgramData%\TailRemoteTouch\settings.json` without importing legacy user data. The schema is unchanged. Panel preferences remain under HKCU, service diagnostics under `HKLM\SOFTWARE\TailRemoteTouch\ServiceDiag` and Windows Application events. Setup leaves certificates, Tailscale state and logs alone.
 
-Uninstall through Installed apps. The default answer keeps data. Yes deletes only the machine settings file and the uninstalling administrator's legacy `%LOCALAPPDATA%\TailRemote\settings.json`. Silent uninstall uses the registered `QuietUninstallString` (`"<dir>\TailRemote.exe" --setup --uninstall /VERYSILENT`) and keeps data. Windows PowerShell removes the renamed running image after exit and removes the install directory only if empty. Local policy blocking PowerShell or persistent locks can leave files behind.
+Uninstall through Installed apps. The default answer keeps data. Yes deletes only the machine settings file and the uninstalling administrator's optional Touch `%LOCALAPPDATA%\TailRemoteTouch\settings.json`. Silent uninstall uses the registered `QuietUninstallString` (`"<dir>\TailRemoteTouch.exe" --setup --uninstall /VERYSILENT`) and keeps data. Windows PowerShell removes the renamed running image after exit and removes the install directory only if empty. Local policy blocking PowerShell or persistent locks can leave files behind.
 
 ### Disposable VM upgrade test
 
@@ -90,9 +92,9 @@ Use a clean snapshot with a signed-in desktop, an elevated x64 PowerShell sessio
 ./tests/windows/test_upgrade.ps1 -N $firstPackage -N1 $secondPackage -N2 $thirdPackage -Uninstall
 ```
 
-Connect a viewer when prompted. For LAN enable direct networking on the test port 17583. The test waits for a live session, checks settings, SCM, helper, firewall, Installed apps, disk and HTTP versions, forces rollback with a locked manifest, upgrades again, repairs missing HTML and tries a downgrade. Omit `-Uninstall` to inspect the final deployment. `-SkipConnection` omits the active-viewer check.
+Connect a viewer when prompted. For LAN enable direct networking on the test port 17585. The test waits for a live session, checks settings, SCM, helper, firewall, Installed apps, disk and HTTP versions, forces rollback with a locked manifest, upgrades again, repairs missing HTML and tries a downgrade. Omit `-Uninstall` to inspect the final deployment. `-SkipConnection` omits the active-viewer check.
 
-On failure, capture the setup exit code, first failed assertion, service and helper PIDs, version/build and `X-TailRemote-Host` from `http://127.0.0.1:17581/version.json`, and debug output prefixed `TailRemote.Setup` (including Win32 errors, lock PIDs and rollback result). Include Application event 1001 for TailRemote helper exits. Redact personal paths and never send settings files, tokens or PINs.
+On failure, capture the setup exit code, first failed assertion, service and helper PIDs, version/build and `X-TailRemote-Host` from `http://127.0.0.1:17583/version.json`, and debug output prefixed `TailRemoteTouch.Setup` (including Win32 errors, lock PIDs and rollback result). Include Application event 1001 for TailRemoteTouch helper exits. Redact personal paths and never send settings files, tokens or PINs.
 
 ### Pull request validation
 

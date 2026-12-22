@@ -10,9 +10,9 @@ param(
     [switch]$Uninstall
 )
 $ErrorActionPreference = 'Stop'
-$base = 'http://127.0.0.1:17581'
-$key = 'HKLM:\SOFTWARE\TailRemote'
-$dataDir = "$env:ProgramData\TailRemote"
+$base = 'http://127.0.0.1:17583'
+$key = 'HKLM:\SOFTWARE\TailRemoteTouch'
+$dataDir = "$env:ProgramData\TailRemoteTouch"
 $config = "$dataDir\settings.json"
 $utf8 = [Text.UTF8Encoding]::new($false)
 $marker = [guid]::NewGuid().ToString()
@@ -28,13 +28,13 @@ function Get-SetupVersion([string]$Path) {
 function Get-Registrations {
     foreach ($root in 'HKLM:\Software','HKLM:\Software\WOW6432Node','HKCU:\Software','HKCU:\Software\WOW6432Node') {
         Get-ItemProperty "$root\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
-            Where-Object { $_.PSChildName -eq 'TailRemote' -or $_.DisplayName -like 'TailRemote*' }
+            Where-Object { $_.PSChildName -eq 'TailRemoteTouch' -or $_.DisplayName -eq 'TailRemote Touch' }
     }
 }
-function Get-HostService { Get-CimInstance Win32_Service -Filter "Name='TailRemote'" }
+function Get-HostService { Get-CimInstance Win32_Service -Filter "Name='TailRemoteTouch'" }
 function Get-HostRules {
     Get-NetFirewallRule -PolicyStore PersistentStore |
-        Where-Object { $_.DisplayName -in 'TailRemote','TailRemote (TCP)','TailRemote (UDP)' }
+        Where-Object { $_.DisplayName -in 'TailRemoteTouch','TailRemoteTouch (TCP)','TailRemoteTouch (UDP)' }
 }
 function Invoke-Setup([string]$Path, [int]$Expected = 0, [switch]$Remove) {
     $arguments = if ($Remove) { '--setup --uninstall /VERYSILENT' } else { '/VERYSILENT --remote-unlock' }
@@ -69,28 +69,28 @@ function Assert-Deployment([string]$Version) {
     $svc = Get-HostService
     Assert-Upgrade ($svc.State -eq 'Running' -and $svc.StartMode -eq 'Manual' -and
         $svc.StartName -eq $identity -and $svc.PathName -eq $image) 'Service configuration changed'
-    Assert-Upgrade ((sc.exe qfailure TailRemote | Out-String) -eq $recovery) 'Recovery policy changed'
+    Assert-Upgrade ((sc.exe qfailure TailRemoteTouch | Out-String) -eq $recovery) 'Recovery policy changed'
     $live = Get-Process -Id $svc.ProcessId
     Assert-Upgrade ($live.Path -eq $exe -and (Get-SetupVersion $live.Path) -eq $Version) 'Service binary mismatch'
-    $helpers = @(Get-CimInstance Win32_Process -Filter "Name='TailRemote.exe'" | Where-Object {
+    $helpers = @(Get-CimInstance Win32_Process -Filter "Name='TailRemoteTouch.exe'" | Where-Object {
         $_.ExecutablePath -eq $exe -and $_.CommandLine -match ' --host( |$)' -and $_.ParentProcessId -eq $svc.ProcessId
     })
     Assert-Upgrade ($helpers.Count -eq 1 -and $helpers[0].SessionId -gt 0) 'Expected one interactive helper'
     $arp = @(Get-Registrations)
     $app = Get-ItemProperty $key
-    Assert-Upgrade ($arp.Count -eq 1 -and $arp[0].PSChildName -eq 'TailRemote' -and
+    Assert-Upgrade ($arp.Count -eq 1 -and $arp[0].PSChildName -eq 'TailRemoteTouch' -and
         $arp[0].DisplayVersion -eq $Version -and $arp[0].InstallLocation -eq $dir -and
         $app.Version -eq $Version -and $app.InstallLocation -eq $dir) 'Installed apps or machine identity mismatch'
-    Assert-Upgrade ((Get-SetupVersion "$dir\tailremote.com") -eq $Version) 'CLI mismatch'
+    Assert-Upgrade ((Get-SetupVersion "$dir\tailremote-touch.com") -eq $Version) 'CLI mismatch'
     $rules = @(Get-HostRules)
     Assert-Upgrade ($rules.Count -eq 2) 'Missing or duplicate firewall rules'
-    foreach ($name in 'TailRemote (TCP)','TailRemote (UDP)') {
+    foreach ($name in 'TailRemoteTouch (TCP)','TailRemoteTouch (UDP)') {
         $matching = @($rules | Where-Object { $_.DisplayName -eq $name -and $_.Enabled -eq 'True' })
         Assert-Upgrade ($matching.Count -eq 1) "Expected one enabled rule for $name"
     }
-    Assert-Upgrade (@(Get-ScheduledTask | Where-Object TaskName -like '*TailRemote*').Count -eq 0) 'Unexpected scheduled task'
+    Assert-Upgrade (@(Get-ScheduledTask | Where-Object TaskName -like '*TailRemoteTouch*').Count -eq 0) 'Unexpected scheduled task'
     $saved = [IO.File]::ReadAllText($config) | ConvertFrom-Json
-    Assert-Upgrade ($saved.upgradeProbe -eq $marker -and $saved.directNetwork.port -eq 17583) 'Config lost'
+    Assert-Upgrade ($saved.upgradeProbe -eq $marker -and $saved.directNetwork.port -eq 17585) 'Config lost'
     if ($preservedNetwork) {
         Assert-Upgrade ($saved.directNetwork.enabled -eq $preservedNetwork.enabled -and
             $saved.directNetwork.token -ceq $preservedNetwork.token) 'Network settings or token changed'
@@ -102,9 +102,9 @@ function Assert-Deployment([string]$Version) {
 
 Assert-Upgrade ([Environment]::Is64BitProcess) 'Run in x64 PowerShell'
 if ((Get-HostService) -or (Get-Registrations) -or (Get-HostRules) -or
-    (Test-Path $dataDir) -or (Test-Path "$env:LOCALAPPDATA\TailRemote\settings.json") -or
-    (Test-Path "$env:ProgramFiles\TailRemote") -or (Test-Path $key)) {
-    throw 'Use a clean VM snapshot without TailRemote or existing data.'
+    (Test-Path $dataDir) -or (Test-Path "$env:LOCALAPPDATA\TailRemoteTouch\settings.json") -or
+    (Test-Path "$env:ProgramFiles\TailRemote Touch") -or (Test-Path $key)) {
+    throw 'Use a clean VM snapshot without TailRemoteTouch or existing data.'
 }
 $v0 = Get-SetupVersion $N
 $v1 = Get-SetupVersion $N1
@@ -116,22 +116,22 @@ if ($N2) {
 
 Invoke-Setup $N
 $dir = (Get-ItemProperty $key).InstallLocation
-$exe = "$dir\TailRemote.exe"
+$exe = "$dir\TailRemoteTouch.exe"
 Wait-HostReady $v0
-Stop-Service TailRemote
-Set-Service TailRemote -StartupType Manual
+Stop-Service TailRemoteTouch
+Set-Service TailRemoteTouch -StartupType Manual
 $identity = (Get-HostService).StartName
 $image = (Get-HostService).PathName
-$recovery = sc.exe qfailure TailRemote | Out-String
+$recovery = sc.exe qfailure TailRemoteTouch | Out-String
 New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
 $settings = if (Test-Path $config) { [IO.File]::ReadAllText($config) | ConvertFrom-Json } else { [pscustomobject]@{} }
 if (!$settings.directNetwork) {
     $settings | Add-Member -NotePropertyName directNetwork -NotePropertyValue ([pscustomobject]@{enabled=$false})
 }
-$settings.directNetwork | Add-Member -NotePropertyName port -NotePropertyValue 17583 -Force
+$settings.directNetwork | Add-Member -NotePropertyName port -NotePropertyValue 17585 -Force
 $settings | Add-Member -NotePropertyName upgradeProbe -NotePropertyValue $marker
 [IO.File]::WriteAllText($config, ($settings | ConvertTo-Json -Depth 100), $utf8)
-Start-Service TailRemote
+Start-Service TailRemoteTouch
 Assert-Deployment $v0
 $stale = "$dir\Web\retired-probe.js"
 $manifest = "$dir\install-manifest.txt"

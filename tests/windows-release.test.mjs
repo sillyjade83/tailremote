@@ -22,17 +22,18 @@ function fixture(t) {
 
 test('release metadata hashes only the two versioned Windows artifacts and their aliases', t => {
   const { cwd, run } = fixture(t);
-  for (const suffix of suffixes) writeFileSync(join(cwd, `TailRemote-${version}-${suffix}`), suffix);
-  writeFileSync(join(cwd, 'TailRemote-other.zip'), 'ignore');
+  for (const suffix of suffixes) writeFileSync(join(cwd, `TailRemoteTouch-${version}-${suffix}`), suffix);
+  writeFileSync(join(cwd, 'TailRemoteTouch-other.zip'), 'ignore');
   const result = run('--notes', 'Test notes');
   assert.equal(result.status, 0, result.stderr);
   const manifest = JSON.parse(readFileSync(join(cwd, 'latest.json')));
+  assert.equal(manifest.product, 'TailRemoteTouch');
   assert.equal(manifest.version, version);
   assert.equal(manifest.notes, 'Test notes');
   assert.deepEqual(Object.keys(manifest.platforms).sort(), ['windows-x64', 'windows-x64-setup']);
   const sums = suffixes.map(suffix => {
-    const alias = `TailRemote-${suffix}`;
-    const filename = `TailRemote-${version}-${suffix}`;
+    const alias = `TailRemoteTouch-${suffix}`;
+    const filename = `TailRemoteTouch-${version}-${suffix}`;
     const sha256 = createHash('sha256').update(suffix).digest('hex');
     const key = suffix.replace(/\.(exe|zip)$/, '');
     assert.deepEqual(manifest.platforms[key], {
@@ -46,20 +47,27 @@ test('release metadata hashes only the two versioned Windows artifacts and their
   assert.equal(run('--r2-base', 'https://example.org/downloads/').status, 0);
   const mirrored = JSON.parse(readFileSync(join(cwd, 'latest.json')));
   assert.equal(mirrored.platforms['windows-x64'].urls[1],
-    `https://example.org/downloads/v${version}/TailRemote-${version}-windows-x64.zip`);
+    `https://example.org/downloads/v${version}/TailRemoteTouch-${version}-windows-x64.zip`);
 });
 
 for (const suffix of suffixes) {
   test(`missing, wrong-version or empty ${suffix} stops metadata generation`, t => {
     const { cwd, run } = fixture(t);
     const other = suffixes.find(s => s !== suffix);
-    writeFileSync(join(cwd, `TailRemote-${version}-${other}`), other);
-    writeFileSync(join(cwd, `TailRemote-0.0.0-${suffix}`), suffix);
+    writeFileSync(join(cwd, `TailRemoteTouch-${version}-${other}`), other);
+    writeFileSync(join(cwd, `TailRemoteTouch-0.0.0-${suffix}`), suffix);
     assert.notEqual(run().status, 0);
-    writeFileSync(join(cwd, `TailRemote-${version}-${suffix}`), '');
+    writeFileSync(join(cwd, `TailRemoteTouch-${version}-${suffix}`), '');
     assert.notEqual(run().status, 0);
     for (const path of ['latest.json', 'latest', 'SHA256SUMS.txt']) {
       assert.equal(existsSync(join(cwd, path)), false);
     }
   });
 }
+
+test('original TailRemote packages cannot satisfy Touch manifest inputs', t => {
+  const { cwd, run } = fixture(t);
+  for (const suffix of suffixes) writeFileSync(join(cwd, `TailRemote-${version}-${suffix}`), suffix);
+  assert.notEqual(run().status, 0);
+  assert.equal(existsSync(join(cwd, 'latest.json')), false);
+});

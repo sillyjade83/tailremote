@@ -30,7 +30,7 @@ const outputPath = args.output || 'latest.json';
 const notes = (typeof args.notes === 'string' && args.notes.trim()) ||
   (typeof args['notes-file'] === 'string' && existsSync(args['notes-file'])
     ? readFileSync(args['notes-file'], 'utf8').trim() : '') ||
-  `TailRemote ${version}`;
+  `TailRemote Touch ${version}`;
 
 if (!/^\d+\.\d+\.\d+$/.test(version)) {
   console.error('Usage: generate-latest-json.mjs --version <x.y.z> --artifacts-dir <dir> [--repo <owner/repo>] [--output <path>] [--aliases-dir <dir>]');
@@ -44,7 +44,7 @@ const packages = {
 const platforms = {};
 const checksums = [];
 for (const [key, suffix] of Object.entries(packages)) {
-  const filename = `TailRemote-${version}-${suffix}`;
+  const filename = `TailRemoteTouch-${version}-${suffix}`;
   const bytes = readFileSync(join(artifactsDir, filename));
   if (!bytes.length) throw new Error(`Empty Windows package: ${filename}`);
   const sha256 = createHash('sha256').update(bytes).digest('hex');
@@ -59,8 +59,8 @@ const aliases = args['aliases-dir'];
 if (aliases) {
   mkdirSync(aliases, { recursive: true });
   for (const [key, suffix] of Object.entries(packages)) {
-    const alias = `TailRemote-${suffix}`;
-    copyFileSync(join(artifactsDir, `TailRemote-${version}-${suffix}`), join(aliases, alias));
+    const alias = `TailRemoteTouch-${suffix}`;
+    copyFileSync(join(artifactsDir, `TailRemoteTouch-${version}-${suffix}`), join(aliases, alias));
     writeFileSync(join(aliases, alias + '.sha256'), `${platforms[key].sha256}  ${alias}\n`);
   }
   writeFileSync(join(artifactsDir, 'SHA256SUMS.txt'), checksums.join(''));
@@ -72,6 +72,7 @@ if (args['notes-i18n-file'] && existsSync(args['notes-i18n-file'])) {
 }
 
 const manifest = {
+  product: 'TailRemoteTouch',
   version,
   pubDate: new Date().toISOString().slice(0, 10),
   notes,

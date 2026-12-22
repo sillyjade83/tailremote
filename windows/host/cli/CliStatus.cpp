@@ -1,3 +1,4 @@
+#include "../../Identity.h"
 #include "CliInternal.h"
 #include "DirectNetwork.h"
 #include "Tailnet.h"
@@ -34,7 +35,7 @@ PeerDiscovery discoverPeerLines() {
             route += std::to_string(*peer.latencyMs) + "ms";
         }
         if (!route.empty()) meta += ", " + route;
-        out.lines.push_back(name + " (" + meta + "): https://" + peer.dns + ":7443");
+        out.lines.push_back(name + " (" + meta + "): https://" + peer.dns + ":" + std::to_string(tv::identity::servePort()));
     }
     return out;
 }
@@ -116,7 +117,7 @@ int emitStatus(const JsonDoc& statusDoc, bool includePeers) {
     std::fprintf(stdout, "Device:   %s\n", status.str("name", "This PC").c_str());
     if (!version.empty()) {
         if (!availableVersion.empty() && availableVersion != version) {
-            std::fprintf(stdout, "Version:  %s (%s available; run `tailremote update`)\n",
+            std::fprintf(stdout, "Version:  %s (%s available; run `tailremote-touch update`)\n",
                          version.c_str(), availableVersion.c_str());
         } else {
             std::fprintf(stdout, "Version:  %s\n", version.c_str());
@@ -322,7 +323,7 @@ int runStatus() {
                 std::fprintf(stderr, "  - %s\n", line.c_str());
             }
         }
-        std::fputs("\nAction required:\n  - TailRemote is not running. Run `tailremote start`.\n", stderr);
+        std::fputs("\nAction required:\n  - TailRemote is not running. Run `tailremote-touch start`.\n", stderr);
         std::fflush(stderr);
         return 1;
     }

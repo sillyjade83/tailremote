@@ -26,11 +26,11 @@ This `custom-ui` fork of [TailRemote by Lewis Orton](https://github.com/LewisOrt
 
 ## Quick start
 
-1. On the Windows PC, run the installer or extract the portable ZIP and open `TailRemote.exe`. Keep the `Web` directory beside the executable. See [Windows setup and Remote Unlock](windows/README.md).
+1. On the Windows PC, run the installer or extract the portable ZIP and open `TailRemoteTouch.exe`. Keep the `Web` directory beside the executable. See [Windows setup and Remote Unlock](windows/README.md).
 2. Connect both devices to the same tailnet and [enable HTTPS certificates](https://login.tailscale.com/admin/dns), or choose Direct Network for a trusted LAN or VPN.
 3. Open the URL or scan the QR code shown by the host. Use the host's displayed address and access controls. Avoid exposing Direct Network to the public internet.
 
-> **Restrictive Tailscale grants / firewalls:** the web UI uses `tcp:7443`, while WebRTC media uses ephemeral peer-to-peer UDP (`udp:*`). Allow both from viewer to host so ICE does not stall at `checking`.
+> **Restrictive Tailscale grants / firewalls:** the web UI uses `tcp:7453`, while WebRTC media uses ephemeral peer-to-peer UDP (`udp:*`). Allow both from viewer to host so ICE does not stall at `checking`.
 
 For test packages, choose a successful [Windows build for custom-ui](https://github.com/sillyjade83/tailremote/actions/workflows/build-windows.yml?query=branch%3Acustom-ui) and download `windows-x64-unsigned-packages`. These are unsigned artifacts. This fork disables upstream host application updates. [Viewer refresh](docs/viewer-updates.md) checks the connected host.
 
@@ -59,10 +59,10 @@ For test packages, choose a successful [Windows build for custom-ui](https://git
 See [SKILL.md](SKILL.md) for setup guidance. Run the CLI on the Windows host.
 
 ```powershell
-tailremote start
-tailremote status
-tailremote wake <peer|mac>
-tailremote stop
+tailremote-touch start
+tailremote-touch status
+tailremote-touch wake <peer|mac>
+tailremote-touch stop
 ```
 
 ```powershell
@@ -73,7 +73,7 @@ See [development, packaging and tests](docs/DEVELOPMENT.md) and the [changelog](
 
 ## Philosophy
 
-TailRemote is an **opinionated, open-source** (not open-contribution) project maintained clean-room, so external pull requests and suggested code patches or implementations are not needed or accepted (PRs are closed automatically). What genuinely helps is opening an [Issue](https://github.com/LewisOrton/tailremote/issues) with clear bug reports and reproduction steps, test cases, real-world diagnostics (including `tailremote status`), or feature and design directions.
+TailRemote is an **opinionated, open-source** (not open-contribution) project maintained clean-room, so external pull requests and suggested code patches or implementations are not needed or accepted (PRs are closed automatically). What genuinely helps is opening an [Issue](https://github.com/LewisOrton/tailremote/issues) with clear bug reports and reproduction steps, test cases, real-world diagnostics (including `tailremote-touch status`), or feature and design directions.
 
 <br />
 

@@ -28,11 +28,11 @@
 
 [Windows x64](../../windows/README.md) · [EXE / ZIP](../DEVELOPMENT.md) · [GitHub Actions](https://github.com/sillyjade83/tailremote/actions/workflows/build-windows.yml?query=branch%3Acustom-ui)
 
-1. Installiere das Windows-Paket auf dem zu steuernden PC oder entpacke die portable ZIP-Datei und starte `TailRemote.exe`.
+1. Installiere das Windows-Paket auf dem zu steuernden PC oder entpacke die portable ZIP-Datei und starte `TailRemoteTouch.exe`.
 2. **HTTPS Certificates aktivieren** in deiner [Tailscale Admin Console](https://login.tailscale.com/admin/dns) - oder TailRemote in den **LAN / VPN**-Modus für lokale Netze, Headscale, NetBird, ZeroTier oder eigenes WireGuard schalten.
-3. **Verbinden** durch Öffnen von `https://<your-machine>.ts.net:7443` im Browser oder Scannen des QR-Codes in TailRemote - ohne TailRemote-Viewer-App (im Tailscale-Modus muss das Gerät im Tailnet sein; im LAN-/VPN-Modus direkt öffnen).
+3. **Verbinden** durch Öffnen von `https://<your-machine>.ts.net:7453` im Browser oder Scannen des QR-Codes in TailRemote - ohne TailRemote-Viewer-App (im Tailscale-Modus muss das Gerät im Tailnet sein; im LAN-/VPN-Modus direkt öffnen).
 
-> **Restriktive Tailscale-Grants / Firewalls:** Die Web-UI nutzt `tcp:7443`, während WebRTC-Medien dynamisches Peer-to-Peer-UDP (`udp:*`) verwenden. Erlaube beides vom Viewer zum Host, damit ICE nicht bei `checking` hängen bleibt.
+> **Restriktive Tailscale-Grants / Firewalls:** Die Web-UI nutzt `tcp:7453`, während WebRTC-Medien dynamisches Peer-to-Peer-UDP (`udp:*`) verwenden. Erlaube beides vom Viewer zum Host, damit ICE nicht bei `checking` hängen bleibt.
 
 <br />
 
@@ -61,10 +61,10 @@ Windows x64 → H.264 (Media Foundation) / AV1 (libaom) + Opus → [TailRTC](../
 [SKILL.md](../../SKILL.md)
 
 ```powershell
-tailremote start
-tailremote status
-tailremote wake <peer|mac>
-tailremote stop
+tailremote-touch start
+tailremote-touch status
+tailremote-touch wake <peer|mac>
+tailremote-touch stop
 ```
 
 <details>
@@ -80,7 +80,7 @@ tailremote stop
 
 ## Philosophie
 
-TailRemote ist ein **opinionated Open-Source-Projekt** (kein Open-Contribution-Projekt), das im Clean-Room-Ansatz gepflegt wird; externe Pull Requests sowie vorgeschlagene Code-Patches oder Implementierungen werden weder benötigt noch angenommen (externe PRs werden automatisch geschlossen). Wirklich hilfreich ist ein [Issue](https://github.com/LewisOrton/tailremote/issues) mit klaren Fehlerberichten samt Reproduktionsschritten, Testfällen, Diagnosedaten aus der Praxis (einschließlich `tailremote status`) oder Feature- und Design-Ideen.
+TailRemote ist ein **opinionated Open-Source-Projekt** (kein Open-Contribution-Projekt), das im Clean-Room-Ansatz gepflegt wird; externe Pull Requests sowie vorgeschlagene Code-Patches oder Implementierungen werden weder benötigt noch angenommen (externe PRs werden automatisch geschlossen). Wirklich hilfreich ist ein [Issue](https://github.com/LewisOrton/tailremote/issues) mit klaren Fehlerberichten samt Reproduktionsschritten, Testfällen, Diagnosedaten aus der Praxis (einschließlich `tailremote-touch status`) oder Feature- und Design-Ideen.
 
 <br />
 

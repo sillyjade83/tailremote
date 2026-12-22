@@ -1,10 +1,10 @@
+#include "../Identity.h"
 #include "SettingsStore.h"
 #include "WinFs.h"
 #include <windows.h>
 #include <aclapi.h>
 #include <sddl.h>
 #include <shlobj.h>
-#include <wtsapi32.h>
 #include <mutex>
 
 namespace tv::settings {
@@ -23,30 +23,14 @@ bool isRunningAsSystem() {
     return isMember != FALSE;
 }
 
-std::wstring knownFolderPath(REFKNOWNFOLDERID id, HANDLE token = nullptr) {
+std::wstring knownFolderPath(REFKNOWNFOLDERID id) {
     PWSTR p = nullptr;
-    HRESULT hr = SHGetKnownFolderPath(id, 0, token, &p);
+    HRESULT hr = SHGetKnownFolderPath(id, 0, nullptr, &p);
     if (FAILED(hr) || !p)
         return {};
     std::wstring dir(p);
     CoTaskMemFree(p);
-    return fs::join(fs::join(dir, L"TailRemote"), L"settings.json");
-}
-
-// Resolves the logged-in user's LocalAppData settings path even when running as SYSTEM
-// (used for one-time migration into ProgramData).
-std::wstring legacyUserSettingsPath() {
-    if (!isRunningAsSystem()) {
-        return knownFolderPath(FOLDERID_LocalAppData, nullptr);
-    }
-    HANDLE userToken = nullptr;
-    DWORD sessionId = WTSGetActiveConsoleSessionId();
-    if (sessionId != 0xFFFFFFFF && WTSQueryUserToken(sessionId, &userToken)) {
-        auto path = knownFolderPath(FOLDERID_LocalAppData, userToken);
-        CloseHandle(userToken);
-        return path;
-    }
-    return {};
+    return fs::join(fs::join(dir, TRT_ID), L"settings.json");
 }
 
 void ensureSharedMachineDirAcl(const std::wstring& dir) {
@@ -67,7 +51,10 @@ void ensureSharedMachineDirAcl(const std::wstring& dir) {
 }
 
 std::wstring resolveSettingsPath() {
-    return knownFolderPath(FOLDERID_ProgramData, nullptr);
+    auto path = knownFolderPath(FOLDERID_ProgramData);
+    // A junction to a legacy installation is not a migration request.
+    if (path.empty() || fs::isReparsePoint(fs::parentPath(path)) || fs::isReparsePoint(path)) return {};
+    return path;
 }
 
 std::string readFileBytes(const std::wstring& path) {
@@ -94,18 +81,11 @@ std::string readFileBytes(const std::wstring& path) {
     return out;
 }
 
-std::string readSettingsBytes(const std::wstring& primary) {
-    auto text = readFileBytes(primary);
-    if (!text.empty()) return text;
-    // One-time read fallback when migrating an older LocalAppData config into ProgramData.
-    return readFileBytes(legacyUserSettingsPath());
-}
-
 } // namespace
 
 JsonDoc read() {
     std::lock_guard lock(gSettingsMutex);
-    auto text = readSettingsBytes(resolveSettingsPath());
+    auto text = readFileBytes(resolveSettingsPath());
     auto doc = JsonDoc::parse(text);
     if (doc.isObject()) return doc;
     return JsonDoc::parse("{}");
@@ -120,17 +100,21 @@ bool update(const std::function<void(MutJsonVal)>& mutate, std::string* err) {
     }
     auto parent = fs::parentPath(path);
     bool created = false;
-    fs::createDirectories(parent, &created);
+    if (!fs::createDirectories(parent, &created) || fs::isReparsePoint(parent)) {
+        if (err) *err = "Could not create settings directory";
+        return false;
+    }
     if (created || isRunningAsSystem()) {
         ensureSharedMachineDirAcl(parent);
     }
-    auto doc = MutJsonDoc::parseObjectOrEmpty(readSettingsBytes(path));
+    auto doc = MutJsonDoc::parseObjectOrEmpty(readFileBytes(path));
     mutate(doc.root());
-    std::wstring tmp = path + L"." + std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(GetCurrentThreadId()) + L".tmp";
+    std::wstring tmp = path + L"." + std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(GetCurrentThreadId()) +
+                       L"." + std::to_wstring(GetTickCount64()) + L".tmp";
     {
         std::string payload = doc.dump(true);
         payload.push_back('\n');
-        HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (f == INVALID_HANDLE_VALUE) {
             if (err) *err = "Could not write settings file";
             return false;

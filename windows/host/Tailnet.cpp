@@ -1,3 +1,4 @@
+#include "../Identity.h"
 #include "Tailnet.h"
 #include "WinFs.h"
 #include <windows.h>
@@ -6,6 +7,22 @@
 #include <thread>
 
 namespace tv {
+// One machine-wide port for the SYSTEM child, interactive host, tray and CLI.
+// Restart after changing the DWORD. Never interpret an invalid override as
+// permission to modify another listener.
+int identity::servePort() {
+    static const int port = [] {
+        DWORD value = 0, size = sizeof(value);
+        const auto status = RegGetValueW(HKEY_LOCAL_MACHINE, TRT_KEY, L"ServePort",
+                                         RRF_RT_REG_DWORD, nullptr, &value, &size);
+        if (status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND) return defaultServePort;
+        if (status != ERROR_SUCCESS || value > 65535 || !availablePort(int(value)) || value == directPort)
+            return 0;
+        return int(value);
+    }();
+    return port;
+}
+
 namespace {
 struct Handle {
     HANDLE h = nullptr;
@@ -114,7 +131,12 @@ TailnetResult readTailnet() {
         out.error = "Tailscale DNS unavailable";
         return out;
     }
-    out.net.authority = dns + ":7443";
+    if (!identity::servePort()) {
+        out.errKind = TailnetErrKind::Fatal;
+        out.error = "Invalid TailRemote Touch ServePort. Use an unused HTTPS port.";
+        return out;
+    }
+    out.net.authority = dns + ":" + std::to_string(identity::servePort());
     self["TailscaleIPs"].forEachArray([&](JsonVal item) {
         auto ip = item.str();
         if (ip.empty()) return;
@@ -167,17 +189,21 @@ bool configureServe(const Tailnet& net, std::string& err, TailnetErrKind* kindOu
         err = msg;
         return false;
     };
+    const auto port = std::to_string(identity::servePort());
+    if (!identity::servePort() || !config.isObject() || !net.authority.ends_with(":" + port))
+        return failFatal("Cannot verify Tailscale Serve configuration");
     if (config["AllowFunnel"][net.authority].boolean(false))
-        return failFatal("Port 7443 has public Funnel access enabled");
-    const std::string target = "http://127.0.0.1:17581";
+        return failFatal("Touch HTTPS port has public Funnel access enabled");
+    const std::string target = "http://127.0.0.1:" + std::to_string(identity::controlPort);
     if (auto webEntry = config["Web"][net.authority]; webEntry.isObject()) {
         if (webEntry["Handlers"]["/"].str("Proxy") == target) return true;
-        return failFatal("Tailscale port 7443 is already in use");
+        return failFatal("Touch HTTPS port is already in use");
     }
-    if (config["TCP"].contains("7443")) return failFatal("Port 7443 is occupied");
+    if (config["TCP"].contains(port)) return failFatal("Touch HTTPS port is occupied");
     if (net.certDomains.empty())
         return failFatal("Enable MagicDNS and HTTPS Certificates in your Tailscale Admin Console (https://login.tailscale.com/admin/dns).");
     std::string ignored;
-    return tailscale(L"serve --bg --https=7443 http://127.0.0.1:17581", ignored, err, kindOut);
+    return tailscale(L"serve --bg --https=" + std::to_wstring(identity::servePort()) +
+                     L" http://127.0.0.1:" + std::to_wstring(identity::controlPort), ignored, err, kindOut);
 }
 } // namespace tv

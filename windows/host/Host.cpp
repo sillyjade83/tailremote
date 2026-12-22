@@ -1,3 +1,4 @@
+#include "../Identity.h"
 #include <winsock2.h>
 #include "Host.h"
 #include "HostInternal.h"
@@ -34,7 +35,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
            const HostTestOptions* options, std::string* errOut, bool (*stopUserHost)(bool)) {
     if (!test) options = nullptr;
     const bool physicalModes = !test || testOutput;
-    int port = options ? options->port : (test ? 17582 : 17581);
+    int port = options ? options->port : (test ? 17582 : tv::identity::controlPort);
     std::string localHost = "127.0.0.1:" + std::to_string(port);
     auto web = options && !options->webDirOverride.empty() ? options->webDirOverride : fs::join(executableDirectory(), L"Web");
     if (!fs::exists(fs::join(web, L"index.html"))) {
@@ -257,7 +258,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                    .set("name", p.name)
                    .set("dns", p.dns)
                    .set("os", p.os)
-                   .set("url", p.url.empty() ? (p.dns.empty() ? std::string() : ("https://" + p.dns + ":7443")) : p.url)
+                   .set("url", p.url.empty() ? (p.dns.empty() ? std::string() : ("https://" + p.dns + ":" + std::to_string(tv::identity::servePort()))) : p.url)
                    .set("deviceType", p.deviceType.empty() ? "laptop" : p.deviceType)
                    .set("available", p.available)
                    .set("canWake", !p.lan.empty())
@@ -357,10 +358,10 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                 next.enabled = body.boolean("enabled");
             if (auto pv = body["port"]; !pv.isNull()) {
                 if (!pv.isInt())
-                    return replyError(res, "Direct port must be between 1024 and 65535 (excluding 7443 and 17581).", 400);
+                    return replyError(res, "Direct port must be between 1024 and 65535 (excluding reserved control and Serve ports).", 400);
                 int p = pv.i32();
                 if (!isValidDirectPort(p))
-                    return replyError(res, "Direct port must be between 1024 and 65535 (excluding 7443 and 17581).", 400);
+                    return replyError(res, "Direct port must be between 1024 and 65535 (excluding reserved control and Serve ports).", 400);
                 next.port = static_cast<uint16_t>(p);
             }
             if (body.boolean("rotateToken", false) || (next.enabled && next.token.empty())) {

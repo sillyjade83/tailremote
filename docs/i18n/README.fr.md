@@ -28,11 +28,11 @@
 
 [Windows x64](../../windows/README.md) · [EXE / ZIP](../DEVELOPMENT.md) · [GitHub Actions](https://github.com/sillyjade83/tailremote/actions/workflows/build-windows.yml?query=branch%3Acustom-ui)
 
-1. Installez le paquet Windows sur le PC à contrôler ou décompressez le ZIP portable et lancez `TailRemote.exe`.
+1. Installez le paquet Windows sur le PC à contrôler ou décompressez le ZIP portable et lancez `TailRemoteTouch.exe`.
 2. **Activez HTTPS Certificates** dans votre [console Tailscale](https://login.tailscale.com/admin/dns) - ou basculez TailRemote en mode **LAN / VPN** pour les réseaux locaux, Headscale, NetBird, ZeroTier ou un WireGuard personnalisé.
-3. **Connectez-vous** en ouvrant `https://<your-machine>.ts.net:7443` dans n'importe quel navigateur ou en scannant le QR code affiché par TailRemote - sans installer de client TailRemote (en mode Tailscale, l'appareil doit être connecté au tailnet ; en mode LAN / VPN, ouvrez directement).
+3. **Connectez-vous** en ouvrant `https://<your-machine>.ts.net:7453` dans n'importe quel navigateur ou en scannant le QR code affiché par TailRemote - sans installer de client TailRemote (en mode Tailscale, l'appareil doit être connecté au tailnet ; en mode LAN / VPN, ouvrez directement).
 
-> **Règles Tailscale / pare-feu restrictifs :** l'interface web utilise `tcp:7443`, tandis que le flux WebRTC utilise l'UDP éphémère pair-à-pair (`udp:*`). Autorisez les deux du client vers l'hôte pour éviter qu'ICE ne reste bloqué sur `checking`.
+> **Règles Tailscale / pare-feu restrictifs :** l'interface web utilise `tcp:7453`, tandis que le flux WebRTC utilise l'UDP éphémère pair-à-pair (`udp:*`). Autorisez les deux du client vers l'hôte pour éviter qu'ICE ne reste bloqué sur `checking`.
 
 <br />
 
@@ -61,10 +61,10 @@ Windows x64 → H.264 (Media Foundation) / AV1 (libaom) + Opus → [TailRTC](../
 [SKILL.md](../../SKILL.md)
 
 ```powershell
-tailremote start
-tailremote status
-tailremote wake <peer|mac>
-tailremote stop
+tailremote-touch start
+tailremote-touch status
+tailremote-touch wake <peer|mac>
+tailremote-touch stop
 ```
 
 <details>
@@ -80,7 +80,7 @@ tailremote stop
 
 ## Philosophie
 
-TailRemote est un projet **open-source assumé** (non ouvert aux contributions externes) maintenu en salle blanche : les Pull Requests externes ainsi que les correctifs ou propositions d'implémentation de code ne sont ni nécessaires ni acceptés (les PR externes sont fermées automatiquement). Ce qui aide vraiment, c'est d'ouvrir une [Issue](https://github.com/LewisOrton/tailremote/issues) avec des rapports de bugs clairs et leurs étapes de reproduction, des cas de test, des diagnostics réels (y compris `tailremote status`) ou des orientations fonctionnelles et de conception.
+TailRemote est un projet **open-source assumé** (non ouvert aux contributions externes) maintenu en salle blanche : les Pull Requests externes ainsi que les correctifs ou propositions d'implémentation de code ne sont ni nécessaires ni acceptés (les PR externes sont fermées automatiquement). Ce qui aide vraiment, c'est d'ouvrir une [Issue](https://github.com/LewisOrton/tailremote/issues) avec des rapports de bugs clairs et leurs étapes de reproduction, des cas de test, des diagnostics réels (y compris `tailremote-touch status`) ou des orientations fonctionnelles et de conception.
 
 <br />
 

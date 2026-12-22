@@ -1,3 +1,4 @@
+#include "../Identity.h"
 #include "Service.h"
 #include "media/DesktopSync.h"
 #include "Firewall.h"
@@ -15,14 +16,14 @@
 
 namespace tv {
 namespace {
-constexpr wchar_t kServiceName[] = L"TailRemote";
-constexpr wchar_t kServiceDisplay[] = L"TailRemote Remote Unlock Service";
-constexpr wchar_t kServiceDesc[] = L"Allows TailRemote to stream and unlock the Windows lock screen and UAC prompts.";
+constexpr wchar_t kServiceName[] = TRT_ID;
+constexpr wchar_t kServiceDisplay[] = TRT_DISPLAY L" Remote Unlock Service";
+constexpr wchar_t kServiceDesc[] = L"Allows TailRemote Touch to stream and unlock the Windows lock screen and UAC prompts.";
 constexpr wchar_t kServiceDeps[] = L"Tcpip\0";
 static_assert(sizeof(kServiceDeps) == 7 * sizeof(wchar_t));
-constexpr wchar_t kStopEventName[] = L"Global\\TailRemote.ServiceStop";
-constexpr wchar_t kSasEventName[] = L"Global\\TailRemote.SendSAS";
-constexpr wchar_t kServiceDiagKey[] = L"SOFTWARE\\TailRemote\\ServiceDiag";
+constexpr wchar_t kStopEventName[] = TRT_STOP_EVENT;
+constexpr wchar_t kSasEventName[] = L"Global\\TailRemoteTouch.SendSAS";
+constexpr wchar_t kServiceDiagKey[] = TRT_KEY L"\\ServiceDiag";
 
 struct ScHandle {
     SC_HANDLE h = nullptr;
@@ -97,7 +98,7 @@ HANDLE launchHostInSession(DWORD sessionId) {
         return nullptr;
 
     std::wstring dir = executableDirectory();
-    std::wstring cmd = L"\"" + fs::join(dir, L"TailRemote.exe") + L"\" --host";
+    std::wstring cmd = L"\"" + fs::join(dir, TRT_EXE) + L"\" --host";
     wchar_t desktop[] = L"winsta0\\default";
     STARTUPINFOW si{};
     si.cb = sizeof(si);
@@ -217,7 +218,7 @@ VOID WINAPI serviceMain(DWORD, LPWSTR*) {
     }
 
     reportStatus(SERVICE_RUNNING);
-    ensureFirewallRules(fs::join(executableDirectory(), L"TailRemote.exe"));
+    ensureFirewallRules(fs::join(executableDirectory(), TRT_EXE));
     WinHandle sasEvt{ensureSoftwareSasPolicy() ? createSystemOnlyEvent(kSasEventName) : nullptr};
 
     HANDLE child = nullptr;
@@ -277,7 +278,7 @@ VOID WINAPI serviceMain(DWORD, LPWSTR*) {
 }
 
 void stopUserHost() {
-    if (HWND existing = FindWindowW(L"TailRemoteHost", nullptr)) {
+    if (HWND existing = FindWindowW(TRT_TRAY_CLASS, nullptr)) {
         PostMessageW(existing, WM_CLOSE, 0, 0);
         for (int i = 0; i < 30 && IsWindow(existing); ++i) Sleep(100);
     }
@@ -444,10 +445,10 @@ bool serviceManaged() {
 
 int installService() {
     stopUserHost();
-    ensureFirewallRules(fs::join(executableDirectory(), L"TailRemote.exe"));
+    ensureFirewallRules(fs::join(executableDirectory(), TRT_EXE));
     ScHandle scm{OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE)};
     if (!scm) return 1;
-    std::wstring binPath = L"\"" + fs::join(executableDirectory(), L"TailRemote.exe") + L"\" --service";
+    std::wstring binPath = L"\"" + fs::join(executableDirectory(), TRT_EXE) + L"\" --service";
     ScHandle svc{OpenServiceW(scm, kServiceName, SERVICE_ALL_ACCESS)};
     if (!svc) {
         svc.h = CreateServiceW(
@@ -527,7 +528,7 @@ int startService() {
 }
 
 int requestStartService() {
-    auto exe = fs::join(executableDirectory(), L"TailRemote.exe");
+    auto exe = fs::join(executableDirectory(), TRT_EXE);
     if (!fs::exists(exe)) return 1;
     ScopedStaCom com;
     SHELLEXECUTEINFOW sei{sizeof(sei)};
@@ -582,7 +583,7 @@ ServiceStartResult ensureServiceRunning(bool allowElevation, const std::atomic_b
         return {ServiceStartStatus::NotManaged, ""};
     }
 
-    WinHandle startGuard{CreateMutexW(nullptr, FALSE, L"Local\\TailRemote.ServiceStart")};
+    WinHandle startGuard{CreateMutexW(nullptr, FALSE, L"Local\\TailRemoteTouch.ServiceStart")};
     ScopedMutexLock startLock;
     if (startGuard && !startLock.acquire(startGuard, 25000, cancel)) {
         if (isCancelled(cancel)) return {ServiceStartStatus::Cancelled, ""};
@@ -637,9 +638,9 @@ ServiceStartResult ensureServiceRunning(bool allowElevation, const std::atomic_b
             return {ServiceStartStatus::Failed, "Administrator privileges are required to start the TailRemote service."};
         }
         auto dir = executableDirectory();
-        auto exe = fs::join(dir, L"TailRemote.exe");
+        auto exe = fs::join(dir, TRT_EXE);
         if (!fs::exists(exe)) {
-            return {ServiceStartStatus::Failed, "Could not locate TailRemote.exe."};
+            return {ServiceStartStatus::Failed, "Could not locate TailRemoteTouch.exe."};
         }
         std::wstring cmd = L"\"" + exe + L"\" --request-start-service";
         STARTUPINFOW si{sizeof(si)};

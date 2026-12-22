@@ -1,3 +1,4 @@
+#include "DirectNetwork.h"
 #include "PanelState.h"
 #include <cwchar>
 #include <thread>
@@ -14,7 +15,7 @@ void applyPortFromPopover() {
     auto txt = getText(dialogs.portEdit);
     wchar_t *end = nullptr;
     auto portVal = std::wcstoul(txt.c_str(), &end, 10);
-    if (txt.empty() || *end != L'\0' || portVal < 1024 || portVal > 65535 || portVal == 7443 || portVal == 17581) {
+    if (txt.empty() || *end != L'\0' || portVal > 65535 || !tv::isValidDirectPort(static_cast<int>(portVal))) {
         dialogs.portHintText = T(tv::i18n::Key::DirectInvalidPort);
         dialogs.portHintError = true;
         InvalidateRect(dialogs.portWindow, nullptr, FALSE);

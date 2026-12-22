@@ -1,3 +1,4 @@
+#include "../Identity.h"
 #include "SmallContainers.h"
 #include "Tailnet.h"
 #include <windows.h>
@@ -29,7 +30,7 @@ JsonDoc requestOnConnection(HINTERNET connect, const std::wstring& host, const w
     if (!query.value) return {};
     DWORD disable = WINHTTP_DISABLE_REDIRECTS;
     WinHttpSetOption(query.value, WINHTTP_OPTION_DISABLE_FEATURE, &disable, sizeof(disable));
-    auto origin = L"Origin: https://" + host + L":7443";
+    auto origin = L"Origin: https://" + host + L":" + std::to_wstring(tv::identity::servePort());
     if (!WinHttpSendRequest(query.value, post ? origin.c_str() : nullptr, post ? DWORD(-1) : 0, nullptr, 0, 0, 0) ||
         !WinHttpReceiveResponse(query.value, nullptr)) return {};
     DWORD status = 0, length = sizeof(status);
@@ -47,7 +48,7 @@ JsonDoc request(const std::string& dns, const wchar_t* path, bool post) {
     HINTERNET session = sharedSession();
     if (!session) return {};
     std::wstring name(dns.begin(), dns.end());
-    Internet connect{WinHttpConnect(session, name.c_str(), 7443, 0)};
+    Internet connect{WinHttpConnect(session, name.c_str(), static_cast<INTERNET_PORT>(tv::identity::servePort()), 0)};
     if (!connect.value) return {};
     return requestOnConnection(connect.value, name, path, post);
 }
@@ -91,11 +92,11 @@ std::vector<TailnetPeer> availableDesktops(
         HINTERNET session = sharedSession();
         if (!session) return std::nullopt;
         std::wstring name(peer.dns.begin(), peer.dns.end());
-        Internet connect{WinHttpConnect(session, name.c_str(), 7443, 0)};
+        Internet connect{WinHttpConnect(session, name.c_str(), static_cast<INTERNET_PORT>(tv::identity::servePort()), 0)};
         if (!connect.value) return std::nullopt;
         const auto started = std::chrono::steady_clock::now();
         auto response = requestOnConnection(connect.value, name, L"/api/device", false);
-        if (response.isObject() && response.root().str("service") == "tailremote") {
+        if (response.isObject() && response.root().str("product") == identity::product) {
             double elapsedMs = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - started).count();
             bool viewing = response.root().boolean("viewing", false);
@@ -103,7 +104,7 @@ std::vector<TailnetPeer> availableDesktops(
             if (elapsedMs > 100.0 && !streaming) {
                 const auto warmStarted = std::chrono::steady_clock::now();
                 auto warm = requestOnConnection(connect.value, name, L"/api/device", false);
-                if (warm.isObject() && warm.root().str("service") == "tailremote") {
+                if (warm.isObject() && warm.root().str("product") == identity::product) {
                     elapsedMs = std::chrono::duration<double, std::milli>(
                         std::chrono::steady_clock::now() - warmStarted).count();
                     viewing = warm.root().boolean("viewing", viewing);
@@ -114,7 +115,7 @@ std::vector<TailnetPeer> availableDesktops(
             out.name = response.root().str("name", peer.dns);
             out.dns = peer.dns;
             out.os = peer.os;
-            out.url = "https://" + peer.dns + ":7443";
+            out.url = "https://" + peer.dns + ":" + std::to_string(tv::identity::servePort());
             out.deviceType = response.root().str("deviceType", "laptop") == "desktop" ? "desktop" : "laptop";
             out.available = true;
             out.viewing = viewing;
@@ -212,7 +213,7 @@ std::vector<TailnetPeer> availableDesktops(
             offline.id = c.id.empty() ? c.dns : c.id;
             offline.name = c.name.empty() ? c.dns : c.name;
             offline.dns = c.dns;
-            offline.url = c.dns.empty() ? std::string() : ("https://" + c.dns + ":7443");
+            offline.url = c.dns.empty() ? std::string() : ("https://" + c.dns + ":" + std::to_string(tv::identity::servePort()));
             offline.deviceType = c.deviceType.empty() ? "laptop" : c.deviceType;
             offline.online = false;
             offline.available = false;

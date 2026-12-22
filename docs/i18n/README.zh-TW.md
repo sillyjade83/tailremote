@@ -28,11 +28,11 @@
 
 [Windows x64](../../windows/README.md) · [EXE / ZIP](../DEVELOPMENT.md) · [GitHub Actions](https://github.com/sillyjade83/tailremote/actions/workflows/build-windows.yml?query=branch%3Acustom-ui)
 
-1. 在受控電腦安裝 Windows 版，或解壓縮可攜式 ZIP 後執行 `TailRemote.exe`。
+1. 在受控電腦安裝 Windows 版，或解壓縮可攜式 ZIP 後執行 `TailRemoteTouch.exe`。
 2. **啟用 HTTPS Certificates** - 在 [Tailscale 管理主控台](https://login.tailscale.com/admin/dns) 啟用 HTTPS 憑證；或切換為**區域網路 / VPN** 模式，相容本機區網、Headscale、NetBird、ZeroTier 或自建 WireGuard。
-3. **開啟即連** - 在任意瀏覽器開啟 `https://<你的主機名稱>.ts.net:7443`，或掃描 TailRemote 視窗中的 QR Code；無需安裝 TailRemote 檢視端（Tailscale 模式需裝置已接入 tailnet，區域網路 / VPN 模式可直接開啟）。
+3. **開啟即連** - 在任意瀏覽器開啟 `https://<你的主機名稱>.ts.net:7453`，或掃描 TailRemote 視窗中的 QR Code；無需安裝 TailRemote 檢視端（Tailscale 模式需裝置已接入 tailnet，區域網路 / VPN 模式可直接開啟）。
 
-> **嚴格的 Tailscale 權限 / 防火牆：** 網頁介面使用 `tcp:7443`，WebRTC 媒體使用暫時點對點 UDP（`udp:*`）。請同時允許檢視端連往主機端的這兩條通道，避免 ICE 停在 `checking`。
+> **嚴格的 Tailscale 權限 / 防火牆：** 網頁介面使用 `tcp:7453`，WebRTC 媒體使用暫時點對點 UDP（`udp:*`）。請同時允許檢視端連往主機端的這兩條通道，避免 ICE 停在 `checking`。
 
 <br />
 
@@ -61,10 +61,10 @@ Windows x64 → H.264 (Media Foundation) / AV1 (libaom) + Opus → [TailRTC](../
 [SKILL.md](../../SKILL.md)
 
 ```powershell
-tailremote start
-tailremote status
-tailremote wake <peer|mac>
-tailremote stop
+tailremote-touch start
+tailremote-touch status
+tailremote-touch wake <peer|mac>
+tailremote-touch stop
 ```
 
 <details>
@@ -80,7 +80,7 @@ tailremote stop
 
 ## 理念與路線
 
-TailRemote 是一個**有主見的開源（非開放貢獻）專案**，程式碼以潔淨室方式維護，因此不需要也不接受外部 Pull Request 與程式碼修補或實作建議（外部 PR 會自動關閉）。真正有幫助的參與方式是建立 [Issue](https://github.com/LewisOrton/tailremote/issues)，提供清楚的 Bug 回報與重現步驟、測試案例、實際環境診斷資訊（如 `tailremote status`）或功能與設計方向建議。
+TailRemote 是一個**有主見的開源（非開放貢獻）專案**，程式碼以潔淨室方式維護，因此不需要也不接受外部 Pull Request 與程式碼修補或實作建議（外部 PR 會自動關閉）。真正有幫助的參與方式是建立 [Issue](https://github.com/LewisOrton/tailremote/issues)，提供清楚的 Bug 回報與重現步驟、測試案例、實際環境診斷資訊（如 `tailremote-touch status`）或功能與設計方向建議。
 
 <br />
 

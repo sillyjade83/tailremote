@@ -1,3 +1,4 @@
+#include "../Identity.h"
 #include "DirectNetwork.h"
 #include "I18n.h"
 #include "SettingsStore.h"
@@ -84,7 +85,7 @@ int directInterfaceRank(const DirectInterface& item, uint32_t ifType, bool isHar
 }
 
 bool isValidDirectPort(int port) {
-    return port >= 1024 && port <= 65535 && port != 7443 && port != 17581;
+    return identity::availablePort(port) && port != identity::servePort();
 }
 
 std::string generateDirectToken(std::string* err) {

@@ -1,4 +1,5 @@
 #pragma once
+#include "../Identity.h"
 #include "I18n.h"
 #include "Tailnet.h"
 #include <windows.h>
@@ -33,7 +34,7 @@ struct Snapshot {
     bool hasVirtualDisplay = false, vddDriverInstalled = false;
     std::string virtualDisplayId;
     bool directEnabled = false;
-    int directPort = 7444;
+    int directPort = tv::identity::directPort;
     std::wstring directError;
     std::vector<DirectAddress> directAddresses;
     std::string language = tv::i18n::detectSystemLanguage();
@@ -47,19 +48,19 @@ struct Snapshot {
 inline INTERNET_PORT apiPort() {
     static const INTERNET_PORT cached = []() -> INTERNET_PORT {
         wchar_t buf[16]{};
-        DWORD n = GetEnvironmentVariableW(L"TAILREMOTE_PANEL_PORT", buf, ARRAYSIZE(buf));
+        DWORD n = GetEnvironmentVariableW(TRT_PANEL_PORT_ENV, buf, ARRAYSIZE(buf));
         if (n > 0 && n < ARRAYSIZE(buf)) {
             wchar_t *end = nullptr;
             unsigned long v = wcstoul(buf, &end, 10);
             if (end && *end == L'\0' && v >= 1024 && v <= 65535)
                 return static_cast<INTERNET_PORT>(v);
         }
-        return 17581;
+        return tv::identity::controlPort;
     }();
     return cached;
 }
 inline bool isIsolated() {
-    return apiPort() != 17581;
+    return apiPort() != tv::identity::controlPort;
 }
 inline const std::wstring &originHeader() {
     static const std::wstring hdr = L"Origin: http://127.0.0.1:" + std::to_wstring(apiPort()) + L"\r\n";
@@ -75,7 +76,7 @@ inline bool serviceInstalled() {
     SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
     if (!scm)
         return false;
-    SC_HANDLE svc = OpenServiceW(scm, L"TailRemote", SERVICE_QUERY_STATUS);
+    SC_HANDLE svc = OpenServiceW(scm, TRT_ID, SERVICE_QUERY_STATUS);
     bool ok = false;
     if (svc) {
         SERVICE_STATUS_PROCESS ssp{};
@@ -128,7 +129,7 @@ inline Snapshot fetch(std::optional<bool> setting) {
     Snapshot s;
     s.writeFailed = setting.has_value();
     s.remoteUnlock = serviceInstalled();
-    Internet http(WinHttpOpen(L"TailRemote", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
+    Internet http(WinHttpOpen(TRT_ID, WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
                   WinHttpCloseHandle);
     if (!http)
         return s;
@@ -170,7 +171,7 @@ inline Snapshot fetch(std::optional<bool> setting) {
     s.remoteUnlock = status.boolean("remoteUnlock", s.remoteUnlock);
     if (auto d = status["direct"]; d.isObject()) {
         s.directEnabled = d.boolean("enabled", false);
-        s.directPort = d.i32("port", 7444);
+        s.directPort = d.i32("port", tv::identity::directPort);
         s.directError = wide(d.str("error"));
         d["addresses"].forEachArray([&](tv::JsonVal a) {
             if (!a.isObject()) return;
@@ -191,7 +192,7 @@ inline Snapshot fetch(std::optional<bool> setting) {
     return s;
 }
 inline bool postSettings(const std::string &payload) {
-    Internet http(WinHttpOpen(L"TailRemote", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
+    Internet http(WinHttpOpen(TRT_ID, WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
                   WinHttpCloseHandle);
     if (!http)
         return false;
@@ -202,7 +203,7 @@ inline bool postSettings(const std::string &payload) {
     return static_cast<bool>(request(conn.get(), L"/api/settings", payload));
 }
 inline std::optional<std::wstring> createVirtualDisplay(int width = 1920, int height = 1080, bool hiDPI = false) {
-    Internet http(WinHttpOpen(L"TailRemote", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
+    Internet http(WinHttpOpen(TRT_ID, WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
                   WinHttpCloseHandle);
     if (!http) return L"Host unavailable";
     WinHttpSetTimeouts(http.get(), 2000, 2000, 5000, 15000);
@@ -216,7 +217,7 @@ inline std::optional<std::wstring> createVirtualDisplay(int width = 1920, int he
     return std::nullopt;
 }
 inline std::optional<std::wstring> removeVirtualDisplay(const std::string &id = "virtual") {
-    Internet http(WinHttpOpen(L"TailRemote", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
+    Internet http(WinHttpOpen(TRT_ID, WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
                   WinHttpCloseHandle);
     if (!http) return L"Host unavailable";
     WinHttpSetTimeouts(http.get(), 2000, 2000, 5000, 15000);
@@ -239,7 +240,7 @@ inline std::optional<std::wstring> removeVirtualDisplay(const std::string &id = 
     return std::nullopt;
 }
 inline std::optional<std::wstring> updateDirect(const std::string &payload) {
-    Internet http(WinHttpOpen(L"TailRemote", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
+    Internet http(WinHttpOpen(TRT_ID, WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
                   WinHttpCloseHandle);
     if (!http)
         return L"Host unavailable";
@@ -253,7 +254,7 @@ inline std::optional<std::wstring> updateDirect(const std::string &payload) {
     return std::nullopt;
 }
 inline std::optional<tv::JsonDoc> fetchHostUpdateState() {
-    Internet http(WinHttpOpen(L"TailRemote", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
+    Internet http(WinHttpOpen(TRT_ID, WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
                   WinHttpCloseHandle);
     if (!http) return std::nullopt;
     WinHttpSetTimeouts(http.get(), 1500, 1500, 1500, 3000);
@@ -265,7 +266,7 @@ inline std::optional<tv::JsonDoc> fetchHostUpdateState() {
 }
 inline std::optional<tv::JsonDoc> requestHostUpdateCheck(bool manual, bool &hostReachable) {
     hostReachable = false;
-    Internet http(WinHttpOpen(L"TailRemote", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
+    Internet http(WinHttpOpen(TRT_ID, WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
                   WinHttpCloseHandle);
     if (!http) return std::nullopt;
     WinHttpSetTimeouts(http.get(), 2000, 2000, 5000, 20000);
@@ -284,7 +285,7 @@ inline std::optional<tv::JsonDoc> requestHostUpdateCheck(bool manual, bool &host
 }
 inline std::optional<tv::JsonDoc> startHostUpdateInstall(bool relaunchPanel, DWORD panelPid, bool &hostReachable) {
     hostReachable = false;
-    Internet http(WinHttpOpen(L"TailRemote", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
+    Internet http(WinHttpOpen(TRT_ID, WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
                   WinHttpCloseHandle);
     if (!http) return std::nullopt;
     WinHttpSetTimeouts(http.get(), 2000, 2000, 5000, 20000);
@@ -309,7 +310,7 @@ struct DiscoverResult {
     bool complete = true;
 };
 inline std::optional<DiscoverResult> discover(bool progressive = false, size_t seen = 0) {
-    Internet http(WinHttpOpen(L"TailRemote", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
+    Internet http(WinHttpOpen(TRT_ID, WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
                   WinHttpCloseHandle);
     if (!http)
         return {};
@@ -363,7 +364,7 @@ inline std::optional<DiscoverResult> discover(bool progressive = false, size_t s
         std::optional<int> latencyMs;
         if (auto lat = p["latencyMs"]; lat.isInt()) latencyMs = lat.i32();
         auto urlStr = p.str("url");
-        std::wstring url = urlStr.empty() ? (dns.empty() ? std::wstring() : (L"https://" + dns + L":7443")) : wide(urlStr);
+        std::wstring url = urlStr.empty() ? (dns.empty() ? std::wstring() : (L"https://" + dns + L":" + std::to_wstring(tv::identity::servePort()))) : wide(urlStr);
         std::string dtype = p.str("deviceType", "laptop") == "desktop" ? "desktop" : "laptop";
         bool viewing = p.boolean("viewing", false);
         bool available = p.boolean("available", true);
@@ -382,7 +383,7 @@ struct WakeCallResult {
 };
 inline WakeCallResult wakePeer(const std::string &peerKey) {
     WakeCallResult res;
-    Internet http(WinHttpOpen(L"TailRemote", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
+    Internet http(WinHttpOpen(TRT_ID, WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
                   WinHttpCloseHandle);
     if (!http) {
         res.error = "Could not open HTTP session.";

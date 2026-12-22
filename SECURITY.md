@@ -4,7 +4,7 @@
 
 TailRemote is designed around peer-to-peer, end-to-end encrypted remote access:
 
-- **Tailscale mode (default)**: All signaling and media run directly over your private Tailscale WireGuard tailnet via Tailscale Serve HTTPS (`7443`) and WebRTC DTLS/SRTP, with no third-party relay servers and no TailRemote account.
+- **Tailscale mode (default)**: All signaling and media run directly over your private Tailscale WireGuard tailnet via Tailscale Serve HTTPS (`7453`) and WebRTC DTLS/SRTP, with no third-party relay servers and no TailRemote account.
 - **LAN / VPN mode**: Uses a host-generated access token with per-IP rate limiting, HttpOnly/SameSite session cookies, and optional TLS. Do not expose the LAN / VPN port directly to the public internet.
 - **Remote Unlock** uses the Windows service and a helper in the interactive session. Only the host needs to run on Windows.
 

@@ -1,3 +1,4 @@
+#include "../../Identity.h"
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -39,7 +40,7 @@ void mainCRTStartup(void) {
     size_t len = 0;
     appendStr(cmdBuf, 32768, &len, L"\"");
     appendStr(cmdBuf, 32768, &len, exePath);
-    appendStr(cmdBuf, 32768, &len, L"TailRemote.exe\"");
+    appendStr(cmdBuf, 32768, &len, TRT_EXE L"\"");
     if (hasArgs) {
         appendStr(cmdBuf, 32768, &len, L" ");
         appendStr(cmdBuf, 32768, &len, rest);

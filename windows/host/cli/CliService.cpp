@@ -1,3 +1,4 @@
+#include "../../Identity.h"
 #include "CliInternal.h"
 #include "Service.h"
 #include "Tailnet.h"
@@ -11,7 +12,7 @@ namespace {
 
 bool launchAppDetached(const wchar_t* arg) {
     auto dir = executableDirectory();
-    auto exe = fs::join(dir, L"TailRemote.exe");
+    auto exe = fs::join(dir, TRT_EXE);
     if (!fs::exists(exe)) return false;
     std::wstring cmd = L"\"" + exe + L"\"";
     if (arg && *arg) {
@@ -37,8 +38,8 @@ bool launchTrayDetached() {
 }
 
 void ensureTrayRunning() {
-    if (FindWindowW(L"TailRemoteHost", nullptr)) return;
-    if (HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\TailRemote.Tray")) {
+    if (FindWindowW(TRT_TRAY_CLASS, nullptr)) return;
+    if (HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, TRT_TRAY_MUTEX)) {
         CloseHandle(m);
         return;
     }
@@ -48,9 +49,9 @@ void ensureTrayRunning() {
 bool stopWindowsServiceIfRunning(bool& attempted, std::string& errOut) {
     SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
     if (!scm) return false;
-    SC_HANDLE svc = OpenServiceW(scm, L"TailRemote", SERVICE_QUERY_STATUS | SERVICE_STOP);
+    SC_HANDLE svc = OpenServiceW(scm, TRT_ID, SERVICE_QUERY_STATUS | SERVICE_STOP);
     bool canStop = (svc != nullptr);
-    if (!svc) svc = OpenServiceW(scm, L"TailRemote", SERVICE_QUERY_STATUS);
+    if (!svc) svc = OpenServiceW(scm, TRT_ID, SERVICE_QUERY_STATUS);
     if (!svc) {
         CloseServiceHandle(scm);
         return false;
@@ -79,7 +80,7 @@ bool stopWindowsServiceIfRunning(bool& attempted, std::string& errOut) {
         sei.fMask = SEE_MASK_NOCLOSEPROCESS;
         sei.lpVerb = L"runas";
         sei.lpFile = scExe.c_str();
-        sei.lpParameters = L"stop TailRemote";
+        sei.lpParameters = L"stop " TRT_ID;
         sei.nShow = SW_HIDE;
         if (ShellExecuteExW(&sei)) {
             if (sei.hProcess) {
@@ -118,9 +119,9 @@ int runStart() {
         return emitStatus(*status, false);
     }
 
-    auto exe = fs::join(executableDirectory(), L"TailRemote.exe");
+    auto exe = fs::join(executableDirectory(), TRT_EXE);
     if (!fs::exists(exe)) {
-        return fail("Could not locate TailRemote.exe");
+        return fail("Could not locate TailRemoteTouch.exe");
     }
     if (serviceManaged()) {
         auto sr = ensureServiceRunning(true);
@@ -129,7 +130,7 @@ int runStart() {
         }
     }
     if (!launchTrayDetached()) {
-        return fail("Could not launch TailRemote.exe");
+        return fail("Could not launch TailRemoteTouch.exe");
     }
 
     std::optional<JsonDoc> lastStatus;
@@ -142,7 +143,7 @@ int runStart() {
         Sleep(250);
     }
     if (lastStatus) return emitStatus(*lastStatus, false);
-    return fail("Timed out waiting for TailRemote host on 127.0.0.1:17581.");
+    return fail("Timed out waiting for TailRemote host on 127.0.0.1:17583.");
 }
 
 int runStop() {
@@ -154,7 +155,7 @@ int runStop() {
     } else if (serviceAttempted && !serviceErr.empty()) {
         return fail(serviceErr);
     }
-    if (HWND wnd = FindWindowW(L"TailRemoteHost", nullptr)) {
+    if (HWND wnd = FindWindowW(TRT_TRAY_CLASS, nullptr)) {
         DWORD pid = 0;
         GetWindowThreadProcessId(wnd, &pid);
         HANDLE proc = pid ? OpenProcess(SYNCHRONIZE, FALSE, pid) : nullptr;

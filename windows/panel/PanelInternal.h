@@ -1,4 +1,5 @@
 #pragma once
+#include "../Identity.h"
 #include "Model.h"
 #include "I18n.h"
 #include "updater/Updater.h"
@@ -40,9 +41,9 @@ struct QrCode {
 using namespace panel;
 using Microsoft::WRL::ComPtr;
 
-constexpr wchar_t mainClass[] = L"TailRemote.NativePanel";
-constexpr wchar_t portClass[] = L"TailRemote.PortPopover";
-constexpr wchar_t vddClass[] = L"TailRemote.VddDialog";
+constexpr wchar_t mainClass[] = TRT_PANEL_CLASS;
+constexpr wchar_t portClass[] = L"TailRemoteTouch.PortPopover";
+constexpr wchar_t vddClass[] = L"TailRemoteTouch.VddDialog";
 
 
 constexpr UINT fetched = WM_APP + 1, discovered = WM_APP + 2, serviceDone = WM_APP + 3, directDone = WM_APP + 4,

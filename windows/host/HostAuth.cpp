@@ -37,7 +37,7 @@ bool isDirectCookieValid(const Req& req, const std::string& token) {
         size_t semi = header.find(';', pos);
         std::string part = trim(header.substr(pos, semi == std::string::npos ? std::string::npos : semi - pos));
         auto eq = part.find('=');
-        if (eq != std::string::npos && part.substr(0, eq) == "tr_direct") {
+        if (eq != std::string::npos && part.substr(0, eq) == "TailRemoteTouch_direct") {
             return constantTimeEqual(part.substr(eq + 1), token);
         }
         if (semi == std::string::npos) break;
@@ -56,7 +56,7 @@ bool originMatches(const std::string& actual, const std::string& expected) {
     return !actual.empty() && toLowerCopy(actual) == toLowerCopy(expected);
 }
 std::string makeDirectCookie(const std::string& token, bool secure) {
-    std::string c = "tr_direct=" + token + "; HttpOnly; SameSite=Lax; Path=/";
+    std::string c = "TailRemoteTouch_direct=" + token + "; HttpOnly; SameSite=Lax; Path=/";
     if (secure) c += "; Secure";
     return c;
 }
