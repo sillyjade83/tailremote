@@ -31,15 +31,18 @@ def stamp(directory, info):
     # CI bundles link to their corresponding source, including test builds.
     # Never copy a remote URL or credentials from a developer's git config.
     repo = os.environ.get('GITHUB_REPOSITORY', '')
-    sha = os.environ.get('GITHUB_SHA', '')
+    sha = os.environ.get('TRT_SOURCE_SHA', os.environ.get('GITHUB_SHA', ''))
     if re.fullmatch(r'[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+', repo) and re.fullmatch(r'[0-9a-f]{40}', sha):
-        html = html.replace('https://github.com/sillyjade83/tailremote/tree/custom-ui',
+        html = html.replace('https://github.com/sillyjade83/tailremote-touch/tree/main',
                             f'https://github.com/{repo}/tree/{sha}')
     # Version module imports as well as the entry point for unbundled builds.
     html = re.sub(r'"/([\w.-]+\.(?:js|css))"', rf'"/\1?build={key}"', html)
     for module in directory.glob('*.js'):
         source = module.read_text(encoding='utf-8')
         stamped = re.sub(r"""(from ['"]\./[\w.-]+\.js)(?=['"])""", rf'\1?build={key}', source)
+        if repo == 'sillyjade83/tailremote':
+            stamped = stamped.replace('https://github.com/sillyjade83/tailremote-touch/blob/main/',
+                                      f'https://github.com/{repo}/blob/main/')
         if source != stamped:
             module.write_text(stamped, encoding='utf-8')
     index.write_text(html, encoding='utf-8')

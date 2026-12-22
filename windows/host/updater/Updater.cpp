@@ -131,16 +131,15 @@ bool isInstalledBuild() {
 }
 
 CheckResult checkForUpdates(const std::string& resolvedLang, bool manual,
-                            const std::string& skippedVersion,
-                            const std::wstring& manifestUrlOverride) {
+                            const std::string& skippedVersion) {
     CheckResult res;
     res.currentVersion = currentVersion();
 
     std::string body, err;
-    const std::wstring url = manifestUrlOverride.empty() ? std::wstring(kAppManifestUrl) : manifestUrlOverride;
+    const std::wstring url = kAppManifestUrl;
     if (url.empty()) {
         res.ok = !manual;
-        if (manual) res.error = "Host updates are disabled in TailRemote Touch (custom-ui).";
+        if (manual) res.error = "Host updates are disabled in TailRemote Touch.";
         return res;
     }
     if (!httpGetToString(url, body, err)) {

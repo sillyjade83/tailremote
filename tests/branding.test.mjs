@@ -52,7 +52,7 @@ test('native localized title, tray, setup and license remain branded', () => {
     assert.doesNotMatch(table, /TailRemote(?! Touch)|Touch Touch/);
     assert.ok(table.includes('AGPL-3.0'));
   }
-  assert.match(read('windows/installer/Installer.cpp'), /blob\/custom-ui\/LICENSE/);
+  assert.match(read('windows/installer/Installer.cpp'), /blob\/main\/LICENSE/);
   assert.doesNotMatch(read('windows/installer/Installer.cpp'), /tailremote\.com\/privacy/);
 });
 
