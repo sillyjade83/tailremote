@@ -1,0 +1,123 @@
+name: Windows public preview
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Exact preview tag (vX.Y.Z-preview.N)
+        required: true
+        type: string
+      publish:
+        description: Publish these unsigned assets as a public GitHub pre-release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: windows-preview
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.repository_id == '1497200448' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require successful main push checks on this exact commit
+        id: ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for workflow in ci-checks build-windows; do
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA" --jq '.workflow_runs[0]')
+            jq -e --arg sha "$GITHUB_SHA" '.head_sha == $sha and .conclusion == "success"' <<<"$run"
+            echo "$workflow=$(jq -r .id <<<"$run")" >> "$GITHUB_OUTPUT"
+          done
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.ci.outputs.build-windows }}
+          name: windows-x64-unsigned-packages
+          path: candidate
+      - name: Verify provenance and prepare the two public packages
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          node scripts/prepare-preview.mjs "$TAG" candidate preview
+          version=$(cat VERSION)
+          python3 scripts/extract-changelog.py "$version" --out changes.md
+          cat >preview/notes.md <<EOF
+          # TailRemote Touch $TAG
+
+          **公開預覽版 · Windows 10/11 x64 · 未經數碼簽章**
+          Windows 可能顯示 SmartScreen 或未知發行者提示。請先核對 SHA-256，並遵守裝置的安全政策。
+
+          **Unsigned Windows x64 preview.** Windows may show SmartScreen or an unknown publisher warning. Check the hashes in SHA256SUMS.txt and follow your device's security policy.
+
+          ## Downloads
+          - **Installer** — Choose the file ending in \`-setup.exe\`. Existing Touch $version installations use same-version repair.
+          - **Portable ZIP** — Extract the entire archive and run \`TailRemoteTouch.exe\` beside its Web folder.
+
+          The host and viewer report $version. Host automatic updates remain disabled. Install updates manually.
+          [Corresponding source and license](https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA)
+
+          EOF
+          tail -n +3 changes.md >>preview/notes.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview-staging
+          path: preview/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: prepare
+    if: inputs.publish && github.repository_id == '1497200448' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: preview-staging
+          path: preview
+      - name: Publish only verified preview assets
+        working-directory: preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-preview\.[1-9][0-9]*$ ]]
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG")
+          jq -e --arg tag "refs/tags/$TAG" 'all(.[]; .ref != $tag)' <<<"$refs"
+          base="TailRemoteTouch-${TAG#v}-windows-x64"
+          files=("$base-setup.exe" "$base.zip" SHA256SUMS.txt)
+          sha256sum "$base-setup.exe" "$base.zip" | diff - SHA256SUMS.txt
+          id=$(gh api -X POST "repos/$GH_REPO/releases" -f tag_name="$TAG" -f target_commitish="$GITHUB_SHA" \
+            -f name="TailRemote Touch $TAG" -F body=@notes.md -F draft=true -F prerelease=true -f make_latest=false --jq .id)
+          api="repos/$GH_REPO/releases/$id"
+          for file in "${files[@]}"; do
+            curl --fail-with-body --silent --show-error --output "$RUNNER_TEMP/upload.json" \
+              -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" \
+              --data-binary "@$file" "https://uploads.github.com/$api/assets?name=$file"
+          done
+          draft=$(gh api "$api")
+          jq -e --arg tag "$TAG" --arg sha "$GITHUB_SHA" \
+            '.draft and .prerelease and .tag_name == $tag and .target_commitish == $sha and (.assets | length == 3)' <<<"$draft"
+          for file in "${files[@]}"; do
+            hash=$(sha256sum "$file" | cut -d ' ' -f1)
+            jq -e --arg file "$file" --arg digest "sha256:$hash" \
+              'any(.assets[]; .name == $file and .state == "uploaded" and .digest == $digest)' <<<"$draft"
+          done
+          gh api -X PATCH "$api" -F draft=false -F prerelease=true -f make_latest=false --jq .html_url
