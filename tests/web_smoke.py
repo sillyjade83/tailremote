@@ -1078,6 +1078,20 @@ def main() -> int:
             mobile("""Object.defineProperty(visualViewport, 'height', {configurable:true,value:620});
               visualViewport.dispatchEvent(new Event('resize'))""")
             check_text_bounds(ime_open=True)
+            # Let the resize settle. WebKit can then move the viewport after
+            # the event's first frame without reporting another resize or focus.
+            time.sleep(0.6)
+            for event, top in [
+                ("localDraft.dispatchEvent(new PointerEvent('pointerup'))", 12.5),
+                ("visualViewport.dispatchEvent(new Event('scroll'))", 24),
+                ("window.dispatchEvent(new Event('scrollend'))", 39.5),
+            ]:
+                mobile(f"""{event};
+                  new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {{
+                    Object.defineProperty(visualViewport, 'offsetTop', {{configurable:true,value:{top}}});
+                    resolve();
+                  }})))""")
+                check_text_bounds(ime_open=True)
             if not mobile("document.activeElement === localDraft && localDraft.value === 'draft'"):
                 raise RuntimeError("Keyboard reopening lost focus or changed the draft")
             mobile("localDraft.value = ''; localDraft.dispatchEvent(new Event('input'))")
