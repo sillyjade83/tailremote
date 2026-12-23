@@ -1,5 +1,11 @@
 # Changelog
 
+## v3.1.2 (unreleased)
+
+### Fixes
+
+Text Input stays aligned with the iOS keyboard when you dismiss the keyboard and tap the draft to reopen it.
+
 ## v3.1.1 (unreleased)
 
 ### Fixes
