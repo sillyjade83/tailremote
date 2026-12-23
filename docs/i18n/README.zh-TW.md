@@ -10,4 +10,4 @@
 
 Windows 每次只接收一個觸點，不會收到壓力或雙指手勢。第二指落下時，第一個觸點可能已送出。滑動和長按的結果取決於應用程式及 Windows 設定。鎖定畫面或 UAC 提示可能需要滑鼠模擬或在主機上操作。
 
-[English](../../README.md) · [Windows x64](../../windows/README.md) · [CLI](../../SKILL.md) · [GNU AGPL-3.0](../../LICENSE) · [Third-party notices](../../THIRD_PARTY_LICENSES.md)
+[Windows x64 Preview 1](https://github.com/sillyjade83/tailremote-touch/releases/tag/v3.1.0-preview.1) · [English](../../README.md) · [Windows x64](../../windows/README.md) · [CLI](../../SKILL.md) · [GNU AGPL-3.0](../../LICENSE) · [Third-party notices](../../THIRD_PARTY_LICENSES.md)

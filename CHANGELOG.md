@@ -1,5 +1,11 @@
 # Changelog
 
+## v3.1.1 (unreleased)
+
+### Fixes
+
+Windows and web troubleshooting links now point to the renamed [TailRemote Touch repository](https://github.com/sillyjade83/tailremote-touch).
+
 ## v3.1.0 (draft)
 
 ### Highlights

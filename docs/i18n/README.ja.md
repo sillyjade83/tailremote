@@ -10,4 +10,4 @@ Lewis Orton 氏と貢献者による [TailRemote](https://github.com/LewisOrton/
 
 Windows に送信するのは 1 点の接触のみで、筆圧は送りません。2 本目の指を置く前に最初の接触が届いている場合があります。操作の結果はアプリと Windows の設定に依存します。ロック画面や UAC の確認ではマウスのエミュレーションや PC 側の操作が必要な場合があります。
 
-[English](../../README.md) · [Windows x64](../../windows/README.md) · [CLI](../../SKILL.md) · [GNU AGPL-3.0](../../LICENSE) · [Third-party notices](../../THIRD_PARTY_LICENSES.md)
+[Windows x64 Preview 1](https://github.com/sillyjade83/tailremote-touch/releases/tag/v3.1.0-preview.1) · [English](../../README.md) · [Windows x64](../../windows/README.md) · [CLI](../../SKILL.md) · [GNU AGPL-3.0](../../LICENSE) · [Third-party notices](../../THIRD_PARTY_LICENSES.md)

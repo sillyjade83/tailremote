@@ -2,7 +2,7 @@
 
 ## Source and branches
 
-Identify this public fork by GitHub repository ID `1497200448` and parent `LewisOrton/tailremote`. The intended name is `sillyjade83/tailremote-touch`. Verify the live name before changing remotes. Renaming in place preserves history and PRs.
+[sillyjade83/tailremote-touch](https://github.com/sillyjade83/tailremote-touch) is the public product repository. Its ID remains `1497200448` and its parent is [LewisOrton/tailremote](https://github.com/LewisOrton/tailremote). Existing clones can update the remote without recloning or changing history.
 
 ```sh
 gh api repositories/1497200448 --jq '[.full_name,.default_branch,.parent.full_name,.visibility]'
@@ -26,7 +26,9 @@ The manifest retains `product: TailRemoteTouch`, `version`, `notes` and the upda
 
 ## Public Windows previews
 
-Use **Windows public preview** on main after both main push workflows pass. Enter the exact tag, for example `v3.1.0-preview.1`. The number after `preview.` must be positive and the numeric version must match VERSION. The default stages files for inspection. Select **Publish** only with explicit preview approval. This workflow never signs a build or calls the production workflow.
+[Preview 1](https://github.com/sillyjade83/tailremote-touch/releases/tag/v3.1.0-preview.1) remains at commit `36831c2ac64a540cc2229ddf7a840f1241004ecc`. Use its versioned [installer](https://github.com/sillyjade83/tailremote-touch/releases/download/v3.1.0-preview.1/TailRemoteTouch-3.1.0-preview.1-windows-x64-setup.exe), [ZIP](https://github.com/sillyjade83/tailremote-touch/releases/download/v3.1.0-preview.1/TailRemoteTouch-3.1.0-preview.1-windows-x64.zip) and [checksums](https://github.com/sillyjade83/tailremote-touch/releases/download/v3.1.0-preview.1/SHA256SUMS.txt). These unsigned packages predate the rename. Their embedded source links rely on GitHub redirects. Keep the previous repository name unused to preserve them.
+
+Use **Windows public preview** on main after both main push workflows pass. Enter an unused tag matching `v<VERSION>-preview.<number>`. The number after `preview.` must be positive and the numeric version must match VERSION. The default stages files for inspection. Select **Publish** only with explicit preview approval. This workflow never signs a build or calls the production workflow.
 
 The workflow verifies the Windows artifacts from the exact main commit. The installer and portable ZIP keep their original bytes and numeric internal version. The preview tag appears in their distribution filenames. The public SHA256SUMS.txt covers only those two files. The CI test manifest remains in the Actions build artifact and is omitted from the release. GitHub checksums, the pre-release flag and the draft target are checked before publication. The workflow never selects Latest. A failed upload can leave a draft. Inspect that draft and its assets before retrying. Never replace a published tag.
 
@@ -55,7 +57,7 @@ git diff --exit-code recovery/phase4 origin/backup/pre-main-migration
 git diff --exit-code recovery/phase4 b5e254883ec35054e022964418ea31f5e0b2a8e8
 ```
 
-Before Phase 5 merges, keep main unchanged and retain the PR branch. If a future normal merge needs reverting, obtain its actual merge SHA and verify its first parent before running the following. For a squash use a plain revert without `-m 1`.
+For a Phase 5 rollback, verify the merge SHA and its first parent before running the following. For a squash use a plain revert without `-m 1`.
 
 ```sh
 git switch -c recovery/revert-phase5 origin/main
@@ -75,20 +77,13 @@ git diff --exit-code recovery/original-main HEAD
 git push -u origin recovery/undo-promotion
 ```
 
-For an authorized rename rollback, first verify ID 1497200448 owns the new name and the original name is free. An administrator can run the following, then recheck fork parent, rules, CI and all refs. The original default was main.
-
-```sh
-gh api -X PATCH repos/sillyjade83/tailremote-touch -f name=tailremote -f default_branch=main
-git remote set-url origin https://github.com/sillyjade83/tailremote.git
-git fetch origin --tags
-git remote set-head origin main
-```
+For an authorized rename rollback, verify the destination is available and rename the existing repository in GitHub Settings. Keep ID `1497200448`, then repeat the remote update commands above and verify the fork parent, default branch, rules, CI, releases and refs.
 
 **Installed Windows recovery** requires local administrator access or an independent way back into the PC. Before testing, take a protected system snapshot including machine and user settings and save the accepted Touch installer (SHA-256 `F8B51A40D57C3061736A6FEDBCAA3825E3829495BD95E0B84367252EEE542DE9`). After a failed transaction, check `.\tools\check-installed.ps1`, `Get-Service TailRemoteTouch` and the viewer version. Repair a restored 3.0.3 installation with the verified same-version Touch installer if necessary. For a completed 3.1.0 install, prefer restoring the snapshot. Otherwise use Installed apps to uninstall **TailRemote Touch**, keep the data and reinstall the verified Phase 4 Touch package locally. Restore compatible Touch settings from the protected snapshot if needed. Do not import original TailRemote credentials, bypass downgrade guards or delete shared drivers. Verify service, network access and viewer build again.
 
 ## Administrator checklist for the first independent release
 
-- Confirm the repository ID and fork parent above. In **Settings → General**, rename the existing fork to `tailremote-touch`. Edit **About** to say “TailRemote Touch — Windows x64 remote desktop host with Native Touch and a cross-platform web client and PWA.” Verify the redirect before updating remotes.
+- Confirm the repository ID and fork parent above. Check that **About** says “TailRemote Touch — Windows x64 remote desktop host with Native Touch and a cross-platform web client and PWA.” Verify the redirect before updating remotes.
 - Under **Settings → Rules → Rulesets**, import [main.json](../.github/rulesets/main.json) as a new branch ruleset after checking for existing policies. It blocks deletion and force pushes, requires an up-to-date PR, resolved discussions, another reviewer's approval and five GitHub Actions checks. Arrange a second reviewer first. The optional touch parameter probe runs separately. Protect release tags against unauthorized creation, modification and deletion.
 - Create **Settings → Environments → production**. Allow only the branch main, require an authorized reviewer other than the initiator, prevent self-review and disallow administrator bypass. Ensure that two different people can request and approve a deployment. An organization policy or GitHub plan may limit these controls.
 - Use an independent Windows code-signing certificate whose private key stays on a hardware device or managed signing service. The existing Windows SDK path needs a compatible certificate store provider. Use an isolated signer restricted to approved main releases, never PRs. Keep signing access separate from the GitHub token that publishes assets. Do not upload private key material to this project.
