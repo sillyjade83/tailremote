@@ -210,6 +210,12 @@ jobs:
           if ($viewer.version -ne $version -or !(Select-String -Quiet -SimpleMatch $link "$web\index.html")) {
             throw 'Viewer version or corresponding source link mismatch'
           }
+          if ($env:GITHUB_REPOSITORY_ID -eq '1497200448') {
+            $guide = "https://github.com/$env:GITHUB_REPOSITORY/blob/main/SKILL.md"
+            if (!(Select-String -Quiet -SimpleMatch $guide "$web\*.js")) {
+              throw 'Packaged viewer help link does not match the product repository'
+            }
+          }
           if (!(Select-String -Quiet -SimpleMatch $link "$web\..\THIRD_PARTY_LICENSES.md")) {
             throw 'Packaged notices do not point to the build source'
           }

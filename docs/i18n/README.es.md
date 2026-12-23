@@ -10,4 +10,4 @@ En **Touch**, toca directamente el escritorio de Windows. Desliza un dedo para d
 
 Windows recibe un solo contacto sin datos de presión. El primer contacto puede haberse enviado al apoyar el segundo dedo. El resultado depende de la aplicación y de Windows. La pantalla de bloqueo y los avisos de UAC pueden requerir emulación de ratón o intervención en el PC.
 
-[English](../../README.md) · [Windows x64](../../windows/README.md) · [CLI](../../SKILL.md) · [GNU AGPL-3.0](../../LICENSE) · [Third-party notices](../../THIRD_PARTY_LICENSES.md)
+[Windows x64 Preview 1](https://github.com/sillyjade83/tailremote-touch/releases/tag/v3.1.0-preview.1) · [English](../../README.md) · [Windows x64](../../windows/README.md) · [CLI](../../SKILL.md) · [GNU AGPL-3.0](../../LICENSE) · [Third-party notices](../../THIRD_PARTY_LICENSES.md)

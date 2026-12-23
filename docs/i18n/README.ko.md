@@ -10,4 +10,4 @@ Lewis Orton과 기여자들이 개발한 [TailRemote](https://github.com/LewisOr
 
 Windows에는 압력 정보 없이 한 번에 한 지점만 전달됩니다. 두 번째 손가락이 닿기 전에 첫 번째 입력이 전송될 수 있습니다. 동작은 앱과 Windows 설정에 따라 달라집니다. 잠금 화면이나 UAC 창에서는 마우스 에뮬레이션 또는 PC에서 직접 조작이 필요할 수 있습니다.
 
-[English](../../README.md) · [Windows x64](../../windows/README.md) · [CLI](../../SKILL.md) · [GNU AGPL-3.0](../../LICENSE) · [Third-party notices](../../THIRD_PARTY_LICENSES.md)
+[Windows x64 Preview 1](https://github.com/sillyjade83/tailremote-touch/releases/tag/v3.1.0-preview.1) · [English](../../README.md) · [Windows x64](../../windows/README.md) · [CLI](../../SKILL.md) · [GNU AGPL-3.0](../../LICENSE) · [Third-party notices](../../THIRD_PARTY_LICENSES.md)

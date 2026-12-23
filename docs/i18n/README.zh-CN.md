@@ -10,4 +10,4 @@
 
 Windows 每次只接收一个触点，不会收到压力或双指手势。第二指落下时，第一个触点可能已发送。滑动和长按的效果取决于应用和 Windows 设置。锁屏或 UAC 提示可能需要鼠标模拟或在主机上操作。
 
-[English](../../README.md) · [Windows x64](../../windows/README.md) · [CLI](../../SKILL.md) · [GNU AGPL-3.0](../../LICENSE) · [Third-party notices](../../THIRD_PARTY_LICENSES.md)
+[Windows x64 Preview 1](https://github.com/sillyjade83/tailremote-touch/releases/tag/v3.1.0-preview.1) · [English](../../README.md) · [Windows x64](../../windows/README.md) · [CLI](../../SKILL.md) · [GNU AGPL-3.0](../../LICENSE) · [Third-party notices](../../THIRD_PARTY_LICENSES.md)

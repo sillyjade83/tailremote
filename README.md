@@ -4,6 +4,10 @@ Use **Touch** in a compatible browser or installed web app to interact directly 
 
 [繁體中文](docs/i18n/README.zh-TW.md) · [简体中文](docs/i18n/README.zh-CN.md) · [日本語](docs/i18n/README.ja.md) · [한국어](docs/i18n/README.ko.md) · [Deutsch](docs/i18n/README.de.md) · [Français](docs/i18n/README.fr.md) · [Español](docs/i18n/README.es.md) · [Português](docs/i18n/README.pt.md)
 
+**[Windows x64 Preview 1](https://github.com/sillyjade83/tailremote-touch/releases/tag/v3.1.0-preview.1)** · [Installer](https://github.com/sillyjade83/tailremote-touch/releases/download/v3.1.0-preview.1/TailRemoteTouch-3.1.0-preview.1-windows-x64-setup.exe) · [Portable ZIP](https://github.com/sillyjade83/tailremote-touch/releases/download/v3.1.0-preview.1/TailRemoteTouch-3.1.0-preview.1-windows-x64.zip) · [SHA-256](https://github.com/sillyjade83/tailremote-touch/releases/download/v3.1.0-preview.1/SHA256SUMS.txt)
+
+These preview packages are unsigned. Windows may show a SmartScreen or unknown publisher warning. Verify the checksum before installing.
+
 ## Native Touch
 
 | Gesture | What happens |

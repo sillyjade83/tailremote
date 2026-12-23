@@ -40,9 +40,6 @@ def stamp(directory, info):
     for module in directory.glob('*.js'):
         source = module.read_text(encoding='utf-8')
         stamped = re.sub(r"""(from ['"]\./[\w.-]+\.js)(?=['"])""", rf'\1?build={key}', source)
-        if repo == 'sillyjade83/tailremote':
-            stamped = stamped.replace('https://github.com/sillyjade83/tailremote-touch/blob/main/',
-                                      f'https://github.com/{repo}/blob/main/')
         if source != stamped:
             module.write_text(stamped, encoding='utf-8')
     index.write_text(html, encoding='utf-8')
