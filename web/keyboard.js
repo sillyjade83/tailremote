@@ -379,18 +379,24 @@ function bindViewport(viewer, deck, composer, draft, zoom, input, toggle) {
     clearTimeout(settle);
     settle = setTimeout(schedule, 400);
   }
+  function onScroll() {
+    if (document.activeElement === draft) resync();
+    else schedule();
+  }
   const sizes = new ResizeObserver(position);
   sizes.observe(deck);
   sizes.observe(quick.bar);
   for (const target of [window, vv]) {
     target?.addEventListener('resize', resync);
-    target?.addEventListener('scroll', schedule, { passive: true });
-    target?.addEventListener('scrollend', schedule);
+    target?.addEventListener('scroll', onScroll, { passive: true });
+    target?.addEventListener('scrollend', onScroll);
   }
   window.addEventListener('orientationchange', resync);
   window.addEventListener('pageshow', resync);
   draft.addEventListener('focus', resync);
   draft.addEventListener('blur', resync);
+  // iOS can reopen the keyboard without changing focus.
+  draft.addEventListener('pointerup', resync);
   // Touch input prevents the browser's default focusing behavior on stage.
   viewer.addEventListener('pointerdown', event => {
     if (document.activeElement === draft && !deck.contains(event.target) &&
